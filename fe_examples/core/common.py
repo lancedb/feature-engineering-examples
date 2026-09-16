@@ -1,0 +1,110 @@
+"""Shared CLI helpers: logging, the LanceDB connection, and display formatting."""
+
+from __future__ import annotations
+
+import logging
+import os
+import warnings
+from typing import Any
+
+from fe_examples.core.config import Config
+
+logger = logging.getLogger(__name__)
+
+# Third-party loggers that flood the console at INFO. Quieted to WARNING unless
+# the user asks for --log-level DEBUG.
+_NOISY_LOGGERS = (
+    "lancedb",
+    "lance",
+    "httpx",
+    "httpcore",
+    "urllib3",
+    "huggingface_hub",
+    "datasets",
+    "sentence_transformers",
+    "transformers",
+)
+
+
+def setup_logging(level: str = "INFO") -> None:
+    """Configure logging for a CLI/TUI run and quiet the noisy dependencies.
+
+    Keeps ``fe_examples`` (our own logs) at ``level`` while dropping the verbose
+    INFO chatter from lancedb/httpx and lance's Rust event logs (via
+    ``LANCE_LOG``). Pass ``--log-level DEBUG`` to see everything again.
+    """
+    lvl = level.upper()
+    if lvl != "DEBUG":
+        os.environ.setdefault("LANCE_LOG", "warn")
+    logging.basicConfig(
+        level=lvl,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    logging.getLogger("fe_examples").setLevel(lvl)
+    if lvl != "DEBUG":
+        for name in _NOISY_LOGGERS:
+            logging.getLogger(name).setLevel(logging.WARNING)
+        warnings.filterwarnings(
+            "ignore", message="lancedb fork support is experimental"
+        )
+
+
+def format_sample(rows: list[dict[str, Any]], columns: list[str] | None = None) -> str:
+    """Render a list of row dicts as a compact aligned table for logging.
+
+    Long/opaque values are summarized (embeddings → ``[512 floats]``, bytes →
+    ``<N B>``, structs → ``k=v``) so a feature preview reads cleanly instead of
+    dumping raw Python.
+    """
+    if not rows:
+        return "(no rows)"
+    cols = columns or list(rows[0].keys())
+    cells = [[format_cell(r.get(c)) for c in cols] for r in rows]
+    widths = [
+        min(40, max(len(c), *(len(row[i]) for row in cells)))
+        for i, c in enumerate(cols)
+    ]
+    line = "  ".join(c.ljust(w) for c, w in zip(cols, widths, strict=False))
+    sep = "  ".join("-" * w for w in widths)
+    body = "\n".join(
+        "  ".join(v[:w].ljust(w) for v, w in zip(row, widths, strict=False))
+        for row in cells
+    )
+    return f"{line}\n{sep}\n{body}"
+
+
+def format_cell(value: Any) -> str:
+    """Compact, display-safe string for one table cell."""
+    if value is None:
+        return ""
+    if isinstance(value, (bytes, bytearray)):
+        return f"<{len(value)} B>"
+    if isinstance(value, float):
+        return f"{value:.4g}"
+    if isinstance(value, (list, tuple)):
+        n = len(value)
+        if n > 8 and all(isinstance(x, (int, float)) for x in value):
+            return f"[{n} floats]"
+        return f"[{n} items]" if n > 8 else repr(list(value))
+    if isinstance(value, dict):
+        return " ".join(f"{k}={v}" for k, v in value.items())
+    text = str(value)
+    first, _, rest = text.partition("\n")
+    if rest:
+        first = f"{first} …"
+    if len(first) > 120:
+        first = first[:119] + "…"
+    return first
+
+
+def connect(config: Config):
+    """Open the remote LanceDB connection described by ``config``."""
+    import lancedb
+
+    logger.info("connecting to %s via %s", config.db_uri, config.host_override)
+    return lancedb.connect(
+        config.db_uri,
+        api_key=config.lancedb_api_key,
+        region=config.lancedb_region,
+        host_override=config.host_override,
+    )

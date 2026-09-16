@@ -1,0 +1,78 @@
+# How the CLIs hang together (start here)
+
+Every `uv run <step>` command and every form in the TUI is generated from the
+same declarative spec. This page explains the path from a spec to a running
+command so the generated options stop feeling like magic.
+
+## The one big idea
+
+A step is described **once**, as data:
+
+```python
+# fe_examples/examples/images/__init__.py
+INFO = Step(
+    key="image-info",
+    title="Image info",
+    description="Struct Function → file_size, width, height, mode.",
+    run=info.run,
+    requires="run ingest-images first",
+    params=params_from_signature(info.run, help=_HELP),
+)
+EXAMPLE = Example(name="images", ..., steps=(INGEST, INFO, EMBED, CAPTION))
+```
+
+`params_from_signature` reads `run(cfg, *, table_name="images", input_column="image", ...)`
+and produces one `Param` per keyword argument (name, type, default, help). Both
+consumers render from that:
+
+- `fe_examples/core/spec.py::build_command` turns it into a `click.Command`;
+- the TUI (`fe_examples/tui/forms.py`) turns it into form fields.
+
+## What happens when you run a command
+
+```
+uv run image-info --table-name pets --gpu
+  │
+  ├─ pyproject [project.scripts]:  image-info = "fe_examples.examples.cli:image_info"
+  │
+  ├─ fe_examples/examples/cli.py: for every (example, step) in the registry,
+  │     globals()[step.key.replace("-", "_")] = build_command(example, step)
+  │
+  ├─ build_command adds the common options
+  │     --config PATH   --db-uri TEXT   --log-level TEXT   [--gpu/--no-gpu if step.gpu]
+  │   then one option per Param:  --table-name TEXT  --input-column TEXT  ...
+  │
+  ├─ callback: cfg = resolve_config(config, db_uri, log_level, gpu)
+  │     → setup_logging → load_config(path, db_uri_override=, gpu_override=)
+  │
+  └─ step.run(cfg, table_name="pets", input_column="image", ...)
+        → connect(cfg) → add_function_column(...) → logs
+```
+
+The TUI runs the very same console script in a subprocess (`_build_argv`
+produces `--config/--db-uri/--log-level/--gpu` plus the form values) and streams
+its stdout into the log pane, so a step behaves identically in both.
+
+## Why the options "just appear"
+
+| You write | You get |
+|---|---|
+| `rows: int = 2000` | `--rows INTEGER  [default: 2000]` and an int form field |
+| `overwrite: bool = True` | `--overwrite/--no-overwrite` and a checkbox |
+| `where: str = "token_count > 200"` | `--where TEXT` |
+| `bounds={"rows": (1, None)}` in `params_from_signature` | `click.IntRange(1, None)` |
+| `Step(gpu=True)` | `--gpu/--no-gpu` (overrides `gpu:` in config) and a GPU hint in the TUI |
+| `help={"rows": "..."}` (usually `COMMON_HELP \| {...}`) | the option's help text |
+
+## The files you actually touch
+
+| Adding… | Touch |
+|---|---|
+| a parameter to an existing step | the `run()` signature (+ a `help` entry) — nothing else |
+| a step | the step module, the example's `__init__.py`, one line in `pyproject.toml` |
+| an example | a new subpackage exporting `EXAMPLE`; one import + tuple entry in `fe_examples/examples/__init__.py` |
+| an ops tool | `fe_examples/ops/<tool>.py` (typer app going through `ops/_common.py::open_connection`), one line in `pyproject.toml`, a Tools leaf in the TUI |
+
+Removed relative to `geneva-examples`: `--mode` (remote only), and the
+`num_cpus/num_gpus/memory/checkpoint_size/task_size/concurrency` knobs (FEv2
+sizes jobs on the platform side; the Function only carries a boolean GPU marker).

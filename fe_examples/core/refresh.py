@@ -1,0 +1,325 @@
+"""The one column-computation flow every example step uses.
+
+Replaces the Geneva ``backfill`` runner. Two entry points:
+
+* :func:`add_computed_columns` — declare SQL expression columns
+  (``add_columns(computed=...)``) and refresh them.
+* :func:`add_function_column` — register a Function (or reuse it), bind it to
+  input columns, declare the output column(s), and refresh.
+
+Both are incremental: ``refresh_column_async`` computes only rows whose value
+is still NULL, so re-running a step fills whatever landed since the last run.
+
+Constraints this module encodes (see README "What changed vs Geneva"):
+
+* once a table has a Function column, ``add_columns`` (SQL or Function),
+  ``drop_columns`` and ``alter_columns`` are refused — so SQL columns are
+  declared *before* the Function column, and there is no in-place ``reset``;
+* additional Function columns are allowed (the server appends bindings;
+  ``phalanx/src/rest/table/function_columns.rs``). The clone fallback
+  (``on_binding_conflict: clone`` → snapshot into ``<table>__<column>``) is a
+  safety net for an unexpected refusal, not the expected path.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Any
+
+from fe_examples.core import jobs as jobs_mod
+from fe_examples.core.config import Config
+from fe_examples.core.functions import ensure_function
+from fe_examples.core.tables import base_columns, computed_columns, snapshot_table
+from fe_examples.core.types import output_columns
+
+logger = logging.getLogger(__name__)
+
+_CONFLICT_MARKER = "registered function bindings"
+
+
+class FunctionBindingConflict(RuntimeError):
+    """The server refused a schema change because the table already has a Function column."""
+
+
+def is_binding_conflict(exc: BaseException) -> bool:
+    return _CONFLICT_MARKER in str(exc).lower()
+
+
+@dataclass
+class RefreshOutcome:
+    table_name: str
+    columns: list[str]
+    function: Any = None  # FunctionVersion when a Function was bound
+    job_id: str | None = None
+    result: Any = None  # RefreshColumnResult
+    null_counts: dict[str, int] = field(default_factory=dict)
+    declared: bool = False  # False = columns existed; incremental refresh only
+    cloned_from: str | None = None
+    elapsed_s: float = 0.0
+
+    def summary(self) -> str:
+        r = self.result
+        bits = [f"table {self.table_name}", f"columns {', '.join(self.columns)}"]
+        if self.cloned_from:
+            bits.append(f"cloned from {self.cloned_from}")
+        if self.function is not None:
+            bits.append(f"function {self.function.name}@{self.function.version}")
+        if self.job_id:
+            bits.append(f"job {self.job_id}")
+        if r is not None:
+            bits.append(
+                f"rows_assigned {r.rows_assigned} rows_failed {r.rows_failed} "
+                f"rows_remaining {r.rows_remaining} source_version {r.source_version} "
+                f"published_version {r.published_version}"
+            )
+        if self.null_counts:
+            bits.append(
+                "nulls " + " ".join(f"{k}={v}" for k, v in self.null_counts.items())
+            )
+        bits.append(f"{self.elapsed_s:.1f}s")
+        return " | ".join(bits)
+
+
+def _null_counts(table: Any, columns: list[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for c in columns:
+        try:
+            counts[c] = int(table.count_rows(f"`{c}` IS NULL"))
+        except Exception as exc:  # noqa: BLE001 - a filter failure must not hide the result
+            logger.warning("count_rows(`%s` IS NULL) failed: %s", c, exc)
+    return counts
+
+
+def _refresh(
+    table: Any,
+    column: str,
+    *,
+    timeout: timedelta,
+    poll_s: float,
+) -> tuple[str | None, Any]:
+    """Kick off ``refresh_column_async`` and wait, logging failure detail on the way out."""
+    from lancedb.exceptions import JobFailedError
+
+    table.checkout_latest()
+    job = table.refresh_column_async(column)
+    jid = getattr(job, "id", None)
+    logger.info("refresh job %s for column %s", jid, column)
+    try:
+        result = jobs_mod.wait_for_job(
+            job, timeout=timeout, poll_s=poll_s, label=f"refresh {column}"
+        )
+    except JobFailedError:
+        failure = jobs_mod.format_failure(getattr(job, "failure", None))
+        logger.error("refresh job %s failed: %s", jid, failure or "(no failure detail)")
+        for line in jobs_mod.format_events(jobs_mod.fetch_events(job, limit=1000), 20):
+            logger.error("  event: %s", line)
+        raise
+    table.checkout_latest()
+    return jid, result
+
+
+def add_computed_columns(
+    *,
+    conn: Any,
+    table_name: str,
+    exprs: dict[str, str],
+    timeout: timedelta,
+    poll_s: float = 5.0,
+) -> list[RefreshOutcome]:
+    """Declare the missing SQL computed columns in ``exprs`` (in order) and refresh each.
+
+    ``exprs`` is ``{column: DataFusion expression}``; dict order is dependency
+    order, so a later expression may reference an earlier column. Columns that
+    already exist are only refreshed (incremental).
+    """
+    table = conn.open_table(table_name)
+    table.checkout_latest()
+    existing = set(table.schema.names)
+    missing = {k: v for k, v in exprs.items() if k not in existing}
+    if missing:
+        if any(c.kind == "function" for c in computed_columns(table.schema).values()):
+            raise FunctionBindingConflict(
+                f"{table_name} already has a Function column, so SQL computed columns "
+                f"{sorted(missing)} cannot be added now. Declare SQL columns before the "
+                "Function column, or use a fresh --table-name."
+            )
+        logger.info("declaring computed columns on %s: %s", table_name, missing)
+        try:
+            table.add_columns(computed=missing)
+        except Exception as exc:
+            if is_binding_conflict(exc):
+                raise FunctionBindingConflict(str(exc)) from exc
+            raise
+        table.checkout_latest()
+    outcomes = []
+    for column in exprs:
+        start = time.perf_counter()
+        jid, result = _refresh(table, column, timeout=timeout, poll_s=poll_s)
+        out = RefreshOutcome(
+            table_name=table_name,
+            columns=[column],
+            job_id=jid,
+            result=result,
+            null_counts=_null_counts(table, [column]),
+            declared=column in missing,
+            elapsed_s=time.perf_counter() - start,
+        )
+        logger.info(out.summary())
+        outcomes.append(out)
+    return outcomes
+
+
+def _bind(fn: Any, inputs: dict[str, str], output: str | dict[str, str], udf_def: Any):
+    """Build the ``add_columns`` argument for a Function binding.
+
+    Returns ``(transforms, columns)``: scalar → ``{output: app}``; named struct
+    with a ``dict`` output → the bare renamed application (sibling columns);
+    named struct with a ``str`` output → one struct column.
+    """
+    from lancedb import col
+
+    app = fn(**{param: col(column) for param, column in inputs.items()})
+    if isinstance(output, dict):
+        renamed = app.rename(columns=output)
+        return renamed, [output.get(f, f) for f in output_columns(udf_def, "")]
+    return {output: app}, [output]
+
+
+def add_function_column(
+    *,
+    conn: Any,
+    cfg: Config,
+    table_name: str,
+    udf_def: Any,
+    inputs: dict[str, str],
+    output: str | dict[str, str],
+    computed_first: dict[str, str] | None = None,
+    register_timeout: timedelta | None = None,
+    refresh_timeout: timedelta | None = None,
+    poll_s: float = 5.0,
+    on_conflict: str | None = None,
+    clone_columns: list[str] | None = None,
+    reuse_function: bool = True,
+    _cloned_from: str | None = None,
+) -> RefreshOutcome:
+    """Register ``udf_def``, bind it on ``table_name``, declare the column(s), refresh.
+
+    ``inputs`` maps Function parameter → table column. ``output`` is the column
+    name for a scalar (or a single struct column), or ``{result_field: column}``
+    to expand a named-struct output into sibling columns. ``computed_first``
+    SQL columns are declared (and refreshed) before the binding, since nothing
+    can be added after it. If the target columns already exist the binding is
+    skipped and only the incremental refresh runs.
+    """
+    register_timeout = register_timeout or timedelta(minutes=cfg.register_timeout_min)
+    refresh_timeout = refresh_timeout or timedelta(minutes=cfg.refresh_timeout_min)
+    policy = (on_conflict or cfg.on_binding_conflict).lower()
+    start = time.perf_counter()
+
+    table = conn.open_table(table_name)
+    table.checkout_latest()
+    if computed_first:
+        add_computed_columns(
+            conn=conn,
+            table_name=table_name,
+            exprs=computed_first,
+            timeout=refresh_timeout,
+            poll_s=poll_s,
+        )
+        table = conn.open_table(table_name)
+        table.checkout_latest()
+
+    fn = ensure_function(conn, udf_def, timeout=register_timeout, reuse=reuse_function)
+    transforms, columns = _bind(fn, inputs, output, udf_def)
+
+    existing = set(table.schema.names)
+    declared = False
+    if all(c in existing for c in columns):
+        logger.info(
+            "columns %s exist on %s; incremental refresh only", columns, table_name
+        )
+    elif any(c in existing for c in columns):
+        raise RuntimeError(
+            f"{table_name} has some but not all of {columns}; pick new output names"
+        )
+    else:
+        logger.info(
+            "binding %s@%s -> %s on %s", fn.name, fn.version, columns, table_name
+        )
+        try:
+            table.add_columns(transforms)
+            declared = True
+        except Exception as exc:
+            if not is_binding_conflict(exc):
+                raise
+            if policy != "clone":
+                raise FunctionBindingConflict(
+                    f"{table_name} already has a Function column and refused another: {exc}. "
+                    "Set on_binding_conflict: clone, or use a fresh --table-name."
+                ) from exc
+            clone = f"{table_name}__{columns[0]}"
+            logger.warning(
+                "%s refused a second Function binding (%s); snapshotting base columns "
+                "into %s and binding there",
+                table_name,
+                exc,
+                clone,
+            )
+            snapshot_table(
+                conn,
+                table_name,
+                clone,
+                columns=clone_columns or base_columns(table.schema),
+                overwrite=True,
+            )
+            return add_function_column(
+                conn=conn,
+                cfg=cfg,
+                table_name=clone,
+                udf_def=udf_def,
+                inputs=inputs,
+                output=output,
+                register_timeout=register_timeout,
+                refresh_timeout=refresh_timeout,
+                poll_s=poll_s,
+                on_conflict="fail",
+                reuse_function=reuse_function,
+                _cloned_from=table_name,
+            )
+        table.checkout_latest()
+
+    jid, result = _refresh(table, columns[0], timeout=refresh_timeout, poll_s=poll_s)
+    null_counts = _null_counts(table, columns)
+    # Bug-bash probe: a struct binding is refreshed through its first sibling.
+    # If another sibling is still entirely NULL, try refreshing it by name too.
+    total = None
+    for c, n in null_counts.items():
+        if c == columns[0] or n == 0:
+            continue
+        if total is None:
+            total = int(table.count_rows())
+        if n == total and total > 0:
+            logger.warning(
+                "sibling column %s still all-NULL after refreshing %s; refreshing it directly",
+                c,
+                columns[0],
+            )
+            _refresh(table, c, timeout=refresh_timeout, poll_s=poll_s)
+            null_counts[c] = int(table.count_rows(f"`{c}` IS NULL"))
+
+    out = RefreshOutcome(
+        table_name=table_name,
+        columns=columns,
+        function=fn,
+        job_id=jid,
+        result=result,
+        null_counts=null_counts,
+        declared=declared,
+        cloned_from=_cloned_from,
+        elapsed_s=time.perf_counter() - start,
+    )
+    logger.info(out.summary())
+    return out

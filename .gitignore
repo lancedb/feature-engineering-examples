@@ -216,3 +216,21 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Project-specific ---
+# secrets + connection; copy from config-example.yaml
+config.yaml
+config.*.yaml
+!config-example*.yaml
+# Hugging Face download cache used by ingest-images (HF_HOME default)
+hf_cache/
+huggingface_cache/
+# User-provided PDFs for ingest-pdfs; keep the directory, ignore the files
+data/pdfs/*
+!data/pdfs/.gitkeep
+# Audio export directory default
+audio_out/
+# Standalone Lance datasets left by ad-hoc scripts
+*.lance/
+requirements.txt
+coverage.xml

@@ -1,0 +1,198 @@
+"""Configuration loaded from ``config.yaml`` (or the environment).
+
+The examples talk to one remote LanceDB Enterprise database. The YAML file is
+the single source of truth for the credentials, the target database, and the
+few knobs that apply to every step (table prefix, GPU marker, worker Python
+version). See ``config-example.yaml`` for a documented template.
+
+There is no local mode: the Function catalog (``create_function``,
+``refresh_column_async`` on Enterprise) does not exist on an on-disk database.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_DB_URI = "db://demos"
+DEFAULT_REGION = "us-west-2"
+DEFAULT_TABLE_PREFIX = "fe_examples_"
+DEFAULT_PYTHON_VERSION = "3.12"
+DEFAULT_FINEWEB_SOURCE_TABLE = "fineweb_edu"
+DEFAULT_REGISTER_TIMEOUT_MIN = 30
+DEFAULT_REFRESH_TIMEOUT_MIN = 240
+
+VALID_CONFLICT_POLICIES = ("clone", "fail")
+
+# Environment fallbacks, so a bug-bash shell can run without a config file.
+ENV_API_KEY = "LANCEDB_API_KEY"
+ENV_HOST_OVERRIDE = "LANCEDB_HOST_OVERRIDE"
+ENV_REGION = "LANCEDB_REGION"
+ENV_DB_URI = "LANCEDB_DB_URI"
+
+_TRUTHY = {"true", "1", "yes", "on"}
+
+
+def _as_bool(value: object) -> bool:
+    """Coerce a YAML scalar (native bool or a string like ``"false"``) to bool.
+
+    YAML parses bare ``false`` to ``False`` but quoted ``"false"`` to the string
+    ``"false"`` (truthy), so both forms are normalized. Absent/None → ``False``.
+    """
+    if isinstance(value, str):
+        return value.strip().lower() in _TRUTHY
+    return bool(value)
+
+
+@dataclass
+class Config:
+    """Resolved configuration for one remote database."""
+
+    lancedb_api_key: str
+    host_override: str
+    lancedb_region: str = DEFAULT_REGION
+    db_uri: str = DEFAULT_DB_URI
+    table_prefix: str = DEFAULT_TABLE_PREFIX
+    gpu: bool = False
+    python_version: str = DEFAULT_PYTHON_VERSION
+    hf_token: str | None = None
+    # Read-only shared table the fineweb example samples from. Never prefixed,
+    # never written: a Function binding would freeze its schema for everyone.
+    fineweb_source_table: str = DEFAULT_FINEWEB_SOURCE_TABLE
+    register_timeout_min: int = DEFAULT_REGISTER_TIMEOUT_MIN
+    refresh_timeout_min: int = DEFAULT_REFRESH_TIMEOUT_MIN
+    # What to do when the server refuses a second Function column on a table:
+    # "clone" snapshots the table and binds there, "fail" raises.
+    on_binding_conflict: str = "clone"
+
+    def table(self, name: str) -> str:
+        """The prefixed table name for an example table."""
+        return f"{self.table_prefix}{name}"
+
+    def function(self, name: str) -> str:
+        """The catalog name for an example Function, e.g. ``fe_examples.image_info``.
+
+        The Function name grammar allows ``.`` and ``-`` but the prefix's trailing
+        ``_`` would read oddly, so ``fe_examples_`` → ``fe_examples.``. An empty
+        prefix leaves the bare name.
+        """
+        stem = self.table_prefix.rstrip("_")
+        return f"{stem}.{name}" if stem else name
+
+
+# Uri schemes that mean "somewhere else, deliberately": passed through untouched.
+_URI_PATH_PREFIXES = ("/", "./", "../", "~")
+
+
+def normalize_db_uri(db_uri: str) -> str:
+    """Restore the ``db://`` scheme on a scheme-less ``db_uri``.
+
+    lancedb reads any uri that is *not* ``db://…`` as an on-disk database created
+    relative to the working directory, so a bare ``demos`` would silently give you
+    a local ``./demos/`` while you believe you are talking to the cluster. A bare
+    name is always a mistake here, so it is corrected and logged at WARNING.
+    """
+    value = db_uri.strip()
+    if not value or "://" in value or value.startswith(_URI_PATH_PREFIXES):
+        return db_uri
+    corrected = f"db://{value}"
+    logger.warning(
+        "db_uri %r has no scheme — using %r (lancedb would otherwise have opened "
+        "an on-disk database at ./%s)",
+        db_uri,
+        corrected,
+        value,
+    )
+    return corrected
+
+
+def load_config(
+    config_path: Path | None = None,
+    *,
+    db_uri_override: str | None = None,
+    gpu_override: bool | None = None,
+) -> Config:
+    """Load configuration from ``config_path`` (default: ./config.yaml).
+
+    The file is optional only when ``LANCEDB_API_KEY`` and
+    ``LANCEDB_HOST_OVERRIDE`` are both set in the environment; otherwise a
+    missing file, key, or host is an error naming what to add.
+
+    ``db_uri_override`` (a ``--db-uri`` flag) and ``gpu_override`` (``--gpu``)
+    take precedence over the file. They are resolved here rather than by
+    assigning to the returned Config so :func:`normalize_db_uri` stays on the
+    single path every caller uses.
+    """
+    if config_path is None:
+        config_path = Path("config.yaml")
+
+    data: dict = {}
+    if config_path.exists():
+        data = yaml.safe_load(config_path.read_text()) or {}
+
+    api_key = data.get("lancedb_api_key") or os.environ.get(ENV_API_KEY)
+    host = data.get("host_override") or os.environ.get(ENV_HOST_OVERRIDE)
+    if not api_key or not host:
+        missing = [
+            name
+            for name, value in (
+                ("lancedb_api_key", api_key),
+                ("host_override", host),
+            )
+            if not value
+        ]
+        where = (
+            f"in {config_path}"
+            if config_path.exists()
+            else f"({config_path} not found — copy config-example.yaml to config.yaml)"
+        )
+        raise RuntimeError(
+            f"missing required config {where}: {', '.join(missing)} "
+            f"(or set {ENV_API_KEY} / {ENV_HOST_OVERRIDE})"
+        )
+
+    conflict = str(data.get("on_binding_conflict") or "clone").lower()
+    if conflict not in VALID_CONFLICT_POLICIES:
+        raise RuntimeError(
+            f"invalid on_binding_conflict {conflict!r}; expected one of "
+            f"{VALID_CONFLICT_POLICIES}"
+        )
+
+    gpu = _as_bool(data.get("gpu")) if gpu_override is None else bool(gpu_override)
+    return Config(
+        lancedb_api_key=str(api_key),
+        host_override=str(host),
+        lancedb_region=str(
+            data.get("lancedb_region") or os.environ.get(ENV_REGION) or DEFAULT_REGION
+        ),
+        db_uri=normalize_db_uri(
+            db_uri_override
+            or data.get("db_uri")
+            or os.environ.get(ENV_DB_URI)
+            or DEFAULT_DB_URI
+        ),
+        table_prefix=str(
+            data.get("table_prefix")
+            if data.get("table_prefix") is not None
+            else DEFAULT_TABLE_PREFIX
+        ),
+        gpu=gpu,
+        python_version=str(data.get("python_version") or DEFAULT_PYTHON_VERSION),
+        hf_token=data.get("hf_token") or None,
+        fineweb_source_table=str(
+            data.get("fineweb_source_table") or DEFAULT_FINEWEB_SOURCE_TABLE
+        ),
+        register_timeout_min=int(
+            data.get("register_timeout_min") or DEFAULT_REGISTER_TIMEOUT_MIN
+        ),
+        refresh_timeout_min=int(
+            data.get("refresh_timeout_min") or DEFAULT_REFRESH_TIMEOUT_MIN
+        ),
+        on_binding_conflict=conflict,
+    )
