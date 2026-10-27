@@ -144,8 +144,44 @@ def describe_udf(udf_def: Any) -> str:
     )
 
 
+# Catalog keys a server may use to echo back the source artifact digest. 0.41
+# moved the environment into an OCI image, so the digest a client can compute
+# (``registration_request.artifact.digest``) is no longer a field of its own.
+_SOURCE_DIGEST_KEYS = ("artifact_digest", "source_digest", "digest")
+
+
+def function_source_digest(fv: Any) -> str | None:
+    """The packaged-source digest of a catalog version, or ``None``.
+
+    0.41 replaced ``FunctionVersion.artifact`` with an OCI ``image`` whose
+    manifest digest covers the built environment rather than the source, so on
+    such a catalog there is nothing to compare and this returns ``None``. Some
+    servers echo the source digest back in ``metadata``.
+    """
+    artifact = getattr(fv, "artifact", None)
+    digest = getattr(artifact, "digest", None)
+    if digest:
+        return str(digest)
+    metadata = getattr(fv, "metadata", None) or {}
+    if isinstance(metadata, Mapping):
+        for key in _SOURCE_DIGEST_KEYS:
+            if metadata.get(key):
+                return str(metadata[key])
+    return None
+
+
 def find_registered(conn: Any, udf_def: Any) -> Any | None:
-    """The catalog version whose name + artifact digest + runtime match ``udf_def``."""
+    """The catalog version whose name + source digest + runtime match ``udf_def``.
+
+    Reuse needs the digest of the *packaged source*, which is the only thing a
+    client can recompute. lancedb 0.41 replaced ``FunctionVersion.artifact``
+    with an OCI ``image`` whose manifest digest covers the built environment
+    instead, so on such a catalog there is usually nothing to compare and this
+    returns ``None``. That is deliberate: registering again is correct (the
+    server is content-addressed and reuses the baked environment), whereas
+    matching on name alone would silently reuse a stale body whenever a
+    ``globals_override`` changed a constant without changing the signature.
+    """
     rr = udf_def.registration_request
     try:
         versions = conn.list_functions()
@@ -155,8 +191,7 @@ def find_registered(conn: Any, udf_def: Any) -> Any | None:
     for fv in versions:
         if getattr(fv, "name", None) != rr.name:
             continue
-        artifact = getattr(fv, "artifact", None)
-        if getattr(artifact, "digest", None) != rr.artifact.digest:
+        if function_source_digest(fv) != rr.artifact.digest:
             continue
         runtime = getattr(fv, "runtime", None)
         if runtime is not None and runtime != rr.runtime:

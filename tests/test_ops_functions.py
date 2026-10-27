@@ -16,29 +16,28 @@ def _conn() -> FakeConn:
         functions=[
             fake_function_version(
                 "fe_examples.text_stats",
-                "fv_old",
-                created_at="2026-01-01T00:00:00Z",
+                "1",
+                created_at_millis=1767225600000,  # 2026-01-01
                 fields=(("word_count", "int64"), ("avg_word_len", "double")),
             ),
             fake_function_version(
                 "fe_examples.text_stats",
-                "fv_new",
-                created_at="2026-02-01T00:00:00Z",
+                "2",
+                created_at_millis=1769904000000,  # 2026-02-01
                 fields=(("word_count", "int64"),),
             ),
             fake_function_version(
                 "fe_examples.minilm_embedding",
-                "fv_emb",
-                gpu=True,
-                packages=("torch==2.4.0", "sentence-transformers", "numpy", "extra"),
-                env={"HF_HOME": "/tmp/hf_cache"},
+                "1",
+                initialization=(("model_id", "utf8"),),
+                metadata={"artifact_digest": "sha256:abc123"},
                 output_type="fixed_size_list<float32>[384]",
             ),
             fake_function_version(
                 "fe_examples.ffmpeg_version",
-                "fv_ff",
-                packages=("ffmpeg",),
-                channels=("conda-forge",),
+                "1",
+                namespace_path=("media",),
+                disabled=True,
             ),
         ]
     )
@@ -54,33 +53,44 @@ def conn(monkeypatch: pytest.MonkeyPatch) -> FakeConn:
 def test_format_function_row_and_detail_are_getattr_tolerant() -> None:
     row = functions.format_function_row(object())
     assert row.startswith("-")
-    assert "cpu" in row
+    assert "active" in row  # a catalog entry is active unless it says otherwise
     detail = functions.format_function_detail(object())
     assert "name:      -" in detail
     assert "inputs:    (none)" in detail
-    assert "runtime:" not in detail
+    assert "image:" not in detail
 
     fv = fake_function_version(
-        gpu=True,
-        packages=("a", "b", "c", "d"),
-        env={"K": "v"},
         fields=(("x", "int64"),),
+        initialization=(("model_id", "utf8"),),
+        metadata={"artifact_digest": "sha256:abc123"},
     )
     row = functions.format_function_row(fv)
-    assert "gpu" in row and "a, b, c +1" in row
+    assert "active" in row and "2026-01-01" in row
     detail = functions.format_function_detail(fv)
     assert "text: utf8 (nullable)" in detail
     assert "output:    struct" in detail and "    x: int64" in detail
-    assert "gpu=True" in detail
-    assert "    K=v" in detail
-    assert "runtime_digest: sha256:rrrrrrrr" in detail
+    assert "image:     sha256:" in detail and "(source)" in detail
+    assert "init:" in detail and "    model_id: utf8" in detail
+    assert "    artifact_digest=sha256:abc123" in detail
+
+
+def test_disabled_and_namespaced_versions_render() -> None:
+    fv = fake_function_version(
+        "fe_examples.probe", "3", namespace_path=("media",), disabled=True
+    )
+    row = functions.format_function_row(fv)
+    assert "media" in row and "disabled" in row
+    detail = functions.format_function_detail(fv)
+    assert "namespace: media" in detail
+    assert "state:     disabled" in detail
+    assert "version:   3" in detail
 
 
 def test_listing(conn: FakeConn) -> None:
     result = runner.invoke(functions.app, [])
     assert result.exit_code == 0, result.output
     assert "functions: 4" in result.output
-    assert "NAME" in result.output and "PACKAGES" in result.output
+    assert "NAME" in result.output and "NAMESPACE" in result.output
     lines = [
         line for line in result.output.splitlines() if line.startswith("fe_examples.")
     ]
@@ -90,8 +100,8 @@ def test_listing(conn: FakeConn) -> None:
         "fe_examples.text_stats",
         "fe_examples.text_stats",
     ]
-    assert "torch==2.4.0, sentence-transformers, numpy +1" in result.output
-    assert " gpu " in result.output
+    assert "disabled" in result.output  # the ffmpeg entry
+    assert "media" in result.output  # its namespace
 
 
 def test_listing_empty(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,16 +115,16 @@ def test_describe_defaults_to_newest(conn: FakeConn) -> None:
     result = runner.invoke(functions.app, ["describe", "fe_examples.text_stats"])
     assert result.exit_code == 0, result.output
     assert "(2 versions; showing the newest)" in result.output
-    assert "version:   fv_new" in result.output
+    assert "version:   2" in result.output
     assert "avg_word_len" not in result.output
 
 
 def test_describe_explicit_version_and_missing(conn: FakeConn) -> None:
     result = runner.invoke(
-        functions.app, ["describe", "fe_examples.text_stats", "--version", "fv_old"]
+        functions.app, ["describe", "fe_examples.text_stats", "--version", "1"]
     )
     assert result.exit_code == 0, result.output
-    assert "version:   fv_old" in result.output
+    assert "version:   1" in result.output
     assert "avg_word_len: double" in result.output
 
     result = runner.invoke(functions.app, ["describe", "nope"])
@@ -126,28 +136,29 @@ def test_describe_explicit_version_and_missing(conn: FakeConn) -> None:
     assert "nope@v not found" in result.output
 
 
-def test_describe_shows_conda_channels_and_env(conn: FakeConn) -> None:
-    result = runner.invoke(functions.app, ["describe", "fe_examples.ffmpeg_version"])
-    assert result.exit_code == 0, result.output
-    assert "env:       conda" in result.output
-    assert "channels: conda-forge" in result.output
-
+def test_describe_shows_initialization_and_metadata(conn: FakeConn) -> None:
     result = runner.invoke(functions.app, ["describe", "fe_examples.minilm_embedding"])
-    assert "HF_HOME=/tmp/hf_cache" in result.output
+    assert result.exit_code == 0, result.output
+    assert "init:" in result.output and "model_id: utf8" in result.output
+    assert "artifact_digest=sha256:abc123" in result.output
     assert "output:    fixed_size_list<float32>[384]" in result.output
+
+    result = runner.invoke(functions.app, ["describe", "fe_examples.ffmpeg_version"])
+    assert "namespace: media" in result.output
+    assert "state:     disabled" in result.output
 
 
 def test_drop_single_version(conn: FakeConn) -> None:
     result = runner.invoke(
         functions.app,
-        ["drop", "fe_examples.text_stats", "--version", "fv_old", "--yes"],
+        ["drop", "fe_examples.text_stats", "--version", "1", "--yes"],
     )
     assert result.exit_code == 0, result.output
-    assert "dropped fe_examples.text_stats@fv_old" in result.output
-    assert conn.dropped_functions == [("fe_examples.text_stats", "fv_old")]
+    assert "dropped fe_examples.text_stats@1" in result.output
+    assert conn.dropped_functions == [("fe_examples.text_stats", "1")]
     assert [
         f.version for f in conn.functions if f.name == "fe_examples.text_stats"
-    ] == ["fv_new"]
+    ] == ["2"]
 
 
 def test_drop_all_versions_confirms(conn: FakeConn) -> None:
@@ -161,11 +172,11 @@ def test_drop_all_versions_confirms(conn: FakeConn) -> None:
         functions.app, ["drop", "fe_examples.text_stats", "--all-versions"], input="y\n"
     )
     assert result.exit_code == 0, result.output
-    assert "- fe_examples.text_stats@fv_new" in result.output
-    assert "- fe_examples.text_stats@fv_old" in result.output
+    assert "- fe_examples.text_stats@2" in result.output
+    assert "- fe_examples.text_stats@1" in result.output
     assert sorted(conn.dropped_functions) == [
-        ("fe_examples.text_stats", "fv_new"),
-        ("fe_examples.text_stats", "fv_old"),
+        ("fe_examples.text_stats", "1"),
+        ("fe_examples.text_stats", "2"),
     ]
 
 

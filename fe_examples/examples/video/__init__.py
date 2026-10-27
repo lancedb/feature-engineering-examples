@@ -1,26 +1,89 @@
-"""Video example — deferred to Feature Engineering V2 M2.
+"""Video clip pipeline — chunk videos into clips, then embed each start frame.
 
-The Geneva video pipeline chunked each video into clips with a *chunker* UDTF
-(one input row → many output rows) refreshed through a UDTF materialized view.
-FEv2 M1 registers scalar Functions only (one row in, one row out), so there is
-no clips table to compute frame features on. The frame stages (CLIP embedding,
-BLIP caption, OpenPose) are ordinary scalar Functions over a ``frame`` bytes
-column and port directly once a chunking primitive exists; see README.md here.
+Deferred through Feature Engineering V2 M1, restored by lancedb 0.41.
+
+M1 registered scalar Functions only (one row in, one row out), so there was no
+way to turn one video row into many clip rows and therefore no clips table to
+compute frame features on. 0.41 lets a registered Function sit in a view's
+``FROM`` position, where it yields one row per element it returns — the 1 → N
+primitive geneva spelled ``@geneva.chunker`` + ``create_udtf_view``.
+
+So ``chunk-videos`` registers an ordinary Function returning
+``list<struct{chunk_id, start_sec, end_sec, clip_bytes, frame}>`` and expands
+``videos`` through it into a materialized view. That view is a normal table, so
+``frame-embed`` binds the *same* OpenCLIP Function the images example uses to
+its ``frame`` column.
 """
 
 from __future__ import annotations
 
-from fe_examples.core.spec import Example
+from fe_examples.core.spec import COMMON_HELP, Example, Step, params_from_signature
+from fe_examples.examples.video import chunk, frame_embed, ingest
+
+_HELP = COMMON_HELP | {
+    "video_dir": "Local directory of video files (*.mp4, *.mov, *.m4v, *.webm).",
+    "clips_table": "Name of the clips view to create (before the table_prefix).",
+    "clip_seconds": "Seconds per clip (0 = the default, 5).",
+    "max_clips": "Cap on clips per video (0 = the default, 20).",
+    "materialized": "Create a MATERIALIZED VIEW; falls back to a plain VIEW if refused.",
+    "model_name": "OpenCLIP architecture (empty = the shared default).",
+    "pretrained": "OpenCLIP pretrained tag (empty = the shared default).",
+    "dim": "Embedding dimensions (0 = the model's own).",
+}
+
+INGEST = Step(
+    key="ingest-videos",
+    title="Ingest videos",
+    description=(
+        "Load every video under `--video-dir` into a `videos` table (`video_id` "
+        "+ `video` as plain binary), one fragment per file. There is no "
+        "synthetic fallback: generating a video needs an encoder the base "
+        "install does not carry."
+    ),
+    run=ingest.run,
+    params=params_from_signature(
+        ingest.run, help=_HELP, bounds={"frag_size": (1, None)}
+    ),
+)
+
+CHUNK = Step(
+    key="chunk-videos",
+    title="Chunk videos into clips (1 → N)",
+    description=(
+        "Register the `video_clips` Function (PyAV) and expand `videos` through "
+        "it with `FROM videos, video_clips(video) AS clip`, which emits one row "
+        "per clip. This is the table-function primitive M1 lacked — the reason "
+        "this example was deferred."
+    ),
+    run=chunk.run,
+    requires="run ingest-videos first",
+    params=params_from_signature(chunk.run, help=_HELP),
+)
+
+FRAME_EMBED = Step(
+    key="frame-embed",
+    title="Embed clip start frames",
+    description=(
+        "Bind the shared OpenCLIP Function to the clips table's `frame` column. "
+        "The materialized view is an ordinary table, so this is the same "
+        "binding the images example does — no video-specific Function."
+    ),
+    run=frame_embed.run,
+    requires="run chunk-videos first",
+    gpu=True,
+    params=params_from_signature(frame_embed.run, help=_HELP),
+)
 
 EXAMPLE = Example(
     name="video",
-    title="Video clips (deferred to M2)",
+    title="Video clips (1 → N chunking)",
     description=(
-        "Chunking a video into clips is a table function (1 → N rows), which "
-        "Feature Engineering V2 does not expose yet. The frame-level Functions "
-        "(embed, caption, pose) are scalar and will port as soon as a clips table "
-        "can be produced. See `fe_examples/examples/video/README.md`."
+        "Chunk videos into clips with a Function in a view's `FROM` position, "
+        "then CLIP-embed each clip's start frame. Chunking is a table function "
+        "(1 row → N rows), which Feature Engineering V2 gained in lancedb "
+        "0.41.\n\n"
+        "Order: **ingest-videos → chunk-videos → frame-embed**."
     ),
     modality="video",
-    steps=(),
+    steps=(INGEST, CHUNK, FRAME_EMBED),
 )

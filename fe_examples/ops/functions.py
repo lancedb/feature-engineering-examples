@@ -14,6 +14,8 @@ Functions pane renders the same text.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,8 +38,7 @@ app = typer.Typer(
 )
 
 _HEADER = (
-    f"{'NAME':<36} {'VERSION':<14} {'RUNTIME':<8} {'PY':<5} {'GPU':<4} "
-    f"{'PACKAGES':<28} CREATED"
+    f"{'NAME':<36} {'VERSION':<10} {'NAMESPACE':<14} {'STATE':<8} {'IMAGE':<19} CREATED"
 )
 
 
@@ -61,27 +62,37 @@ def function_version(fv: Any) -> str:
     return str(_get(fv, "version", default="-"))
 
 
-def function_gpu(fv: Any) -> bool:
-    return bool(_get(fv, "runtime", "gpu", default=False))
+def function_namespace(fv: Any) -> str:
+    """Dotted namespace path, or ``-`` for the root namespace."""
+    path = _get(fv, "namespace_path", default=()) or ()
+    return ".".join(str(part) for part in path) or "-"
 
 
-def function_packages(fv: Any) -> list[str]:
-    packages = _get(fv, "runtime", "environment", "packages", default=()) or ()
-    return [str(p) for p in packages]
+def function_image(fv: Any) -> str:
+    """The OCI manifest digest (0.41+), falling back to the artifact digest."""
+    digest = _get(fv, "image", "manifest_digest") or _get(fv, "artifact", "digest")
+    return str(digest) if digest else "-"
+
+
+def function_created(fv: Any) -> str:
+    """Creation time as ISO text, from ``created_at_millis`` or ``created_at``."""
+    millis = _get(fv, "created_at_millis")
+    if millis is not None:
+        moment = datetime.fromtimestamp(int(millis) / 1000, tz=UTC)
+        return moment.isoformat(timespec="seconds")
+    return str(_get(fv, "created_at", default="-"))
+
+
+def function_state(fv: Any) -> str:
+    return "disabled" if _get(fv, "disabled", default=False) else "active"
 
 
 def format_function_row(fv: Any) -> str:
-    """One listing row: name, version, runtime kind, python, gpu, packages, created."""
-    packages = function_packages(fv)
-    shown = ", ".join(packages[:3]) + (
-        f" +{len(packages) - 3}" if len(packages) > 3 else ""
-    )
+    """One listing row: name, version, namespace, state, image digest, created."""
     return (
-        f"{function_name(fv):<36} {function_version(fv):<14} "
-        f"{_get(fv, 'runtime', 'kind', default='-')!s:<8} "
-        f"{_get(fv, 'runtime', 'python_version', default='-')!s:<5} "
-        f"{'gpu' if function_gpu(fv) else 'cpu':<4} "
-        f"{shown or '-':<28} {_get(fv, 'created_at', default='-')}"
+        f"{function_name(fv):<36} {function_version(fv):<10} "
+        f"{function_namespace(fv):<14} {function_state(fv):<8} "
+        f"{function_image(fv)[:19]:<19} {function_created(fv)}"
     )
 
 
@@ -96,19 +107,27 @@ def _describe_type(node: Any) -> str:
 
 
 def format_function_detail(fv: Any) -> str:
-    """Render a ``FunctionVersion`` as text: identity, artifact, signature, runtime."""
+    """Render a ``FunctionVersion`` as text: identity, image, signature, secrets.
+
+    0.41 catalogs do not report the Python runtime: the environment is baked
+    into the OCI image, and the manifest digest is what identifies it.
+    """
     lines = [
         f"name:      {function_name(fv)}",
         f"version:   {function_version(fv)}",
-        f"created:   {_get(fv, 'created_at', default='-')}",
+        f"namespace: {function_namespace(fv)}",
+        f"state:     {function_state(fv)}",
+        f"created:   {function_created(fv)}",
     ]
-    artifact = _get(fv, "artifact")
-    if artifact is not None:
+    for key in ("object_id", "location"):
+        value = _get(fv, key)
+        if value:
+            lines.append(f"{key + ':':<10} {value}")
+    image = _get(fv, "image")
+    if image is not None:
+        source = " (source)" if _get(image, "source", default=False) else ""
         lines.append(
-            "artifact:  "
-            f"{_get(artifact, 'kind', default='-')} "
-            f"{_get(artifact, 'digest', default='')} "
-            f"entrypoint={_get(artifact, 'entrypoint', default='-')}".rstrip()
+            f"image:     {_get(image, 'manifest_digest', default='-')}{source}"
         )
     inputs = _get(fv, "signature", "inputs", default=()) or ()
     lines.append("inputs:" if inputs else "inputs:    (none)")
@@ -121,43 +140,41 @@ def format_function_detail(fv: Any) -> str:
             lines.append(
                 f"    {_get(field, 'name', default='?')}: {_describe_type(field)}"
             )
-    runtime = _get(fv, "runtime")
-    if runtime is not None:
-        lines.append(
-            "runtime:   "
-            f"{_get(runtime, 'kind', default='-')} "
-            f"python={_get(runtime, 'python_version', default='-')} "
-            f"gpu={function_gpu(fv)}"
-        )
-        env_kind = _get(runtime, "environment", "kind")
-        packages = function_packages(fv)
-        channels = _get(runtime, "environment", "channels", default=()) or ()
-        if env_kind or packages:
-            lines.append(f"env:       {env_kind or '-'}")
-            for pkg in packages:
-                lines.append(f"    {pkg}")
-            if channels:
-                lines.append(f"    channels: {', '.join(map(str, channels))}")
-        env_vars = _get(runtime, "env") or {}
-        if env_vars:
-            lines.append("env vars:")
-            for key in sorted(env_vars):
-                lines.append(f"    {key}={env_vars[key]}")
-    for key in ("runtime_digest", "environment_digest"):
-        digest = _get(fv, key)
-        if digest:
-            lines.append(f"{key}: {digest}")
+    initialization = _get(fv, "signature", "initialization", default=()) or ()
+    if initialization:
+        lines.append("init:")
+        for field in initialization:
+            lines.append(
+                f"    {_get(field, 'name', default='?')}: {_describe_type(field)}"
+            )
+    bindings = _get(fv, "secret_bindings", default=()) or ()
+    if bindings:
+        lines.append("secrets:")
+        for binding in bindings:
+            secret = _get(binding, "secret_ref", "name", default="?")
+            lines.append(
+                f"    {_get(binding, 'variable', default='?')} <- {secret} "
+                f"({_get(binding, 'kind', default='?')})"
+            )
+    metadata = _get(fv, "metadata", default={}) or {}
+    if metadata:
+        lines.append("metadata:")
+        for key in sorted(metadata):
+            lines.append(f"    {key}={metadata[key]}")
     return "\n".join(lines)
 
 
-def newest_first(versions: list[Any]) -> list[Any]:
-    """Sort ``FunctionVersion``s by ``created_at`` (ISO text), newest first."""
+def newest_first(versions: Iterable[Any]) -> list[Any]:
+    """Sort ``FunctionVersion``s newest first, by creation time then version."""
     return sorted(
-        versions, key=lambda fv: str(_get(fv, "created_at", default="")), reverse=True
+        versions,
+        key=lambda fv: (function_created(fv), function_version(fv)),
+        reverse=True,
     )
 
 
 def _versions_named(conn: Any, name: str) -> list[Any]:
+    # ``list_functions`` returns a paginated Listing on 0.41; it is iterable.
     return newest_first(
         [fv for fv in conn.list_functions() if function_name(fv) == name]
     )

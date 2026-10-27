@@ -1,0 +1,211 @@
+"""Tests for the 1 → N view helper (``fe_examples/core/views.py``).
+
+The SQL builder is pure, so the grammar lancedb 0.41 accepts is pinned here
+rather than discovered on a cluster.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from fe_examples.core import views
+
+
+def test_quote_identifier_only_quotes_what_needs_it() -> None:
+    assert views.quote_identifier("video_clips") == "video_clips"
+    assert views.quote_identifier("clips2") == "clips2"
+    assert views.quote_identifier("VideoClips") == "`VideoClips`"
+    assert views.quote_identifier("has space") == "`has space`"
+    assert views.quote_identifier("ti`ck") == "`ti``ck`"
+
+
+def test_expanded_view_sql_puts_the_function_in_from_position() -> None:
+    sql = views.expanded_view_sql(
+        view_name="fe_examples_video_clips",
+        source_table="fe_examples_videos",
+        function_name="fe_examples.video_clips",
+        arguments=["video"],
+        alias="clip",
+        select=["video_id", "clip.chunk_id", "clip.frame"],
+    )
+    assert sql == (
+        "CREATE MATERIALIZED VIEW fe_examples_video_clips AS "
+        "SELECT video_id, clip.chunk_id, clip.frame "
+        "FROM fe_examples_videos, fe_examples.video_clips(video) AS clip"
+    )
+
+
+def test_expanded_view_sql_select_star_where_and_limit() -> None:
+    sql = views.expanded_view_sql(
+        view_name="v",
+        source_table="t",
+        function_name="fn",
+        arguments=["a", "b"],
+        alias="x",
+        where="a IS NOT NULL",
+        limit=10,
+        materialized=False,
+    )
+    assert sql == (
+        "CREATE VIEW v AS SELECT * FROM t, fn(a, b) AS x WHERE a IS NOT NULL LIMIT 10"
+    )
+
+
+def test_expanded_view_sql_rejects_a_missing_alias_or_arguments() -> None:
+    with pytest.raises(ValueError, match="at least one argument"):
+        views.expanded_view_sql(
+            view_name="v",
+            source_table="t",
+            function_name="fn",
+            arguments=[],
+            alias="x",
+        )
+    with pytest.raises(ValueError, match="needs an alias"):
+        views.expanded_view_sql(
+            view_name="v",
+            source_table="t",
+            function_name="fn",
+            arguments=["a"],
+            alias="",
+        )
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "materialized views are supported only on local databases",
+        "CREATE MATERIALIZED VIEW is not supported here",
+        "syntax error at or near MATERIALIZED",
+    ],
+)
+def test_is_materialized_refusal_recognizes_the_server_messages(message: str) -> None:
+    assert views.is_materialized_refusal(RuntimeError(message))
+
+
+def test_is_materialized_refusal_leaves_other_errors_alone() -> None:
+    assert not views.is_materialized_refusal(RuntimeError("connection reset"))
+
+
+def test_view_outcome_summary_reports_the_fan_out() -> None:
+    outcome = views.ViewOutcome(
+        view_name="v",
+        materialized=True,
+        rows=40,
+        source_rows=4,
+        sql="",
+        elapsed_s=1.25,
+    )
+    assert outcome.summary() == "v: materialized view, 4 -> 40 rows in 1.2s"
+
+    plain = views.ViewOutcome(
+        view_name="v", materialized=False, rows=3, source_rows=0, sql="", elapsed_s=0.5
+    )
+    assert plain.summary() == "v: view, 3 rows in 0.5s"
+
+
+# --- create_expanded_view (end to end against the fakes) ---------------------
+
+
+def _rows(n: int) -> list[dict]:
+    return [{"video_id": f"v{i}", "video": b"\x00"} for i in range(n)]
+
+
+def _udf(cfg):
+    from fe_examples.examples.video.clips import build_video_clips_udf
+
+    return build_video_clips_udf(cfg)
+
+
+def test_create_expanded_view_registers_then_issues_the_ddl() -> None:
+    from tests._fakes import FakeConn, FakeTable, fake_config
+
+    cfg = fake_config()
+    conn = FakeConn({"fe_examples_videos": FakeTable("fe_examples_videos", _rows(4))})
+    out = views.create_expanded_view(
+        conn=conn,
+        cfg=cfg,
+        view_name="fe_examples_video_clips",
+        source_table="fe_examples_videos",
+        udf_def=_udf(cfg),
+        arguments=["video"],
+        alias="clip",
+        select=["video_id", "clip.chunk_id"],
+    )
+    assert conn.registered, "the chunker Function must be registered first"
+    assert conn.queries == [
+        "CREATE MATERIALIZED VIEW fe_examples_video_clips AS "
+        "SELECT video_id, clip.chunk_id "
+        "FROM fe_examples_videos, fe_examples.video_clips(video) AS clip"
+    ]
+    assert out.materialized is True
+    assert out.source_rows == 4
+    assert "materialized view" in out.summary()
+
+
+def test_create_expanded_view_falls_back_to_a_plain_view() -> None:
+    from tests._fakes import FakeConn, FakeTable, fake_config
+
+    cfg = fake_config()
+    conn = FakeConn(
+        {"fe_examples_videos": FakeTable("fe_examples_videos", _rows(1))},
+        sql_error=RuntimeError(
+            "materialized views are supported only on local databases"
+        ),
+    )
+    out = views.create_expanded_view(
+        conn=conn,
+        cfg=cfg,
+        view_name="clips",
+        source_table="fe_examples_videos",
+        udf_def=_udf(cfg),
+        arguments=["video"],
+        alias="clip",
+    )
+    assert len(conn.queries) == 2
+    assert conn.queries[0].startswith("CREATE MATERIALIZED VIEW")
+    assert conn.queries[1].startswith("CREATE VIEW")
+    assert out.materialized is False
+
+
+def test_create_expanded_view_reraises_an_unrelated_failure() -> None:
+    from tests._fakes import FakeConn, FakeTable, fake_config
+
+    cfg = fake_config()
+    conn = FakeConn(
+        {"fe_examples_videos": FakeTable("fe_examples_videos", _rows(1))},
+        sql_error=RuntimeError("connection reset by peer"),
+    )
+    with pytest.raises(RuntimeError, match="connection reset"):
+        views.create_expanded_view(
+            conn=conn,
+            cfg=cfg,
+            view_name="clips",
+            source_table="fe_examples_videos",
+            udf_def=_udf(cfg),
+            arguments=["video"],
+            alias="clip",
+        )
+
+
+def test_create_expanded_view_is_re_runnable() -> None:
+    from tests._fakes import FakeConn, FakeTable, fake_config
+
+    cfg = fake_config()
+    conn = FakeConn(
+        {
+            "fe_examples_videos": FakeTable("fe_examples_videos", _rows(2)),
+            "clips": FakeTable("clips", _rows(8)),
+        }
+    )
+    out = views.create_expanded_view(
+        conn=conn,
+        cfg=cfg,
+        view_name="clips",
+        source_table="fe_examples_videos",
+        udf_def=_udf(cfg),
+        arguments=["video"],
+        alias="clip",
+    )
+    assert conn.queries == []  # a view has no replace; leave it alone
+    assert conn.registered == []
+    assert out.rows == 8

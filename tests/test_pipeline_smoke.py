@@ -82,6 +82,29 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
                     for i in range(2)
                 ],
             ),
+            f"{PREFIX}videos": FakeTable(
+                f"{PREFIX}videos",
+                [
+                    {"video_id": f"v{i}", "video": b"\x00\x00\x00 ftypmp42"}
+                    for i in range(2)
+                ],
+            ),
+            # The clips table frame-embed binds to. chunk-videos writes a
+            # *different* view name (see STEP_ARGS) so it still issues the DDL.
+            f"{PREFIX}video_clips": FakeTable(
+                f"{PREFIX}video_clips",
+                [
+                    {
+                        "video_id": "v0",
+                        "chunk_id": i,
+                        "start_sec": float(i * 5),
+                        "end_sec": float(i * 5 + 5),
+                        "clip_bytes": b"clip",
+                        "frame": make_png(),
+                    }
+                    for i in range(2)
+                ],
+            ),
         }
     )
     cfg = fake_config()
@@ -107,6 +130,10 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         ],
     )
     monkeypatch.chdir(tmp_path)
+    # ingest-videos reads real files; one is enough to exercise the write path.
+    videos = tmp_path / "data" / "videos"
+    videos.mkdir(parents=True)
+    (videos / "sample.mp4").write_bytes(b"\x00\x00\x00 ftypmp42")
     return conn
 
 
@@ -118,6 +145,8 @@ STEP_ARGS: dict[str, list[str]] = {
     "fineweb-embed": ["--no-search-demo"],
     "embed": ["--no-search-demo"],
     "embed-products": ["--no-search-demo"],
+    # A fresh view name, so the 1 -> N DDL actually runs against the fake.
+    "chunk-videos": ["--clips-table", "video_clips_fresh"],
 }
 
 

@@ -87,8 +87,9 @@ from fe_examples.core.tables import (
 from fe_examples.examples import all_examples
 from fe_examples.ops.functions import (
     format_function_detail,
-    function_gpu,
     function_name,
+    function_namespace,
+    function_state,
     function_version,
     newest_first,
 )
@@ -146,12 +147,15 @@ _STATUS_STYLES = {
 
 
 def _function_label(fv: Any) -> str:
-    """Nav leaf for a Function version: ``name@version  kind  gpu|cpu``."""
-    runtime = getattr(fv, "runtime", None)
-    kind = getattr(runtime, "kind", None) or "-"
+    """Nav leaf for a Function version: ``name@version  namespace  state``.
+
+    0.41 catalogs no longer report the runtime, so the GPU marker that used to
+    sit here is not available; the OCI image identifies the environment and is
+    shown in the detail pane.
+    """
     return (
-        f"{function_name(fv)}@{function_version(fv)}  {kind}  "
-        f"{'gpu' if function_gpu(fv) else 'cpu'}"
+        f"{function_name(fv)}@{function_version(fv)}  "
+        f"{function_namespace(fv)}  {function_state(fv)}"
     )
 
 

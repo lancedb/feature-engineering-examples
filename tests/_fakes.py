@@ -19,7 +19,7 @@ import pyarrow as pa
 from lancedb.exceptions import JobCancelledError, JobFailedError, JobNotFoundError
 from lancedb.functions import (
     FunctionApplication,
-    FunctionArtifact,
+    FunctionImage,
     FunctionVersion,
     RefreshColumnResult,
 )
@@ -164,21 +164,41 @@ def refresh_result(
 
 
 def function_version_from(udf_def: Any, version: str | None = None) -> FunctionVersion:
-    """A real ``FunctionVersion`` for a packaged ``UdfDefinition`` (what the server returns)."""
+    """A real ``FunctionVersion`` for a packaged ``UdfDefinition`` (what the server returns).
+
+    0.41 shape: versions are monotonic integers, the environment is an OCI
+    ``image`` rather than an ``artifact`` + ``runtime`` pair, and the packaged
+    source digest only reaches the client if the server echoes it in
+    ``metadata`` — which this fake does, so catalog reuse stays exercised.
+    """
     rr = udf_def.registration_request
+    digest = rr.artifact.digest
     return FunctionVersion(
         name=rr.name,
-        version=version or f"fv_{rr.artifact.digest.split(':')[-1][:8]}",
-        artifact=FunctionArtifact(**rr.artifact.model_dump(exclude={"content"})),
+        namespace_path=(),
+        object_id="fn_" + digest.split(":")[-1][:8],
+        location="catalog://functions/" + rr.name,
+        version=version or "1",
+        image=FunctionImage(
+            manifest_digest="sha256:" + "i" * 64,
+            descriptor={"mediaType": "application/vnd.oci.image.manifest.v1+json"},
+            source=True,
+        ),
         signature=rr.signature,
-        runtime=rr.runtime,
-        runtime_digest="sha256:" + "r" * 8,
-        environment_digest="sha256:" + "e" * 8,
-        created_at="2026-01-01T00:00:00Z",
+        secret_bindings=rr.secret_bindings,
+        created_at_millis=1767225600000,  # 2026-01-01T00:00:00Z
+        metadata={"artifact_digest": digest},
+        disabled=False,
     )
 
 
 # --- tables -----------------------------------------------------------------
+
+# A CREATE [MATERIALIZED] VIEW the fake turns into an ordinary table, the way
+# the server does: a materialized view appears in ``table_names``.
+_CREATE_VIEW = re.compile(
+    r"^\s*CREATE\s+(?:MATERIALIZED\s+)?VIEW\s+(?P<name>`[^`]+`|\w+)", re.IGNORECASE
+)
 
 _NULL_FILTER = re.compile(r"^\s*`?(\w+)`?\s+IS\s+(NOT\s+)?NULL\s*$", re.IGNORECASE)
 
@@ -423,17 +443,20 @@ class FakeConn:
         functions: list[FunctionVersion] | None = None,
         job_tables: dict[str, str] | None = None,
         register_job: FakeJob | None = None,
+        sql_error: Exception | None = None,
     ):
         self.tables: dict[str, FakeTable] = dict(tables or {})
         self.jobs: dict[str, FakeJob] = {j.id: j for j in (jobs or []) if j.id}
         self.functions: list[FunctionVersion] = list(functions or [])
         self.job_tables = dict(job_tables or {})
         self._register_job = register_job
+        self.sql_error = sql_error
         self.dropped: list[str] = []
         self.created: list[str] = []
         self.registered: list[Any] = []
         self.dropped_functions: list[tuple[str, str]] = []
         self.cancelled: list[str] = []
+        self.queries: list[str] = []
 
     # tables
     def table_names(self, **_: Any) -> list[str]:
@@ -456,6 +479,17 @@ class FakeConn:
     def drop_table(self, name: str) -> None:
         self.dropped.append(name)
         self.tables.pop(name, None)
+
+    # SQL (views, materialized views)
+    def execute_query(self, query: str, **_: Any) -> Any:
+        self.queries.append(query)
+        if self.sql_error is not None:
+            error, self.sql_error = self.sql_error, None
+            raise error
+        name = _CREATE_VIEW.match(query)
+        if name:
+            self.tables.setdefault(name.group("name").strip("`"), FakeTable("view"))
+        return None
 
     # catalog
     def create_function_async(self, udf_def: Any) -> FakeJob:
@@ -533,30 +567,30 @@ def patch_backend(
 
 def fake_function_version(
     name: str = "fe_examples.text_stats",
-    version: str = "fv_00000001",
+    version: str = "1",
     *,
-    gpu: bool = False,
-    packages: tuple[str, ...] = (),
-    channels: tuple[str, ...] = (),
-    env: dict[str, str] | None = None,
+    namespace_path: tuple[str, ...] = (),
     inputs: tuple[tuple[str, str], ...] = (("text", "utf8"),),
     output_type: str = "int64",
     fields: tuple[tuple[str, str], ...] = (),
-    created_at: str = "2026-01-01T00:00:00Z",
-    python_version: str = "3.12",
+    initialization: tuple[tuple[str, str], ...] = (),
+    created_at_millis: int = 1767225600000,  # 2026-01-01T00:00:00Z
+    metadata: dict[str, str] | None = None,
+    disabled: bool = False,
 ) -> FunctionVersion:
-    """A real ``FunctionVersion`` built by hand (no packaged UDF needed).
+    """A real 0.41 ``FunctionVersion`` built by hand (no packaged UDF needed).
 
     ``fields`` makes the output a struct with those ``(name, arrow_type)``
-    members; otherwise the output is the scalar ``output_type``.
+    members; otherwise the output is the scalar ``output_type``. There is no
+    runtime: 0.41 bakes the environment into the OCI image, so the catalog
+    reports a manifest digest instead of packages, python version and a GPU
+    marker.
     """
     from lancedb.functions import (
         FunctionOutput,
         FunctionParameter,
         FunctionResultField,
         FunctionSignature,
-        PythonEnvironmentSpec,
-        PythonRuntimeSpec,
     )
 
     output = (
@@ -574,11 +608,14 @@ def fake_function_version(
     )
     return FunctionVersion(
         name=name,
+        namespace_path=namespace_path,
+        object_id="fn_" + name.rsplit(".", 1)[-1],
+        location="catalog://functions/" + name,
         version=version,
-        artifact=FunctionArtifact(
-            kind="python_source",
-            digest="sha256:" + "a" * 16,
-            entrypoint=name.rsplit(".", 1)[-1],
+        image=FunctionImage(
+            manifest_digest="sha256:" + "i" * 64,
+            descriptor={"mediaType": "application/vnd.oci.image.manifest.v1+json"},
+            source=True,
         ),
         signature=FunctionSignature(
             inputs=tuple(
@@ -586,19 +623,12 @@ def fake_function_version(
                 for n, t in inputs
             ),
             output=output,
-        ),
-        runtime=PythonRuntimeSpec(
-            kind="python_v2" if gpu else "python",
-            python_version=python_version,
-            environment=PythonEnvironmentSpec(
-                kind="conda" if channels else "pip",
-                packages=tuple(packages),
-                channels=tuple(channels),
+            initialization=tuple(
+                FunctionParameter(name=n, arrow_type=t, nullable=False)
+                for n, t in initialization
             ),
-            env=dict(env or {}) or None,
-            gpu=True if gpu else None,
         ),
-        runtime_digest="sha256:" + "r" * 8,
-        environment_digest="sha256:" + "e" * 8,
-        created_at=created_at,
+        created_at_millis=created_at_millis,
+        metadata=dict(metadata or {}),
+        disabled=disabled,
     )

@@ -15,7 +15,7 @@ expansion, model environments, conda, failure inspection), and the
 
 - New to the CLIs? Read [`CLI_ARCHITECTURE.md`](CLI_ARCHITECTURE.md).
 - Adding a step or a Function? Read [`AUTHORING.md`](AUTHORING.md).
-- Video is deferred to M2 (chunking is a table function): [`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md).
+- Chunking one row into many (video): [`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md).
 
 ## How it works
 
@@ -125,24 +125,26 @@ steps) `--gpu/--no-gpu`.
 
 ## What changed vs Geneva
 
-| Geneva v1 | Feature Engineering V2 (this repo) |
+| Geneva v1 | Feature Engineering V2 (this repo, lancedb 0.41) |
 |---|---|
-| `@geneva.udf(data_type=, num_cpus=, num_gpus=, memory=, version=uuid4, manifest=)` | `@udf(pip=, conda=, env=, python_version=, gpu: bool)`; versions are content-addressed |
-| Scalar, batch (`pa.Array`), and stateful class UDFs; cloudpickled | **Plain module-level `def` only**, shipped as source text. No classes, closures, factories, defaults, `*args`, stacked decorators |
-| `setup()` loads the model once | `_MODEL = None` module global + `global _MODEL` inside the body |
-| Factory `build_*_udf(model_id=...)` closes over args | Module constants inlined at packaging (`package_udf(globals_override=...)`) |
-| Helpers in `_shared/` imported by the UDF | Helpers **inside the body** (package modules do not exist on the worker) |
-| `field_metadata=`, `large_binary`, numpy returns | `binary`; no output metadata; return Python lists |
+| `@geneva.udf(data_type=, num_cpus=, num_gpus=, memory=, version=uuid4, manifest=)` | `@udf(pip=, conda=, env=, python_version=, gpu: bool, code=)`; versions are content-addressed |
+| Scalar, batch (`pa.Array`), and stateful class UDFs; cloudpickled | Same three shapes, shipped as **source text** rather than pickles: a plain `def`, a `def` taking `pa.Array`/`pa.RecordBatch`, or a **class** with `__init__`/`__call__`/`close()`. No closures, lambdas or nested definitions |
+| `setup()` loads the model once | `__init__` loads it once per instance. (The older `_MODEL = None` + `global _MODEL` idiom still works and is what the Functions in this repo currently use) |
+| Factory `build_*_udf(model_id=...)` closes over args | **Initialization fields**: annotated `__init__` parameters become per-binding constants. (This repo still bakes literals with `package_udf(globals_override=...)`) |
+| Helpers in `_shared/` imported by the UDF | `udf(code=[module, ...])` ships modules with the Function. (This repo still keeps helpers inside the body) |
+| `field_metadata=`, `large_binary`, numpy returns | `binary` or `large_binary`; **no output metadata**; return Python lists. A `BlobReader` parameter streams a Blob V2 field |
 | `input_columns=[...]` | `fn(param=col("column"))`, keyword-only, bare `col()` only |
-| `table.add_columns({c: udf}); table.backfill(c, concurrency=, task_size=, ...)` | `add_columns(...)` then `refresh_column_async(c).wait()`; resources are the platform's |
-| `on_error=skip_on_error()`, `table.get_errors()` | A raising row **fails the job** (3 attempts). Inspect `job.failure`, `job.events()` |
-| Drop a column and re-backfill to change the UDF | **Schema is frozen** once a Function column exists: no `add_columns`, `drop_columns`, `alter_columns`, `update`, `merge_insert`. More Function columns are fine; declare SQL columns first; `--reset` drops the whole table |
-| UDF over another UDF's column | Blocked (computed-on-computed). Fuse the Functions (pdf) or snapshot into a plain table (audio) |
-| `@geneva.chunker` UDTFs, `create_udtf_view`, MV-hosted UDFs | Not in M1 — video deferred; products embedding is a table column |
+| `table.add_columns({c: udf}); table.backfill(c, concurrency=, task_size=, ...)` | `add_columns(...)` then `refresh_column_async(c).wait()`, or `auto_refresh_enabled=`/`auto_refresh_interval_seconds=`; resources are the platform's |
+| `on_error=skip_on_error()`, `table.get_errors()` | The policy is server-side; read what it skipped with `table.function_errors(job_id=, column=, limit=)` |
+| Drop a column and re-backfill to change the UDF | Historically the schema froze once a Function column existed. The error string behind the clone fallback is gone in 0.41 — **unverified on the cluster**, so the fallback stays for now |
+| UDF over another UDF's column | Still blocked as far as this repo has tested (computed-on-computed): the pdf Functions stay fused, audio still snapshots |
+| `@geneva.chunker` UDTFs, `create_udtf_view`, MV-hosted UDFs | A **Function in a view's `FROM` position** yields one row per element it returns, and `UNNEST(col)` expands a list column. See the [video example](fe_examples/examples/video/README.md) |
 | `--mode local` (local Lance + Ray) | Remote only |
+| — | **New:** Secrets (`db.create_secret` + `EnvVarSecret`), Function namespaces, `db.pause_job`/`resume_job` |
 
-The full analysis of what M2 needs to close these gaps lives outside the repo
-(`V2_FEATURE_GAPS.md`, shared with the FE team).
+The gap analysis lives outside the repo, shared with the FE team:
+`V2_FEATURE_GAPS.md` (written against 0.39.0b8) and the two 0.41 one-pagers
+beside it, `FEV2_041_FINDINGS.pdf` and `FEV2_041_VIDEO_UNLOCK.pdf`.
 
 ## Interactive runner (TUI)
 
@@ -216,6 +218,18 @@ uv run export-audio --out-dir ./audio_out    # .wav files written client-side
 
 The snapshot step exists because a Function cannot read another Function's
 output column.
+
+### Video clips (1 → N chunking)
+
+```bash
+uv run ingest-videos --video-dir ./data/videos   # video_id + video (binary), one fragment per file
+uv run chunk-videos                              # Function in the view's FROM position → one row per clip
+uv run frame-embed                               # the shared OpenCLIP Function, bound to the clips table
+```
+
+Not yet run against the cluster — see
+[`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md)
+for what still needs confirming.
 
 ### Debugging
 

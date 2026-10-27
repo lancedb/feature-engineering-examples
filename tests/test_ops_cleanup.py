@@ -26,9 +26,9 @@ def _conn() -> FakeConn:
             "unrelated": FakeTable(),
         },
         functions=[
-            fake_function_version("fe_examples.text_stats", "fv_1"),
-            fake_function_version("fe_examples.text_stats", "fv_2"),
-            fake_function_version("someone_else.udf", "fv_x"),
+            fake_function_version("fe_examples.text_stats", "1"),
+            fake_function_version("fe_examples.text_stats", "2"),
+            fake_function_version("someone_else.udf", "1"),
         ],
     )
 
@@ -71,7 +71,7 @@ def test_cleanup_dry_run_lists_without_dropping(
     result = runner.invoke(cleanup.app, ["--dry-run", "--functions"])
     assert result.exit_code == 0, result.output
     assert "- fe_examples_images" in result.output
-    assert "- fe_examples.text_stats@fv_1" in result.output
+    assert "- fe_examples.text_stats@1" in result.output
     assert "someone_else.udf" not in result.output
     assert "dry run" in result.output
     assert conn.dropped == [] and conn.dropped_functions == []
@@ -86,8 +86,8 @@ def test_cleanup_functions_uses_the_function_prefix(
     assert result.exit_code == 0, result.output
     assert "functions (prefix 'fe_examples.')" in result.output
     assert conn.dropped_functions == [
-        ("fe_examples.text_stats", "fv_1"),
-        ("fe_examples.text_stats", "fv_2"),
+        ("fe_examples.text_stats", "1"),
+        ("fe_examples.text_stats", "2"),
     ]
     assert [f.name for f in conn.functions] == ["someone_else.udf"]
 
@@ -97,7 +97,7 @@ def test_cleanup_functions_uses_the_function_prefix(
         cleanup.app, ["--yes", "--functions", "--function-prefix", "someone_else."]
     )
     assert result.exit_code == 0, result.output
-    assert conn.dropped_functions == [("someone_else.udf", "fv_x")]
+    assert conn.dropped_functions == [("someone_else.udf", "1")]
 
 
 def test_cleanup_never_targets_fineweb_edu_even_with_empty_prefix(
@@ -139,11 +139,11 @@ def test_cleanup_nothing_to_do_and_per_item_errors(
     result = runner.invoke(cleanup.app, ["--yes", "--functions"])
     assert result.exit_code == 0, result.output
     assert "skip fe_examples_images: locked fe_examples_images" in result.output
-    assert "skip fe_examples.text_stats@fv_1: not found" in result.output
+    assert "skip fe_examples.text_stats@1: not found" in result.output
 
     def _boom(name, *, version):
         raise RuntimeError("catalog down")
 
     monkeypatch.setattr(conn, "drop_function", _boom)
     result = runner.invoke(cleanup.app, ["--yes", "--functions"])
-    assert "skip fe_examples.text_stats@fv_1: catalog down" in result.output
+    assert "skip fe_examples.text_stats@1: catalog down" in result.output

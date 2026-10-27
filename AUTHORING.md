@@ -30,6 +30,7 @@ Both are incremental and safe to re-run.
 | Function packaging + catalog reuse | `fe_examples/core/functions.py` |
 | Arrow schema builders | `fe_examples/core/types.py` |
 | Refresh flow | `fe_examples/core/refresh.py` |
+| 1 → N views (chunking) | `fe_examples/core/views.py` |
 | Table writes / snapshots / prefix rules | `fe_examples/core/tables.py` |
 | Worker pip pins | `fe_examples/core/package_specs.py` |
 | Example registry | `fe_examples/examples/__init__.py` |
@@ -87,14 +88,22 @@ def build_my_embedding_udf(cfg, *, gpu=None, model_id=""):
 Rules (the packager raises at build time if you break them; `package_udf` adds
 friendlier messages for the common ones):
 
-1. **Plain module-level `def`.** No classes, closures, lambdas, `functools.partial`,
+1. **Plain module-level `def`.** No closures, lambdas, `functools.partial`,
    decorators other than `@udf`, `*args`/`**kwargs`, or parameter defaults.
+   *(lancedb 0.41 also accepts a module-level **class** — `__init__` once,
+   `__call__` per row or batch, optional `close()` — and a batch `def` whose
+   parameters are `pa.Array`, or which takes one `pa.RecordBatch`. Nothing in
+   this repo uses either yet; see §7.)*
 2. **Everything inside the body.** Imports and helper functions live in the body.
    Modules from this package are not installed on the worker.
+   *(0.41's `udf(code=[module, ...])` ships real modules with the Function.
+   Unused here so far; see §7.)*
 3. **Module globals are literals or `None`.** `MODEL_ID = "..."`, `DIM = 384`,
    `_MODEL = None`. A dict, list, or loaded model at module scope is rejected.
    `globals_override` rebinds these before packaging, so a `--model-id` flag is a
    new content-addressed version with the literal baked in.
+   *(0.41's initialization fields are the better tool for a per-binding constant:
+   one Function version, many bindings, no source rewriting. See §7.)*
 4. **Outputs are non-nullable.** Return a neutral value for NULL/garbage input
    (`0`, `""`, `[]`, zero vector, empty struct). A raise fails the whole refresh job.
 5. **Declare nullable inputs.** A bare `text: str` hint is a non-nullable input;
@@ -111,6 +120,9 @@ friendlier messages for the common ones):
    `conda=["ffmpeg"], conda_channels=["conda-forge"]` for system packages.
 9. **Model caching** is the `_MODEL = None` + `global _MODEL` idiom. State lives
    for the worker process; do not rely on it across fragments.
+   *(A class Function's `__init__` is the cleaner form of this on 0.41: an
+   instance serves many batches of one binding, though state is still not
+   shared across instances or workers. See §7.)*
 
 ### Struct outputs
 
@@ -195,7 +207,67 @@ to `EXAMPLES` in `fe_examples/examples/__init__.py` (keep `VIDEO` last). Keep
 the subpackage import-cheap: no torch/transformers at import time (a test
 enforces this).
 
-## 6. Config and credentials
+## 6. One row in, many rows out
+
+A Function that returns a **list** can sit in a view's `FROM` position, where
+the server emits one row per element:
+
+```python
+from fe_examples.core.views import create_expanded_view
+
+out = create_expanded_view(
+    conn=conn,
+    cfg=cfg,
+    view_name=cfg.table("video_clips"),
+    source_table=cfg.table("videos"),
+    udf_def=build_video_clips_udf(cfg),  # output_schema=list_of_struct(...)
+    arguments=["video"],  # source columns, in parameter order
+    alias="clip",
+    select=["video_id", "clip.chunk_id", "clip.frame"],
+)
+```
+
+which issues
+
+```sql
+CREATE MATERIALIZED VIEW video_clips AS
+SELECT video_id, clip.chunk_id, clip.frame
+FROM   videos, fe_examples.video_clips(video) AS clip
+```
+
+Rules:
+
+- The output must be a **list** (`list_of_struct(...)`); each element is a row,
+  and the alias exposes that element's fields as `alias.field`.
+- A Function in `FROM` position **needs an alias**, and `*` must be the only
+  column selected if you use it.
+- `UNNEST(column)` is the alternative when the list column already exists; it
+  takes one top-level list column of the table.
+- A `GROUP BY` view reads only its source — it cannot also expand a Function.
+- A view has **no replace**: changing one is a drop then a create, so
+  `create_expanded_view` leaves an existing view alone.
+- The materialized result is an ordinary table, so Function columns bind to it
+  normally. `create_expanded_view` falls back to `CREATE VIEW` when the server
+  refuses `CREATE MATERIALIZED VIEW`.
+
+See `fe_examples/examples/video/` for the worked example.
+
+## 7. Not used here yet (lancedb 0.41)
+
+Available in the SDK, deliberately not adopted while the cluster behaviour is
+unverified. Each would simplify code this repo currently works around:
+
+| Capability | What it replaces here |
+|---|---|
+| `@udf` on a **class** (`__init__` / `__call__` / `close()`) | the `_MODEL = None` + `global _MODEL` idiom (rule 9) |
+| **Initialization fields** (annotated `__init__` params) | `package_udf(globals_override=...)` source rewriting (rule 3) |
+| **Batch** params (`pa.Array`, or one `pa.RecordBatch`) | one model forward per row |
+| `udf(code=[module, ...])` | helpers copied into every Function body (rule 2) |
+| Secrets (`db.create_secret` + `EnvVarSecret`) | `env=` in the catalog, which is plaintext |
+| `table.function_errors(...)` | reading `job.failure` after a whole job fails |
+| `add_columns(..., auto_refresh_enabled=)` | re-running a step to pick up new rows |
+
+## 8. Config and credentials
 
 `config.yaml` is gitignored and holds the API key. `load_config` also accepts
 `LANCEDB_API_KEY` / `LANCEDB_HOST_OVERRIDE` from the environment. Worker-side
@@ -203,7 +275,7 @@ environment variables go on the Function via `package_udf(env=...)`; they are
 stored in the catalog in plaintext, so `hf_token` is only forwarded when a
 builder passes `needs_hf_token=True`.
 
-## 7. Checklists
+## 9. Checklists
 
 **New Function**
 - [ ] module-level plain `def`, imports/helpers inside, literal constants, `_X = None` cache

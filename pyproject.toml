@@ -6,20 +6,23 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     # LanceDB SDK with the Function catalog (lancedb.functions.udf,
     # create_function_async, add_columns(computed=...), refresh_column_async).
-    "lancedb>=0.39.0b8",
-    "pyarrow>=16",
+    # 0.41 adds class Functions with initialization fields, `code=` module
+    # bundles, Secrets, auto-refresh, table.function_errors(), and a Function in
+    # a view's FROM position (1 row -> N rows).
+    "lancedb>=0.41.0b15",
+    "pyarrow>=25",
     "numpy",
     "click>=8.1",
-    "typer>=0.24.0",
+    "typer>=0.27",
     "pyyaml>=6.0",
-    "textual>=1.0.0",
+    "textual>=8.0",
     # Image ingest: PNG-encode Hugging Face images client-side.
-    "pillow>=10",
-    "datasets>=3.0.0",
-    "huggingface-hub>=0.24",
+    "pillow>=13",
+    "datasets>=5.0",
+    "huggingface-hub>=2.0",
     # PDF ingest + the client-side unit tests of the pdf_chunks Function body.
-    "pypdf>=5,<6",
-    "langchain-text-splitters>=0.3,<0.4",
+    "pypdf>=6,<7",
+    "langchain-text-splitters>=1,<2",
 ]
 
 [project.optional-dependencies]
@@ -28,8 +31,8 @@ dependencies = [
 # the base install has no torch.
 search = [
     "torch>=2.2",
-    "open-clip-torch>=2.24",
-    "sentence-transformers>=5",
+    "open-clip-torch>=3",
+    "sentence-transformers>=6",
     "transformers>=5",
 ]
 
@@ -55,6 +58,9 @@ synthesize-audio = "fe_examples.examples.cli:synthesize_audio"
 snapshot-audio = "fe_examples.examples.cli:snapshot_audio"
 transcribe-audio = "fe_examples.examples.cli:transcribe_audio"
 export-audio = "fe_examples.examples.cli:export_audio"
+ingest-videos = "fe_examples.examples.cli:ingest_videos"
+chunk-videos = "fe_examples.examples.cli:chunk_videos"
+frame-embed = "fe_examples.examples.cli:frame_embed"
 demo-errors = "fe_examples.examples.cli:demo_errors"
 demo-ffmpeg = "fe_examples.examples.cli:demo_ffmpeg"
 jobs = "fe_examples.ops.jobs:app"
@@ -85,11 +91,11 @@ lancedb = { index = "fury" }
 
 [dependency-groups]
 dev = [
-    "pre-commit>=4.6.0",
+    "pre-commit>=4.7.0",
     "pytest>=9.1.0",
     "pytest-cov>=7.1.0",
-    "ruff>=0.15.18",
-    "ty>=0.0.50",
+    "ruff>=0.17.2",
+    "ty>=0.0.91",
 ]
 
 [tool.ruff]
@@ -113,6 +119,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Function bodies run on the remote worker: subprocess for the ffmpeg probe is the point.
 "fe_examples/examples/debugging/ffmpeg_probe.py" = ["S603", "S607"]
+# The video chunker must never raise — a raising row fails the whole refresh
+# job — so every decode step degrades to "this video produced no clips".
+"fe_examples/examples/video/clips.py" = ["BLE001"]
 # Tests: asserts are the point; temp paths and small fixtures are fine. S102: the
 # artifact exec test runs the shipped Function source exactly as a worker would.
 "tests/**" = ["S101", "S102", "S108"]
@@ -148,6 +157,7 @@ omit = [
     "fe_examples/examples/images/caption.py",
     "fe_examples/examples/pdf/chunk.py",
     "fe_examples/examples/text/embed.py",
+    "fe_examples/examples/video/frame_embed.py",
     "fe_examples/examples/audio/synthesize.py",
     "fe_examples/examples/audio/snapshot.py",
     "fe_examples/examples/audio/transcribe.py",
@@ -167,6 +177,9 @@ omit = [
     "fe_examples/examples/_shared/minilm.py",
     "fe_examples/examples/audio/tts.py",
     "fe_examples/examples/audio/whisper.py",
+    # The video chunker decodes with PyAV, which is a worker pin, not a client
+    # one; its packaging (list output, pip list, overrides) IS tested.
+    "fe_examples/examples/video/clips.py",
 ]
 
 [tool.coverage.report]

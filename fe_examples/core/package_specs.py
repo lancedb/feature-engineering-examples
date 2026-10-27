@@ -21,14 +21,15 @@ import re
 # Linux / CPython 3.12 wheels available on PyPI at the time of writing. Re-check
 # these when bumping the worker python_version.
 _DEFAULT_PINS: dict[str, str] = {
-    "torch": "torch==2.12.1",
-    "transformers": "transformers==5.13.0",
+    "torch": "torch==2.14.1",
+    "transformers": "transformers==5.20.2",
     "open-clip-torch": "open-clip-torch==3.3.0",
-    "sentence-transformers": "sentence-transformers==5.7.0",
-    "pillow": "pillow==12.3.0",
-    "numpy": "numpy==2.5.1",
-    "pypdf": "pypdf==5.9.0",
-    "langchain-text-splitters": "langchain-text-splitters==0.3.11",
+    "sentence-transformers": "sentence-transformers==6.2.0",
+    "pillow": "pillow==13.0.0",
+    "numpy": "numpy==2.5.4",
+    "pypdf": "pypdf==6.21.2",
+    "langchain-text-splitters": "langchain-text-splitters==1.1.3",
+    "av": "av==19.0.2",
 }
 
 
@@ -81,3 +82,8 @@ def tts_pip() -> list[str]:
 
 def whisper_pip() -> list[str]:
     return pip_list("torch", "transformers", "numpy")
+
+
+def video_pip() -> list[str]:
+    """The video chunker: PyAV decodes and re-encodes, pillow writes the frame PNG."""
+    return pip_list("av", "pillow")

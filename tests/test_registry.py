@@ -14,7 +14,11 @@ def test_registry_order_and_unique_keys() -> None:
     keys = [step.key for _, step in iter_steps()]
     assert len(keys) == len(set(keys))
     assert get_example("images").step("image-info").requires
-    assert get_example("video").steps == ()
+    assert [s.key for s in get_example("video").steps] == [
+        "ingest-videos",
+        "chunk-videos",
+        "frame-embed",
+    ]
 
 
 def test_every_step_has_a_console_script() -> None:
