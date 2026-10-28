@@ -81,7 +81,7 @@ def test_mms_tts_signature_and_runtime(cfg: Config):
     assert rr.runtime.environment.kind == "pip"
     assert any(p.startswith("torch==") for p in packages)
     assert any(p.startswith("transformers==") for p in packages)
-    assert rr.runtime.env["HF_HOME"] == "/tmp/hf_cache"
+    assert rr.runtime.env["HF_HOME"] == "/run/lance/work/hf_cache"
 
 
 def test_mms_tts_gpu_marker_flips_runtime_kind(cfg: Config):

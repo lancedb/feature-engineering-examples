@@ -301,7 +301,9 @@ with the step name and the sophon release:
   `uv run jobs --all` shows anything that leaks through (`created`, `claim`…).
 - **Remote query limits** — `fineweb-sample --rows 5000` pages 500 at a time; does
   `.offset()` behave on the shared table?
-- **`HF_HOME=/tmp/hf_cache` persistence** — is the model re-downloaded per worker
+- **Worker model-cache persistence** — the caches sit under `/run/lance/work`, the
+  sandbox's only writable path (`/tmp` is read-only; see lancedb ENT-3331). Is the
+  model re-downloaded per worker
   process? (Watch first-row latency in `jobs tail`.)
 - **Field metadata on remote schemas** — the TUI/`stats` mark computed columns
   from `computed_column.*` field metadata; if the REST schema drops it the ƒ

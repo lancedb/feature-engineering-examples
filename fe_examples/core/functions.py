@@ -25,11 +25,20 @@ from fe_examples.core.config import Config
 
 logger = logging.getLogger(__name__)
 
-# Worker-side environment every example Function gets. HF_HOME keeps model
-# downloads out of the sandboxed cwd; the rest silences progress bars that would
-# otherwise flood the worker logs. Stored in the catalog with the Function.
+# The one writable path inside the Function sandbox. Everything else is bound
+# read-only: the sandbox unshares the mount namespace, binds the image root, the
+# standard devices, the work directory and the GPU devices, then makes the root
+# read-only and chroots. A cache anywhere else fails at the first write — and
+# reports it as a *download* failure three frames up, which is why this is a
+# named constant with this comment attached (lancedb ENT-3331).
+WORKER_SCRATCH = "/run/lance/work"
+
+# Worker-side environment every example Function gets. The model caches must sit
+# under WORKER_SCRATCH; the rest silences progress bars that would otherwise
+# flood the worker logs. Stored in the catalog with the Function.
 DEFAULT_WORKER_ENV: dict[str, str] = {
-    "HF_HOME": "/tmp/hf_cache",
+    "HF_HOME": f"{WORKER_SCRATCH}/hf_cache",
+    "TORCH_HOME": f"{WORKER_SCRATCH}/torch_cache",
     "HF_HUB_DISABLE_PROGRESS_BARS": "1",
     "TOKENIZERS_PARALLELISM": "false",
 }
