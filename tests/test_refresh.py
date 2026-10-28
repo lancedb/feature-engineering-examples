@@ -35,6 +35,25 @@ def _conn(**table_kwargs) -> tuple[FakeConn, FakeTable]:
     return FakeConn({table.name: table}), table
 
 
+def _scalar_udf_def():
+    """A minimal stand-in whose output_columns() reports a scalar."""
+
+    class Output:
+        kind = "scalar"
+        fields = ()
+
+    class Signature:
+        output = Output()
+
+    class RR:
+        signature = Signature()
+
+    class Def:
+        registration_request = RR()
+
+    return Def()
+
+
 def test_add_computed_columns_declares_missing_in_order_and_refreshes() -> None:
     conn, table = _conn()
     outcomes = add_computed_columns(
@@ -292,3 +311,60 @@ def test_all_null_sibling_is_refreshed_directly(cfg) -> None:
 def test_is_binding_conflict() -> None:
     assert is_binding_conflict(ValueError(CONFLICT_MESSAGE))
     assert not is_binding_conflict(ValueError("something else"))
+
+
+def test_bind_passes_initialization_values_beside_the_columns(cfg) -> None:
+    """Initialization fields are constants of the binding, not column refs."""
+    from fe_examples.core.refresh import _bind
+
+    seen = {}
+
+    class FakeApp:
+        def rename(self, columns):
+            return self
+
+    def fake_fn(**kwargs):
+        seen.update(kwargs)
+        return FakeApp()
+
+    _transforms, columns = _bind(
+        fake_fn,
+        {"image": "frame"},
+        "embedding",
+        _scalar_udf_def(),
+        {"model_name": "ViT-L-14"},
+    )
+    assert columns == ["embedding"]
+    assert seen["model_name"] == "ViT-L-14"  # a plain constant
+    assert hasattr(seen["image"], "_column_path") or seen["image"] is not None
+
+
+def test_bind_rejects_a_name_that_is_both_column_and_constant(cfg) -> None:
+    from fe_examples.core.refresh import _bind
+
+    with pytest.raises(ValueError, match="both bound to columns"):
+        _bind(
+            lambda **k: None, {"text": "body"}, "out", _scalar_udf_def(), {"text": "x"}
+        )
+
+
+def test_real_function_version_binding_splits_columns_from_constants(cfg) -> None:
+    """The real lancedb binding path, not a fake: columns vs initialization."""
+    from lancedb import col
+
+    from fe_examples.examples._shared.clip import build_clip_udf
+    from tests._fakes import function_version_from
+
+    fv = function_version_from(build_clip_udf(cfg))
+    app = fv(image=col("frame"), model_name="ViT-L-14")
+    assert [i.model_dump() for i in app.inputs] == [
+        {"parameter": "image", "kind": "column", "value": {"path": "frame"}}
+    ]
+    assert app.initialization == {"model_name": "ViT-L-14"}
+
+    with pytest.raises(TypeError, match="unknown arguments"):
+        fv(image=col("frame"), bogus="x")
+    with pytest.raises(TypeError, match="missing inputs"):
+        fv(model_name="x")
+    with pytest.raises(TypeError, match="takes a constant, not a column"):
+        fv(image=col("frame"), model_name=col("other"))

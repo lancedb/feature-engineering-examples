@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 
+import pyarrow as pa
 import pytest
 
 from fe_examples.core.functions import describe_udf
@@ -72,6 +73,13 @@ def test_image_info_artifact_runs_standalone(cfg, make_png_bytes) -> None:
     assert fn(b"nope")["file_size"] == 4
 
 
+class _Movable(dict):
+    """A processor output that answers ``.to(device)`` the way transformers' does."""
+
+    def to(self, _device):
+        return self
+
+
 # --- CLIP ---------------------------------------------------------------------
 
 
@@ -98,37 +106,66 @@ def test_clip_gpu_marker_flips_runtime_kind(cfg) -> None:
     assert rr.runtime.kind == "python_v2" and rr.runtime.gpu is True
 
 
-def test_clip_globals_override_inlined_then_restored(cfg) -> None:
-    d = clip.build_clip_udf(
-        cfg, model_name="ViT-L-14", pretrained="laion2b_s32b_b82k", dim=768
-    )
+def test_clip_dim_override_inlined_then_restored(cfg) -> None:
+    d = clip.build_clip_udf(cfg, dim=768)
     src = _artifact_source(d)
-    assert "CLIP_MODEL = 'ViT-L-14'" in src
-    assert "CLIP_PRETRAINED = 'laion2b_s32b_b82k'" in src
     assert "DIM = 768" in src
     assert d.registration_request.signature.output.arrow_type == (
         "fixed_size_list<float32, 768>"
     )
-    # Module constants are restored for local callers.
-    assert clip.CLIP_MODEL == "ViT-B-32"
-    assert clip.CLIP_PRETRAINED == "laion2b_s34b_b79k"
+    # The module constant is restored for local callers.
     assert clip.DIM == 512
-    assert clip._CLIP is None
 
 
-def test_clip_artifact_compiles_with_model_cache(cfg) -> None:
+def test_clip_checkpoint_is_an_initialization_field_not_a_new_version(cfg) -> None:
+    # The checkpoint is a constant of the *binding*, so changing it must not
+    # change the Function version the way an output-schema change does.
+    default = clip.build_clip_udf(cfg)
+    fields = {f.name: f for f in default.registration_request.signature.initialization}
+    assert set(fields) == {"model_name", "pretrained"}
+    # Both carry defaults, so both are nullable (omittable at bind time).
+    assert all(f.nullable for f in fields.values())
+    assert clip.clip_initialization() == {}
+    assert clip.clip_initialization(model_name="ViT-L-14") == {"model_name": "ViT-L-14"}
+    assert clip.clip_initialization(pretrained="p") == {"pretrained": "p"}
+
+
+def test_clip_artifact_ships_the_class_not_a_module_cache(cfg) -> None:
     src = _artifact_source(clip.build_clip_udf(cfg))
     compile(src, "<clip>", "exec")
-    assert "_CLIP = None" in src
-    assert "global _CLIP" in src
-    assert "def clip_image_embedding(image: bytes) -> list[float]:" in src
+    assert "class clip_image_embedding:" in src
+    assert "def __init__(self, model_name: str='', pretrained: str='')" in src
+    assert "def close(self)" in src
+    # The module-global cache is gone: state lives on the instance.
+    assert "global _CLIP" not in src
     # Nothing from this package may be imported on the worker.
     assert "fe_examples" not in src
 
 
-def test_clip_null_short_circuits_before_model_load() -> None:
-    assert clip.clip_image_embedding(None) == [0.0] * clip.DIM
-    assert clip._CLIP is None
+def test_clip_batch_handles_nulls_and_undecodable_bytes(png_bytes) -> None:
+    # The real batch path, with the checkpoint stubbed: no weights needed, but
+    # every line that assembles the output array is exercised.
+    torch = pytest.importorskip("torch")
+
+    class FakeModel:
+        def encode_image(self, batch):
+            return torch.ones(batch.shape[0], clip.DIM)
+
+    fn = clip.clip_image_embedding(model_name="stub", pretrained="stub")
+    fn._clip = (FakeModel(), lambda img: torch.zeros(3, 224, 224), "cpu")
+
+    out = fn(pa.array([png_bytes, None, b"not an image", png_bytes], type=pa.binary()))
+    assert out.type == pa.list_(
+        pa.field("item", pa.float32(), nullable=False), clip.DIM
+    )
+    rows = out.to_pylist()
+    assert len(rows) == 4
+    assert abs(sum(x * x for x in rows[0]) ** 0.5 - 1.0) < 1e-5  # L2-normalized
+    assert set(rows[1]) == {0.0}  # NULL -> zeros
+    assert set(rows[2]) == {0.0}  # undecodable -> zeros
+    assert set(rows[3]) != {0.0}
+    fn.close()
+    assert fn._clip is None
 
 
 # --- BLIP ---------------------------------------------------------------------
@@ -148,28 +185,58 @@ def test_blip_udf_scalar_string_output(cfg) -> None:
     assert any(p.startswith("transformers==") for p in packages)
 
 
-def test_blip_gpu_and_overrides(cfg) -> None:
-    d = blip.build_blip_udf(cfg, gpu=True, model_id="Salesforce/x", max_new_tokens=20)
-    rr = d.registration_request
+def test_blip_gpu_marker(cfg) -> None:
+    rr = blip.build_blip_udf(cfg, gpu=True).registration_request
     assert rr.runtime.kind == "python_v2" and rr.runtime.gpu is True
-    src = _artifact_source(d)
-    assert "BLIP_MODEL_ID = 'Salesforce/x'" in src
-    assert "MAX_NEW_TOKENS = 20" in src
+
+
+def test_blip_checkpoint_and_token_budget_are_initialization_fields(cfg) -> None:
+    fields = {
+        f.name: f
+        for f in blip.build_blip_udf(cfg).registration_request.signature.initialization
+    }
+    assert set(fields) == {"model_id", "max_new_tokens"}
+    assert fields["max_new_tokens"].arrow_type == "int64"
+    assert blip.blip_initialization() == {}
+    assert blip.blip_initialization(model_id="Salesforce/x", max_new_tokens=20) == {
+        "model_id": "Salesforce/x",
+        "max_new_tokens": 20,
+    }
+    # The module constants stay put: they are only the defaults now.
     assert blip.BLIP_MODEL_ID == "Salesforce/blip-image-captioning-base"
     assert blip.MAX_NEW_TOKENS == 50
 
 
-def test_blip_artifact_compiles_with_model_cache(cfg) -> None:
+def test_blip_artifact_ships_the_class(cfg) -> None:
     src = _artifact_source(blip.build_blip_udf(cfg))
     compile(src, "<blip>", "exec")
-    assert "_BLIP = None" in src
-    assert "global _BLIP" in src
+    assert "class blip_caption:" in src
+    assert "global _BLIP" not in src
     assert "fe_examples" not in src
 
 
-def test_blip_null_short_circuits_before_model_load() -> None:
-    assert blip.blip_caption(None) == ""
-    assert blip._BLIP is None
+def test_blip_batch_captions_only_decodable_rows(png_bytes) -> None:
+    class FakeProcessor:
+        def __call__(self, images, return_tensors=None):
+            self.seen = len(images)
+            return _Movable({"pixel_values": list(range(len(images)))})
+
+        def batch_decode(self, ids, skip_special_tokens=True):
+            return [f"  caption {i}  " for i in range(len(ids))]
+
+    class FakeModel:
+        def generate(self, **kwargs):
+            return list(range((kwargs["pixel_values"] and 2) or 2))
+
+    fn = blip.blip_caption(model_id="stub")
+    fn._blip = (FakeProcessor(), FakeModel(), "cpu")
+    out = fn(pa.array([png_bytes, None, b"nope", png_bytes], type=pa.binary()))
+    assert out.type == pa.string()
+    rows = out.to_pylist()
+    assert rows[1] == "" and rows[2] == ""  # NULL and undecodable
+    assert rows[0] == "caption 0" and rows[3] == "caption 1"  # stripped, in order
+    fn.close()
+    assert fn._blip is None
 
 
 # --- spec + demo --------------------------------------------------------------

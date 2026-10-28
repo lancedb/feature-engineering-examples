@@ -109,6 +109,7 @@ ignore = [
     "B008",   # function call in default arg — this is exactly how Typer options are declared
     "S108",   # "/tmp/..." paths are correct on the remote workers, not the client
     "S110",   # try/except/pass: best-effort drop-if-exists / optional cleanup is idiomatic here
+    "S112",   # try/except/continue: an undecodable row is data, not a job failure — skip it
     "SIM105", # keep the explicit try/except/pass over contextlib.suppress (readability)
     "RUF001", # ambiguous-unicode in strings: ×, em dash, … are intentional typography
     "RUF002", # ditto, in docstrings
@@ -170,13 +171,6 @@ omit = [
     "fe_examples/tui/app.py",
     # Pure structural Protocols under TYPE_CHECKING.
     "fe_examples/core/_types.py",
-    # Model Function bodies need torch + weights at call time; their packaging
-    # (signature, pip list, gpu marker) IS tested.
-    "fe_examples/examples/_shared/clip.py",
-    "fe_examples/examples/_shared/blip.py",
-    "fe_examples/examples/_shared/minilm.py",
-    "fe_examples/examples/audio/tts.py",
-    "fe_examples/examples/audio/whisper.py",
     # The video chunker decodes with PyAV, which is a worker pin, not a client
     # one; its packaging (list output, pip list, overrides) IS tested.
     "fe_examples/examples/video/clips.py",

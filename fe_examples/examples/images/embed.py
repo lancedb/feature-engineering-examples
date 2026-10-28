@@ -8,7 +8,11 @@ from datetime import timedelta
 from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
 from fe_examples.core.refresh import add_function_column
-from fe_examples.examples._shared.clip import build_clip_udf, encode_text_query
+from fe_examples.examples._shared.clip import (
+    build_clip_udf,
+    clip_initialization,
+    encode_text_query,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -79,10 +83,13 @@ def run(
         conn=conn,
         cfg=cfg,
         table_name=target,
-        udf_def=build_clip_udf(
-            cfg, model_name=model_name, pretrained=pretrained, dim=dim
-        ),
+        udf_def=build_clip_udf(cfg, dim=dim),
         inputs={"image": input_column},
+        # The checkpoint is a constant of this binding, not of the Function
+        # version: one registered version serves every checkpoint.
+        initialization=clip_initialization(
+            model_name=model_name, pretrained=pretrained
+        ),
         output=output_column,
         register_timeout=timedelta(minutes=register_timeout_min),
         refresh_timeout=timedelta(minutes=refresh_timeout_min),

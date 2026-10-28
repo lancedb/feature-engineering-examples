@@ -18,7 +18,10 @@ from fe_examples.core.config import Config
 from fe_examples.core.refresh import add_function_column
 from fe_examples.core.tables import table_exists
 from fe_examples.examples.audio import snapshot as snapshot_step
-from fe_examples.examples.audio.whisper import build_whisper_udf
+from fe_examples.examples.audio.whisper import (
+    build_whisper_udf,
+    whisper_initialization,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +58,8 @@ def run(
         conn=conn,
         cfg=cfg,
         table_name=target,
-        udf_def=build_whisper_udf(cfg, model_id=model_id),
+        udf_def=build_whisper_udf(cfg),
+        initialization=whisper_initialization(model_id=model_id),
         inputs={"audio": input_column},
         output=output_column,
         register_timeout=timedelta(minutes=register_timeout_min),

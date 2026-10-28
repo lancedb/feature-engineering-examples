@@ -1,8 +1,14 @@
 """BLIP image-captioning Function: ``Salesforce/blip-image-captioning-base``.
 
-Used by the images ``caption`` step. One module-level plain ``def`` with the
-processor/model/device cached in a module global; tunables are module constants
-inlined by :func:`build_blip_udf` via ``globals_override``.
+Used by the images ``caption`` step.
+
+A **class Function** (lancedb 0.41): the checkpoint and generation length are
+*initialization fields* — per-binding constants — and ``__call__`` captions a
+whole ``pa.Array`` in one ``generate`` call instead of one per row, which is
+where most of the speedup is for an autoregressive model.
+
+The load is lazy rather than done in ``__init__`` so constructing the Function
+locally stays cheap; a remote instance still loads at most once.
 """
 
 from __future__ import annotations
@@ -17,54 +23,75 @@ from fe_examples.core.types import input_schema, nullable_input
 
 BLIP_MODEL_ID = "Salesforce/blip-image-captioning-base"
 MAX_NEW_TOKENS = 50
-_BLIP = None
 
 
-def blip_caption(image: bytes) -> str:
-    """Greedy BLIP caption of an encoded image; ``""`` for NULL/undecodable input."""
-    global _BLIP
-    if image is None:
-        return ""
-    from io import BytesIO
+class blip_caption:
+    """Greedy BLIP captions; ``""`` for NULL/undecodable input."""
 
-    import torch
-    from PIL import Image
+    def __init__(self, model_id: str = "", max_new_tokens: int = 0):
+        self.model_id = model_id or BLIP_MODEL_ID
+        self.max_new_tokens = int(max_new_tokens) or MAX_NEW_TOKENS
+        self._blip = None
 
-    if _BLIP is None:
-        from transformers import BlipForConditionalGeneration, BlipProcessor
+    def _load(self):
+        """The checkpoint, loaded once per instance and reused by every batch."""
+        if self._blip is None:
+            import torch
+            from transformers import BlipForConditionalGeneration, BlipProcessor
 
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        processor = BlipProcessor.from_pretrained(BLIP_MODEL_ID)
-        model = BlipForConditionalGeneration.from_pretrained(BLIP_MODEL_ID)
-        model = model.to(device).eval()
-        _BLIP = (processor, model, device)
-    try:
-        img = Image.open(BytesIO(bytes(image))).convert("RGB")
-    except Exception:  # noqa: BLE001 - undecodable bytes are data, not a job failure
-        return ""
-    processor, model, device = _BLIP
-    inputs = processor(images=img, return_tensors="pt").to(device)
-    with torch.inference_mode():
-        output_ids = model.generate(
-            **inputs, max_new_tokens=MAX_NEW_TOKENS, num_beams=1, do_sample=False
-        )
-    return str(processor.decode(output_ids[0], skip_special_tokens=True)).strip()
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            processor = BlipProcessor.from_pretrained(self.model_id)
+            model = BlipForConditionalGeneration.from_pretrained(self.model_id)
+            model = model.to(device).eval()
+            self._blip = (processor, model, device)
+        return self._blip
+
+    def __call__(self, image: pa.Array) -> pa.Array:
+        from io import BytesIO
+
+        import torch
+        from PIL import Image
+
+        rows = [""] * len(image)
+        images = []
+        targets = []
+        processor, model, device = self._load()
+        for position, value in enumerate(image):
+            raw = value.as_py() if value is not None else None
+            if raw is None:
+                continue
+            try:
+                img = Image.open(BytesIO(bytes(raw))).convert("RGB")
+            except Exception:  # noqa: BLE001 - undecodable bytes are data, not a failure
+                continue
+            images.append(img)
+            targets.append(position)
+        if images:
+            inputs = processor(images=images, return_tensors="pt").to(device)
+            with torch.inference_mode():
+                output_ids = model.generate(
+                    **inputs,
+                    max_new_tokens=self.max_new_tokens,
+                    num_beams=1,
+                    do_sample=False,
+                )
+            captions = processor.batch_decode(output_ids, skip_special_tokens=True)
+            for position, caption in zip(targets, captions, strict=True):
+                rows[position] = str(caption).strip()
+        return pa.array(rows, type=pa.string())
+
+    def close(self) -> None:
+        self._blip = None
 
 
-def build_blip_udf(
-    cfg: Any, *, gpu: bool | None = None, model_id: str = "", max_new_tokens: int = 0
-):
-    """Package :func:`blip_caption` for registration.
+def build_blip_udf(cfg: Any, *, gpu: bool | None = None):
+    """Package :class:`blip_caption` for registration.
 
-    The output is a plain string (the ``-> str`` hint would infer it), but the
-    ``image`` input must be declared nullable, and ``input_schema`` and
-    ``output_schema`` can only be given together — so both are explicit.
+    The output is a plain string, but the ``image`` input must be declared
+    nullable and ``input_schema``/``output_schema`` can only be given together
+    — so both are explicit. The checkpoint and token budget are initialization
+    fields; see :func:`blip_initialization`.
     """
-    overrides: dict[str, object] = {}
-    if model_id:
-        overrides["BLIP_MODEL_ID"] = model_id
-    if max_new_tokens:
-        overrides["MAX_NEW_TOKENS"] = int(max_new_tokens)
     return package_udf(
         blip_caption,
         cfg=cfg,
@@ -73,5 +100,16 @@ def build_blip_udf(
         output_schema=pa.field("caption", pa.string(), nullable=False),
         pip=blip_pip(),
         gpu=gpu,
-        globals_override=overrides,
     )
+
+
+def blip_initialization(
+    *, model_id: str = "", max_new_tokens: int = 0
+) -> dict[str, Any]:
+    """Initialization values for a binding; empty means the module defaults."""
+    values: dict[str, Any] = {}
+    if model_id:
+        values["model_id"] = model_id
+    if max_new_tokens:
+        values["max_new_tokens"] = int(max_new_tokens)
+    return values

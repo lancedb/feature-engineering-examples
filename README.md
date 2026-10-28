@@ -128,9 +128,9 @@ steps) `--gpu/--no-gpu`.
 | Geneva v1 | Feature Engineering V2 (this repo, lancedb 0.41) |
 |---|---|
 | `@geneva.udf(data_type=, num_cpus=, num_gpus=, memory=, version=uuid4, manifest=)` | `@udf(pip=, conda=, env=, python_version=, gpu: bool, code=)`; versions are content-addressed |
-| Scalar, batch (`pa.Array`), and stateful class UDFs; cloudpickled | Same three shapes, shipped as **source text** rather than pickles: a plain `def`, a `def` taking `pa.Array`/`pa.RecordBatch`, or a **class** with `__init__`/`__call__`/`close()`. No closures, lambdas or nested definitions |
-| `setup()` loads the model once | `__init__` loads it once per instance. (The older `_MODEL = None` + `global _MODEL` idiom still works and is what the Functions in this repo currently use) |
-| Factory `build_*_udf(model_id=...)` closes over args | **Initialization fields**: annotated `__init__` parameters become per-binding constants. (This repo still bakes literals with `package_udf(globals_override=...)`) |
+| Scalar, batch (`pa.Array`), and stateful class UDFs; cloudpickled | Same three shapes, shipped as **source text** rather than pickles. Every model Function here is now a **class** with a batch `__call__`. No closures, lambdas or nested definitions |
+| `setup()` loads the model once | `__init__` takes the checkpoint, and a lazy `_load()` fetches it once per instance; `close()` releases it |
+| Factory `build_*_udf(model_id=...)` closes over args | **Initialization fields**: annotated `__init__` parameters are per-binding constants, so `--model-id` no longer forks a Function version. `globals_override` is now only for values that change the *output schema* (a vector width) |
 | Helpers in `_shared/` imported by the UDF | `udf(code=[module, ...])` ships modules with the Function. (This repo still keeps helpers inside the body) |
 | `field_metadata=`, `large_binary`, numpy returns | `binary` or `large_binary`; **no output metadata**; return Python lists. A `BlobReader` parameter streams a Blob V2 field |
 | `input_columns=[...]` | `fn(param=col("column"))`, keyword-only, bare `col()` only |

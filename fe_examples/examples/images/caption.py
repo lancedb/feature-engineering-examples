@@ -8,7 +8,7 @@ from datetime import timedelta
 from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
 from fe_examples.core.refresh import add_function_column
-from fe_examples.examples._shared.blip import build_blip_udf
+from fe_examples.examples._shared.blip import blip_initialization, build_blip_udf
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,10 @@ def run(
         conn=conn,
         cfg=cfg,
         table_name=target,
-        udf_def=build_blip_udf(cfg, model_id=model_id, max_new_tokens=max_new_tokens),
+        udf_def=build_blip_udf(cfg),
+        initialization=blip_initialization(
+            model_id=model_id, max_new_tokens=max_new_tokens
+        ),
         inputs={"image": input_column},
         output=output_column,
         register_timeout=timedelta(minutes=register_timeout_min),

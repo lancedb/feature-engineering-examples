@@ -114,3 +114,50 @@ def test_similarity_demo_ignores_missing_extra_columns() -> None:
         extra_columns=("title", "not_a_column", "description"),
     )
     assert set(hits[0]) == {"title", "description"}
+
+
+def test_minilm_batch_encodes_only_non_blank_rows() -> None:
+    """The real batch path with the checkpoint stubbed: no weights needed."""
+    import numpy as np
+    import pyarrow as pa
+
+    from fe_examples.examples._shared import minilm
+
+    seen = {}
+
+    class FakeModel:
+        def encode(self, payload, normalize_embeddings=True, convert_to_numpy=True):
+            seen["payload"] = list(payload)
+            return np.ones((len(payload), minilm.DIM), dtype="float32")
+
+    fn = minilm.minilm_embedding(model_id="stub")
+    fn._model = FakeModel()
+    out = fn(pa.array(["hello", None, "   ", "world"], type=pa.string()))
+
+    assert seen["payload"] == ["hello", "world"]  # blanks never reach the model
+    assert out.type == pa.list_(
+        pa.field("item", pa.float32(), nullable=False), minilm.DIM
+    )
+    rows = out.to_pylist()
+    assert set(rows[1]) == {0.0} and set(rows[2]) == {0.0}  # NULL/blank -> zeros
+    assert set(rows[0]) == {1.0} and set(rows[3]) == {1.0}
+    fn.close()
+    assert fn._model is None
+
+
+def test_minilm_checkpoint_is_an_initialization_field(cfg) -> None:
+    from fe_examples.examples._shared import minilm
+
+    fields = {
+        f.name: f
+        for f in minilm.build_minilm_udf(
+            cfg
+        ).registration_request.signature.initialization
+    }
+    assert set(fields) == {"model_id", "max_seq_length"}
+    assert minilm.minilm_initialization() == {}
+    assert minilm.minilm_initialization(model_id="org/m", max_seq_length=128) == {
+        "model_id": "org/m",
+        "max_seq_length": 128,
+    }
+    assert minilm.MODEL_ID == "sentence-transformers/all-MiniLM-L6-v2"

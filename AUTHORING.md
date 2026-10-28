@@ -51,78 +51,116 @@ from __future__ import annotations
 import pyarrow as pa
 
 from fe_examples.core.functions import package_udf
-from fe_examples.core.package_specs import pip_list
-from fe_examples.core.types import input_schema, nullable_input, vector
+from fe_examples.core.types import input_schema, nullable_input, struct_out
 
-MODEL_ID = "org/model"  # literal constants: inlined into the artifact
-DIM = 384
-_MODEL = None  # per-worker cache; must start as None
+MIN_LEN = 3  # literal constants: inlined into the artifact
 
 
-def my_embedding(text: str) -> list[float]:
-    """One row in, one value out. Everything it needs is inside."""
-    global _MODEL
-    if _MODEL is None:
-        from sentence_transformers import SentenceTransformer  # import inside
+def text_shape(text: str) -> dict:
+    """One row in, one struct out. Everything it needs is inside."""
+    import re  # imports live in the body
 
-        _MODEL = SentenceTransformer(MODEL_ID)
     if text is None or not text.strip():
-        return [0.0] * DIM  # NULL input → neutral non-null output
-    return [float(x) for x in _MODEL.encode(text, normalize_embeddings=True)]
+        return {"words": 0, "longest": 0}  # NULL input → neutral non-null output
+    words = [w for w in re.split(r"\W+", text) if len(w) >= MIN_LEN]
+    return {"words": len(words), "longest": max((len(w) for w in words), default=0)}
 
 
-def build_my_embedding_udf(cfg, *, gpu=None, model_id=""):
-    overrides = {"MODEL_ID": model_id} if model_id else {}
+def build_text_shape_udf(cfg, *, gpu=None):
     return package_udf(
-        my_embedding,
+        text_shape,
         cfg=cfg,
-        name="my_embedding",  # → fe_examples.my_embedding
+        name="text_shape",  # → fe_examples.text_shape
         input_schema=input_schema(nullable_input("text", pa.string())),
-        output_schema=vector("embedding", DIM),
-        pip=pip_list("torch", "sentence-transformers", "numpy"),
+        output_schema=struct_out(words=pa.int64(), longest=pa.int64()),
+        pip=(),
         gpu=gpu,  # None → cfg.gpu
-        globals_override=overrides,  # inlined, then restored
     )
 ```
+
+That is the shape for a **cheap, stateless** Function (`fineweb/text_stats.py`,
+`images/imageinfo.py`, `pdf/document.py`, `video/clips.py`). A Function that
+loads a **model** is a class instead — see §3b.
 
 Rules (the packager raises at build time if you break them; `package_udf` adds
 friendlier messages for the common ones):
 
-1. **Plain module-level `def`.** No closures, lambdas, `functools.partial`,
-   decorators other than `@udf`, `*args`/`**kwargs`, or parameter defaults.
-   *(lancedb 0.41 also accepts a module-level **class** — `__init__` once,
-   `__call__` per row or batch, optional `close()` — and a batch `def` whose
-   parameters are `pa.Array`, or which takes one `pa.RecordBatch`. Nothing in
-   this repo uses either yet; see §7.)*
+1. **Module-level `def` or `class`.** No closures, lambdas, `functools.partial`,
+   decorators other than `@udf`, `*args`/`**kwargs`, or parameter defaults on the
+   callable. A nested class is rejected — it would capture its enclosing scope.
 2. **Everything inside the body.** Imports and helper functions live in the body.
    Modules from this package are not installed on the worker.
    *(0.41's `udf(code=[module, ...])` ships real modules with the Function.
    Unused here so far; see §7.)*
-3. **Module globals are literals or `None`.** `MODEL_ID = "..."`, `DIM = 384`,
-   `_MODEL = None`. A dict, list, or loaded model at module scope is rejected.
-   `globals_override` rebinds these before packaging, so a `--model-id` flag is a
-   new content-addressed version with the literal baked in.
-   *(0.41's initialization fields are the better tool for a per-binding constant:
-   one Function version, many bindings, no source rewriting. See §7.)*
+3. **Module globals are literals or `None`.** `MODEL_ID = "..."`, `DIM = 384`.
+   A dict, list, or loaded model at module scope is rejected. `globals_override`
+   rebinds these before packaging, so the overridden literal is inlined.
+   Reach for it only when the value changes the **output schema** (a vector
+   width), since that is part of the Function's identity; anything else that
+   varies per binding is an initialization field (rule 9).
 4. **Outputs are non-nullable.** Return a neutral value for NULL/garbage input
    (`0`, `""`, `[]`, zero vector, empty struct). A raise fails the whole refresh job.
 5. **Declare nullable inputs.** A bare `text: str` hint is a non-nullable input;
    use `input_schema=input_schema(nullable_input(...))` so NULL rows reach the body
    as `None`.
 6. **Type hints or explicit schemas.** Hints cover `bool/int/float/str/bytes/date/list[T]`.
-   Anything else — a fixed-size vector, a struct, `list<struct>`, `float32` —
-   needs `input_schema` **and** `output_schema` together (names must match the
-   parameters, in order). Builders: `vector`, `float_list`, `struct_out`,
-   `list_of_struct`. `bytes` is Arrow `binary` (not `large_binary`).
+   Anything else — a fixed-size vector, a struct, `list<struct>`, `float32`, **and
+   any batch signature** — needs `input_schema` **and** `output_schema` together
+   (names must match the parameters, in order). Builders: `vector`, `float_list`,
+   `struct_out`, `list_of_struct`. `bytes` is Arrow `binary` or `large_binary`.
 7. **`python_version` is pinned by config** (3.12); never rely on the default,
    which is the client's interpreter.
 8. **pip XOR conda.** `pip=pip_list(...)` uses the pins in `package_specs.py`;
    `conda=["ffmpeg"], conda_channels=["conda-forge"]` for system packages.
-9. **Model caching** is the `_MODEL = None` + `global _MODEL` idiom. State lives
-   for the worker process; do not rely on it across fragments.
-   *(A class Function's `__init__` is the cleaner form of this on 0.41: an
-   instance serves many batches of one binding, though state is still not
-   shared across instances or workers. See §7.)*
+9. **A model Function is a class.** `__init__` takes the checkpoint as
+   *initialization fields*, `__call__` takes a `pa.Array` and runs the model once
+   per batch, `close()` releases it. See §3b.
+
+### 3b. Class Functions: state, initialization fields and batching
+
+Every model Function in this repo (`_shared/clip.py`, `_shared/blip.py`,
+`_shared/minilm.py`, `audio/tts.py`, `audio/whisper.py`) follows one shape:
+
+```python
+class clip_image_embedding:
+    def __init__(self, model_name: str = "", pretrained: str = ""):
+        self.model_name = model_name or CLIP_MODEL  # initialization fields
+        self._clip = None
+
+    def _load(self):  # lazy, once per instance
+        if self._clip is None:
+            ...
+        return self._clip
+
+    def __call__(self, image: pa.Array) -> pa.Array:  # one call per batch
+        ...
+        return pa.array(rows, type=pa.list_(pa.field("item", pa.float32(), False), DIM))
+
+    def close(self) -> None:
+        self._clip = None
+```
+
+- **Initialization fields** are the annotated `__init__` parameters. They are
+  constants of a *binding*, not of the Function version, so one registered
+  version serves every checkpoint. A parameter with a default is nullable
+  (omittable at bind time); one without must be supplied. Pass them from the
+  step with `add_function_column(..., initialization={...})` — each model module
+  exports a `*_initialization()` helper that builds the dict.
+- **The load is lazy**, not done in `__init__`, so constructing the Function
+  locally (tests, `describe`) stays cheap. A remote instance still loads at most
+  once; an instance serves many batches of one binding, but state is not shared
+  across instances or workers.
+- **Batch bodies must return an Arrow array** matching `output_schema` exactly,
+  with one element per input row — including the neutral value for rows the
+  model never saw. Build the output positionally (`rows = [None] * len(input)`),
+  not by appending only the rows you processed.
+- **Batch only where it is actually free.** `audio/tts.py` keeps a per-row model
+  call inside its batch `__call__`: padding a VITS batch produces waveforms that
+  need trimming by predicted length, and getting that wrong corrupts audio
+  silently. The per-instance load is the win there.
+- **Testing a batch body** needs no weights: construct the class, assign the
+  stubbed checkpoint to its private attribute, and call it with a `pa.Array`.
+  See `test_clip_batch_handles_nulls_and_undecodable_bytes`.
 
 ### Struct outputs
 
@@ -259,13 +297,13 @@ unverified. Each would simplify code this repo currently works around:
 
 | Capability | What it replaces here |
 |---|---|
-| `@udf` on a **class** (`__init__` / `__call__` / `close()`) | the `_MODEL = None` + `global _MODEL` idiom (rule 9) |
-| **Initialization fields** (annotated `__init__` params) | `package_udf(globals_override=...)` source rewriting (rule 3) |
-| **Batch** params (`pa.Array`, or one `pa.RecordBatch`) | one model forward per row |
 | `udf(code=[module, ...])` | helpers copied into every Function body (rule 2) |
 | Secrets (`db.create_secret` + `EnvVarSecret`) | `env=` in the catalog, which is plaintext |
 | `table.function_errors(...)` | reading `job.failure` after a whole job fails |
 | `add_columns(..., auto_refresh_enabled=)` | re-running a step to pick up new rows |
+
+Already adopted: class Functions, initialization fields and batch `__call__`
+(§3b), and a Function in a view's `FROM` position (§6).
 
 ## 8. Config and credentials
 

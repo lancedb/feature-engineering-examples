@@ -13,7 +13,11 @@ from datetime import timedelta
 from fe_examples.core.common import connect
 from fe_examples.core.config import Config
 from fe_examples.core.refresh import add_function_column
-from fe_examples.examples.audio.tts import SAMPLE_RATE, build_mms_tts_udf
+from fe_examples.examples.audio.tts import (
+    SAMPLE_RATE,
+    build_mms_tts_udf,
+    mms_tts_initialization,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +40,8 @@ def run(
         conn=conn,
         cfg=cfg,
         table_name=target,
-        udf_def=build_mms_tts_udf(cfg, model_id=model_id),
+        udf_def=build_mms_tts_udf(cfg),
+        initialization=mms_tts_initialization(model_id=model_id),
         inputs={"text": input_column},
         output=output_column,
         register_timeout=timedelta(minutes=register_timeout_min),

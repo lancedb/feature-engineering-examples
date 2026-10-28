@@ -35,33 +35,79 @@ DEFAULT_WORKER_ENV: dict[str, str] = {
 }
 
 
-def _check_packageable(fn: Callable[..., Any]) -> None:
+def _check_packageable(target: Callable[..., Any] | type) -> None:
     """Fail early, with a pointed message, on the shapes ``udf`` cannot ship."""
-    if not inspect.isfunction(fn):
+    if inspect.isclass(target):
+        _check_packageable_class(target)
+        return
+    if not inspect.isfunction(target):
         raise TypeError(
-            f"{fn!r} is not a plain function; Functions cannot be classes, "
-            "bound methods, or functools.partial objects"
+            f"{target!r} is not a plain function or class; Functions cannot be "
+            "bound methods or functools.partial objects"
         )
-    if fn.__module__ == "__main__":
+    if target.__module__ == "__main__":
         raise TypeError(
-            f"{fn.__name__} is defined in __main__; move it into an importable "
+            f"{target.__name__} is defined in __main__; move it into an importable "
             "module so its source can be packaged"
         )
-    if fn.__closure__:
+    if target.__closure__:
         raise TypeError(
-            f"{fn.__name__} captures closure variables; Functions must be "
+            f"{target.__name__} captures closure variables; Functions must be "
             "module-level defs (use module constants + globals_override instead)"
         )
-    for p in inspect.signature(fn).parameters.values():
+    _check_no_defaults(target, target.__name__)
+
+
+def _check_no_defaults(fn: Callable[..., Any], label: str, *, skip: int = 0) -> None:
+    """Reject parameter defaults, which the Function grammar does not carry."""
+    for p in list(inspect.signature(fn).parameters.values())[skip:]:
         if p.default is not inspect.Parameter.empty:
             raise TypeError(
-                f"{fn.__name__}: parameter {p.name!r} has a default; Function "
+                f"{label}: parameter {p.name!r} has a default; Function "
                 "parameters cannot have defaults"
             )
 
 
+def _check_packageable_class(cls: type) -> None:
+    """A class Function: ``__init__`` once, ``__call__`` per row or batch.
+
+    ``__init__`` parameters become the Function's *initialization fields* —
+    per-binding constants — so unlike ``__call__`` they may carry defaults; a
+    default is what makes the field nullable (omittable at bind time).
+    """
+    if cls.__module__ == "__main__":
+        raise TypeError(
+            f"{cls.__name__} is defined in __main__; move it into an importable "
+            "module so its source can be packaged"
+        )
+    if "." in cls.__qualname__:
+        raise TypeError(
+            f"{cls.__qualname__} is not defined at module level; a nested class "
+            "would capture its enclosing scope"
+        )
+    call = cls.__dict__.get("__call__")
+    if call is None or not callable(call):
+        raise TypeError(
+            f"{cls.__name__} has no __call__; a class Function is called through it"
+        )
+    _check_no_defaults(call, f"{cls.__name__}.__call__", skip=1)
+    init = cls.__dict__.get("__init__")
+    if init is not None:
+        annotations = getattr(init, "__annotations__", {})
+        missing = [
+            p.name
+            for p in list(inspect.signature(init).parameters.values())[1:]
+            if p.name not in annotations
+        ]
+        if missing:
+            raise TypeError(
+                f"{cls.__name__}.__init__: {missing!r} lack annotations; an "
+                "initialization field needs one to get an Arrow type"
+            )
+
+
 def package_udf(
-    fn: Callable[..., Any],
+    target: Callable[..., Any] | type,
     *,
     cfg: Config,
     name: str,
@@ -75,7 +121,13 @@ def package_udf(
     needs_hf_token: bool = False,
     globals_override: Mapping[str, object] | None = None,
 ):
-    """Apply ``lancedb.functions.udf`` to a module-level plain function.
+    """Apply ``lancedb.functions.udf`` to a module-level function or class.
+
+    A **class** is the stateful form: ``__init__`` runs once per remote
+    instance (load the model there), ``__call__`` runs per row or per batch,
+    and an optional ``close()`` runs when the instance retires. Its annotated
+    ``__init__`` parameters become *initialization fields* — constants of each
+    binding, passed alongside the column references.
 
     ``name`` is prefixed via ``cfg.function`` (``fe_examples.<name>``);
     ``python_version`` comes from the config so the worker bake matches;
@@ -87,13 +139,13 @@ def package_udf(
     """
     from lancedb.functions import udf
 
-    _check_packageable(fn)
-    module = sys.modules[fn.__module__]
+    _check_packageable(target)
+    module = sys.modules[target.__module__]
     overrides = dict(globals_override or {})
     for key in overrides:
         if not hasattr(module, key):
             raise AttributeError(
-                f"{fn.__module__} has no module constant {key!r} to override"
+                f"{target.__module__} has no module constant {key!r} to override"
             )
     worker_env = dict(DEFAULT_WORKER_ENV)
     if needs_hf_token and cfg.hf_token:
@@ -105,7 +157,7 @@ def package_udf(
         for key, value in overrides.items():
             setattr(module, key, value)
         return udf(
-            fn,
+            target,
             name=cfg.function(name),
             input_schema=input_schema,
             output_schema=output_schema,

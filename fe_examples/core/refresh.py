@@ -172,16 +172,31 @@ def add_computed_columns(
     return outcomes
 
 
-def _bind(fn: Any, inputs: dict[str, str], output: str | dict[str, str], udf_def: Any):
+def _bind(
+    fn: Any,
+    inputs: dict[str, str],
+    output: str | dict[str, str],
+    udf_def: Any,
+    initialization: dict[str, Any] | None = None,
+):
     """Build the ``add_columns`` argument for a Function binding.
 
     Returns ``(transforms, columns)``: scalar → ``{output: app}``; named struct
     with a ``dict`` output → the bare renamed application (sibling columns);
     named struct with a ``str`` output → one struct column.
+
+    ``initialization`` are the class Function's initialization fields: constants
+    of *this* binding, fixed for every row, passed beside the column references.
     """
     from lancedb import col
 
-    app = fn(**{param: col(column) for param, column in inputs.items()})
+    values = dict(initialization or {})
+    clash = sorted(set(values) & set(inputs))
+    if clash:
+        raise ValueError(
+            f"{clash} are both bound to columns and given as initialization values"
+        )
+    app = fn(**{param: col(column) for param, column in inputs.items()}, **values)
     if isinstance(output, dict):
         renamed = app.rename(columns=output)
         return renamed, [output.get(f, f) for f in output_columns(udf_def, "")]
@@ -196,6 +211,7 @@ def add_function_column(
     udf_def: Any,
     inputs: dict[str, str],
     output: str | dict[str, str],
+    initialization: dict[str, Any] | None = None,
     computed_first: dict[str, str] | None = None,
     register_timeout: timedelta | None = None,
     refresh_timeout: timedelta | None = None,
@@ -207,9 +223,11 @@ def add_function_column(
 ) -> RefreshOutcome:
     """Register ``udf_def``, bind it on ``table_name``, declare the column(s), refresh.
 
-    ``inputs`` maps Function parameter → table column. ``output`` is the column
-    name for a scalar (or a single struct column), or ``{result_field: column}``
-    to expand a named-struct output into sibling columns. ``computed_first``
+    ``inputs`` maps Function parameter → table column. ``initialization``
+    supplies a class Function's initialization fields — per-binding constants
+    such as a model id. ``output`` is the column name for a scalar (or a single
+    struct column), or ``{result_field: column}`` to expand a named-struct
+    output into sibling columns. ``computed_first``
     SQL columns are declared (and refreshed) before the binding, since nothing
     can be added after it. If the target columns already exist the binding is
     skipped and only the incremental refresh runs.
@@ -233,7 +251,7 @@ def add_function_column(
         table.checkout_latest()
 
     fn = ensure_function(conn, udf_def, timeout=register_timeout, reuse=reuse_function)
-    transforms, columns = _bind(fn, inputs, output, udf_def)
+    transforms, columns = _bind(fn, inputs, output, udf_def, initialization)
 
     existing = set(table.schema.names)
     declared = False
@@ -282,6 +300,7 @@ def add_function_column(
                 udf_def=udf_def,
                 inputs=inputs,
                 output=output,
+                initialization=initialization,
                 register_timeout=register_timeout,
                 refresh_timeout=refresh_timeout,
                 poll_s=poll_s,

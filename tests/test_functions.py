@@ -15,6 +15,7 @@ from fe_examples.core.functions import (
     find_registered,
     package_udf,
 )
+from fe_examples.core.types import input_schema, nullable_input, vector
 from fe_examples.examples import _shared
 from fe_examples.examples._shared import minilm
 from fe_examples.examples.fineweb import text_stats as ts
@@ -48,19 +49,18 @@ def test_gpu_marker_from_config_and_override() -> None:
 
 
 def test_globals_override_is_inlined_then_restored(cfg) -> None:
-    d = minilm.build_minilm_udf(cfg, model_id="org/model", dim=8)
+    # `dim` still travels by override: it sets the output schema, which is part
+    # of the Function's identity. The checkpoint does not — it is an
+    # initialization field now.
+    d = minilm.build_minilm_udf(cfg, dim=8)
     src = base64.b64decode(d.registration_request.artifact.content.data).decode()
-    assert (
-        "MODEL_ID = 'org/model'" in src and "DIM = 8" in src and "_MODEL = None" in src
-    )
+    assert "DIM = 8" in src
+    assert "_MODEL = None" not in src  # the module-global cache is gone
     assert (
         d.registration_request.signature.output.arrow_type
         == "fixed_size_list<float32, 8>"
     )
-    assert (
-        minilm.MODEL_ID == "sentence-transformers/all-MiniLM-L6-v2"
-        and minilm.DIM == 384
-    )
+    assert minilm.DIM == 384  # restored for local callers
     with pytest.raises(AttributeError, match="no module constant"):
         package_udf(ts.text_stats, cfg=cfg, name="x", globals_override={"NOPE": 1})
 
@@ -146,3 +146,68 @@ def test_shared_package_is_import_cheap() -> None:
 
     assert _shared is not None
     assert "torch" not in sys.modules and "sentence_transformers" not in sys.modules
+
+
+# --- class Functions (lancedb 0.41) ------------------------------------------
+
+
+def test_package_udf_accepts_a_module_level_class(cfg) -> None:
+    from fe_examples.examples._shared.clip import clip_image_embedding
+
+    d = package_udf(
+        clip_image_embedding,
+        cfg=cfg,
+        name="cls",
+        input_schema=input_schema(nullable_input("image", pa.binary())),
+        output_schema=vector("embedding", 512),
+    )
+    rr = d.registration_request
+    assert [f.name for f in rr.signature.initialization] == ["model_name", "pretrained"]
+    src = base64.b64decode(rr.artifact.content.data).decode()
+    assert "class clip_image_embedding:" in src
+
+
+def test_rejects_unpackageable_class_shapes(cfg) -> None:
+    import fe_examples.core.functions as fns
+
+    class NoCall:
+        def __init__(self, a: int):
+            self.a = a
+
+    NoCall.__module__ = "fe_examples.fake"
+    NoCall.__qualname__ = "NoCall"
+    with pytest.raises(TypeError, match="no __call__"):
+        fns._check_packageable(NoCall)
+
+    class CallHasDefault:
+        def __call__(self, x: int = 1) -> int:
+            return x
+
+    CallHasDefault.__module__ = "fe_examples.fake"
+    CallHasDefault.__qualname__ = "CallHasDefault"
+    with pytest.raises(TypeError, match="default"):
+        fns._check_packageable(CallHasDefault)
+
+    class InitUnannotated:
+        def __init__(self, a):
+            self.a = a
+
+        def __call__(self, x: int) -> int:
+            return x
+
+    InitUnannotated.__module__ = "fe_examples.fake"
+    InitUnannotated.__qualname__ = "InitUnannotated"
+    with pytest.raises(TypeError, match="lack annotations"):
+        fns._check_packageable(InitUnannotated)
+
+
+def test_rejects_a_nested_class(cfg) -> None:
+    import fe_examples.core.functions as fns
+
+    class Nested:  # qualname carries the enclosing function
+        def __call__(self, x: int) -> int:
+            return x
+
+    Nested.__module__ = "fe_examples.fake"
+    with pytest.raises(TypeError, match="module level"):
+        fns._check_packageable(Nested)
