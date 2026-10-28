@@ -9,13 +9,19 @@ with the shapes the Function grammar accepts:
 * list children must be a non-nullable field named ``item``;
 * outputs are non-nullable (return a neutral value, never ``None``);
 * named-struct outputs are a ``pa.Schema`` whose fields become the result fields.
+
+:func:`blob_column` and :func:`blob_values` are the odd pair here: a Blob V2
+column is both a *table* column and the way a Function declares that it wants a
+reader rather than materialized bytes, so the two live together.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import pyarrow as pa
+from lancedb.schema import blob
 
 
 def _item(value: pa.DataType) -> pa.Field:
@@ -42,6 +48,43 @@ def nullable_input(name: str, dtype: pa.DataType) -> pa.Field:
 def input_schema(*fields: pa.Field) -> pa.Schema:
     """Bundle input fields; names must match the function's parameters in order."""
     return pa.schema(list(fields))
+
+
+def blob_column(name: str) -> pa.Field:
+    """A nullable Blob V2 field — a table column, and the chunker's input.
+
+    A ``bytes`` parameter is *materialized* into the row the executor hands the
+    Function, so one oversized value fails the job before the body ever runs::
+
+        Function 'fe_examples$video_clips': resource_exhausted: single input row
+        exceeds budget after compaction: rows=1, observed_bytes=619091704,
+        budget_bytes=139586437
+
+    Blob V2 keeps the payload out of the row. Annotate the parameter
+    ``BlobReader`` and the packager tags it ``blob_access="reader"``: the worker
+    gets a seekable reader and pulls only the ranges it reads. The column has to
+    be *written* as Blob V2 as well — see :func:`blob_values`.
+    """
+    return blob(name, nullable=True)
+
+
+def blob_values(field: pa.Field, payloads: Iterable[bytes | None]) -> pa.Array:
+    """Inline ``payloads`` as a Blob V2 array for ``field``.
+
+    Blob V2 storage is ``struct{data, uri, position, size}``. An inline value
+    sets ``data`` and leaves the rest NULL; ``position`` and ``size`` name a
+    range inside an external ``uri`` and must be set together or not at all.
+    """
+    storage = pa.array(
+        [
+            None
+            if payload is None
+            else {"data": payload, "uri": None, "position": None, "size": None}
+            for payload in payloads
+        ],
+        type=field.type.storage_type,
+    )
+    return pa.ExtensionArray.from_storage(field.type, storage)
 
 
 def _as_field(name: str, spec: pa.DataType | pa.Field) -> pa.Field:

@@ -13,6 +13,10 @@ So ``chunk-videos`` registers an ordinary Function returning
 ``videos`` through it into a materialized view. That view is a normal table, so
 ``frame-embed`` binds the *same* OpenCLIP Function the images example uses to
 its ``frame`` column.
+
+The chunker reads its input through a ``BlobReader`` and downscales what it
+emits: a Function input row is budgeted at ~133 MB, which a real video is an
+order of magnitude over in either direction. See the example's README.
 """
 
 from __future__ import annotations
@@ -36,9 +40,10 @@ INGEST = Step(
     title="Ingest videos",
     description=(
         "Load every video under `--video-dir` into a `videos` table (`video_id` "
-        "+ `video` as plain binary), one fragment per file. There is no "
-        "synthetic fallback: generating a video needs an encoder the base "
-        "install does not carry."
+        "+ `video` as a Blob V2 column), one fragment per file. The blob column "
+        "is what lets the chunker stream a file far larger than a Function "
+        "input row. There is no synthetic fallback: generating a video needs an "
+        "encoder the base install does not carry."
     ),
     run=ingest.run,
     params=params_from_signature(
@@ -53,7 +58,8 @@ CHUNK = Step(
         "Register the `video_clips` Function (PyAV) and expand `videos` through "
         "it with `FROM videos, video_clips(video) AS clip`, which emits one row "
         "per clip. This is the table-function primitive M1 lacked — the reason "
-        "this example was deferred."
+        "this example was deferred. The Function takes a `BlobReader` and "
+        "downscales each clip, so neither side of the row exceeds its budget."
     ),
     run=chunk.run,
     requires="run ingest-videos first",

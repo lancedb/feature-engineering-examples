@@ -5,6 +5,11 @@ and each file becomes one row (``video_id`` + ``video`` bytes). Unlike the PDF
 example there is no synthetic fallback — generating a video needs an encoder on
 the client, which the base install does not carry — so an empty directory is an
 error that says what to do.
+
+``video`` is a **Blob V2** column, which is what makes the chunker work on a
+real file: a plain ``binary`` column is materialized into the row handed to the
+Function, and a 619 MB video is an order of magnitude over the executor's
+per-row budget. See :func:`fe_examples.core.types.blob_column`.
 """
 
 from __future__ import annotations
@@ -17,16 +22,17 @@ import pyarrow as pa
 from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
 from fe_examples.core.tables import write_table
+from fe_examples.core.types import blob_column, blob_values
 
 logger = logging.getLogger(__name__)
 
 VIDEO_SCHEMA = pa.schema(
     [
         pa.field("video_id", pa.string(), nullable=False),
-        # Plain `binary`, not `large_binary`: 0.41 accepts large_binary in the
-        # Function type grammar, but `binary` keeps the chunker's input
-        # identical to the images example's `image` column.
-        pa.field("video", pa.binary(), nullable=False),
+        # Blob V2, not `binary`: the chunker takes a `BlobReader` over this
+        # column and pulls only the ranges it decodes, so the payload never
+        # has to fit in one Function input row.
+        blob_column("video"),
     ]
 )
 
@@ -43,18 +49,29 @@ def list_videos(video_dir: str) -> list[Path]:
     return sorted(p for p in root.iterdir() if p.suffix.lower() in SUFFIXES)
 
 
+def video_batch(paths: list[Path]) -> pa.RecordBatch:
+    """One record batch of ``(video_id, video)`` for ``paths``.
+
+    Built column-by-column rather than with ``from_pylist``: the Blob V2 column
+    is an extension array, which no inference path produces.
+    """
+    return pa.RecordBatch.from_arrays(
+        [
+            pa.array([path.stem for path in paths], pa.string()),
+            blob_values(
+                VIDEO_SCHEMA.field("video"), (path.read_bytes() for path in paths)
+            ),
+        ],
+        schema=VIDEO_SCHEMA,
+    )
+
+
 def video_batches(paths: list[Path], frag_size: int = 1) -> list[pa.RecordBatch]:
     """Record batches of ``(video_id, video)``, ``frag_size`` videos each."""
-    batches: list[pa.RecordBatch] = []
-    rows: list[dict] = []
-    for path in paths:
-        rows.append({"video_id": path.stem, "video": path.read_bytes()})
-        if len(rows) >= max(1, frag_size):
-            batches.append(pa.RecordBatch.from_pylist(rows, schema=VIDEO_SCHEMA))
-            rows = []
-    if rows:
-        batches.append(pa.RecordBatch.from_pylist(rows, schema=VIDEO_SCHEMA))
-    return batches
+    size = max(1, frag_size)
+    return [
+        video_batch(paths[start : start + size]) for start in range(0, len(paths), size)
+    ]
 
 
 def run(

@@ -6,6 +6,8 @@ import pyarrow as pa
 import pytest
 
 from fe_examples.core.types import (
+    blob_column,
+    blob_values,
     float_list,
     input_schema,
     list_of_struct,
@@ -34,6 +36,23 @@ def test_float_list_and_nullable_input() -> None:
     n = nullable_input("text", pa.string())
     assert n.nullable and n.name == "text"
     assert input_schema(n).names == ["text"]
+
+
+def test_blob_column_and_values_round_trip() -> None:
+    from lancedb.schema import is_blob_v2_field
+
+    field = blob_column("video")
+    assert is_blob_v2_field(field) and field.nullable
+    # A Blob V2 input is what gets a `BlobReader` instead of a materialized
+    # `bytes` value, so one oversized row cannot blow the per-row budget.
+    assert input_schema(field).names == ["video"]
+
+    array = blob_values(field, [b"abc", None])
+    assert array.type == field.type
+    assert array.storage.to_pylist() == [
+        {"data": b"abc", "uri": None, "position": None, "size": None},
+        None,
+    ]
 
 
 def test_struct_out_and_list_of_struct() -> None:

@@ -125,6 +125,22 @@ friendlier messages for the common ones):
    any batch signature** — needs `input_schema` **and** `output_schema` together
    (names must match the parameters, in order). Builders: `vector`, `float_list`,
    `struct_out`, `list_of_struct`. `bytes` is Arrow `binary` or `large_binary`.
+6b. **A big `bytes` input needs a Blob V2 column.** A `bytes` parameter is
+   *materialized* into the row the executor hands the Function, and one row may
+   not exceed ~133 MB:
+
+   ```
+   resource_exhausted: Function 'fe_examples$video_clips' single input row
+   exceeds budget after compaction: row_offset=0, rows=1,
+   observed_bytes=619091704, budget_bytes=139586437
+   ```
+
+   Declare the column `blob_column(name)` (write it with `blob_values`) and
+   annotate the parameter `BlobReader`: the packager tags it
+   `blob_access="reader"` and the worker gets a seekable reader that pulls only
+   the ranges the body reads. Read **forward** — a reader re-fetches what it has
+   already passed. `video/clips.py` is the worked example; a few-MB image or PDF
+   stays plain `binary`.
 7. **`python_version` is pinned by config** (3.12); never rely on the default,
    which is the client's interpreter.
 7b. **A Function name holds only alphanumerics and underscores.** The example
@@ -310,6 +326,10 @@ Rules:
 - The materialized result is an ordinary table, so Function columns bind to it
   normally. `create_expanded_view` falls back to `CREATE VIEW` when the server
   refuses `CREATE MATERIALIZED VIEW`.
+- **Bound what one row produces.** The fan-out multiplies the payload: N
+  elements of a `list<struct>` all come back in one Function result, against the
+  same per-row budget the input has (rule 6b). The video chunker caps the clip
+  count *and* downscales each clip.
 
 See `fe_examples/examples/video/` for the worked example.
 
@@ -321,12 +341,14 @@ unverified. Each would simplify code this repo currently works around:
 | Capability | What it replaces here |
 |---|---|
 | `udf(code=[module, ...])` | helpers copied into every Function body (rule 2) |
+| `table.fetch_blobs` / `fetch_blob_files` | reading a Blob V2 column back on the *client* (the video example only streams it worker-side) |
 | Secrets (`db.create_secret` + `EnvVarSecret`) | `env=` in the catalog, which is plaintext |
 | `table.function_errors(...)` | reading `job.failure` after a whole job fails |
 | `add_columns(..., auto_refresh_enabled=)` | re-running a step to pick up new rows |
 
 Already adopted: class Functions, initialization fields and batch `__call__`
-(§3b), and a Function in a view's `FROM` position (§6).
+(§3b), a Function in a view's `FROM` position (§6), and `BlobReader` inputs
+over a Blob V2 column (rule 6b).
 
 ## 8. Config and credentials
 

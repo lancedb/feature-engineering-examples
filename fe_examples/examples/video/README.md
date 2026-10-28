@@ -43,7 +43,7 @@ materialized form.
 
 | Step | Produces | How |
 |---|---|---|
-| `ingest-videos` | `videos`: `video_id`, `video` | One row per file under `--video-dir`, one fragment each. Plain `binary`, so the chunker's input matches the images example's `image` column. |
+| `ingest-videos` | `videos`: `video_id`, `video` | One row per file under `--video-dir`, one fragment each. `video` is a **Blob V2** column — see "Budgets" below. |
 | `chunk-videos` | `video_clips`: one row **per clip** | Registers `video_clips` (PyAV) returning `list<struct{chunk_id, start_sec, end_sec, clip_bytes, frame}>`, then expands `videos` through it in `FROM` position. |
 | `frame-embed` | `frame_embedding` on the clips table | Binds the *same* OpenCLIP Function the images example registers to the clips table's `frame` column. |
 
@@ -58,20 +58,68 @@ degrades to "this video produced no clips" rather than raising, because a
 raising row still fails the whole refresh job. A video that cannot be decoded
 simply contributes no rows to the view.
 
+## Budgets — why a real video needs a blob column
+
+A Function input row has a budget of about 133 MB, and the first version of
+this example put the whole file in one. A 619 MB 1080p source failed before the
+body ever ran:
+
+```
+resource_exhausted: Function 'fe_examples$video_clips' single input row exceeds
+budget after compaction: row_offset=0, rows=1, observed_bytes=619091704,
+budget_bytes=139586437
+```
+
+Both halves of the row are now bounded.
+
+**Input** — `video` is a Blob V2 column (`blob_column` / `blob_values` in
+`core/types.py`) and the Function's parameter is annotated `BlobReader`, which
+the packager turns into `blob_access="reader"`. The row carries a descriptor;
+the body opens the reader with PyAV and pulls only the ranges it decodes. That
+is also why the decode is a single forward `groupby` pass over the frames
+rather than a seek per clip: a reader re-fetches whatever it has already passed.
+On the 619 MB source it reads ~325 MB — the first `MAX_CLIPS × CLIP_SECONDS` of
+the file — and never holds more than a buffer of it.
+
+**Output** — the fan-out multiplies the payload, and a stream-copy remux of
+1080p would hand back ~240 MB for 20 clips. Each clip is re-encoded at
+`CLIP_WIDTH` (640) and `CLIP_BITRATE` (800 kbit/s), and its start frame is a
+PNG at the same width: 20 clips come to ~14 MB.
+
+`MAX_CLIPS` and `CLIP_SECONDS` are the knobs (`--max-clips`, `--clip-seconds`);
+both are baked into the Function as literals, so each combination is its own
+content-addressed version.
+
 ## Not done yet
 
-**Nothing here has run against the alpha cluster.** Three things need a real
-run: whether `CREATE MATERIALIZED VIEW` is accepted remotely (the native library
-carries a "materialized views are supported only on local databases" string that
-contradicts the async helper's docstring, which is why the fallback exists); the
-exact projection spelling for a produced element (this repo writes
-`alias.field`); and whether binding a Function column to a materialized view
-behaves like binding to a base table.
+`ingest-videos` and `chunk-videos` **have now run against the alpha cluster**
+(2026-10-28, lancedb 0.41.0b15), which settled four of the open questions:
+
+- `create_table` accepts a Blob V2 column remotely. The REST schema returns the
+  storage struct with `ARROW:extension:name = lance.blob.v2` in *field
+  metadata* rather than a reconstructed extension type — `is_blob_v2_field`
+  covers both, but anything comparing `field.type` will not see a blob.
+- A `blob_access="reader"` input binds in `FROM` position. The Function
+  registers as `video_clips(video: blob_v2?)` and the view builds from it.
+- `CREATE MATERIALIZED VIEW` is accepted remotely — the plain-`VIEW` fallback
+  never fired.
+- `alias.field` is the right projection spelling for a produced element.
+
+The run expanded 2 videos into **33 clips in 223s** (20 + 13, the same counts
+the local harness predicts), with no empty `clip_bytes` or `frame`: 9.5 MB of
+clips and 4.9 MB of frames from the 619 MB source, and a sampled clip decodes
+as a 640x360 / 120-frame / 5.00s MP4.
+
+Still open: whether binding a Function column to a materialized view behaves
+like binding to a base table — that is `frame-embed`, which has not been run.
 
 `frame-caption` (BLIP) and `frame-openpose` (`controlnet-aux`) are deliberately
 left out — they are the same binding pattern as `frame-embed` and prove nothing
-new. Geneva's three byte-source variants (inline bytes, Lance blob via
-`take_blobs`, an S3 URI opened on the worker) are also still to do; 0.41's
-`BlobReader` streaming inputs and Secrets are what they would now be built on.
-The stream-copy remux and downscaled frame choices from the Geneva chunker are
-still worth adopting, since they bound per-row payload size.
+new.
+
+Of Geneva's three byte-source variants, the Lance-blob one is what this example
+now does (0.41's `BlobReader` rather than `take_blobs`). Inline bytes is what it
+used to do and what the budget rules out for real files. The third — an S3 URI
+opened on the worker — is still to do, and Secrets are what it would be built
+on. Blob V2 also stores a `uri` + `position`/`size` instead of inline `data`,
+which is the same idea without the Function having to know about S3.
