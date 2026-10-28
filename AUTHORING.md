@@ -100,9 +100,21 @@ friendlier messages for the common ones):
    varies per binding is an initialization field (rule 9).
 4. **Outputs are non-nullable.** Return a neutral value for NULL/garbage input
    (`0`, `""`, `[]`, zero vector, empty struct). A raise fails the whole refresh job.
-5. **Declare nullable inputs.** A bare `text: str` hint is a non-nullable input;
-   use `input_schema=input_schema(nullable_input(...))` so NULL rows reach the body
-   as `None`.
+5. **Declare nullable inputs — always.** A bare `text: str` hint is a
+   *non-nullable* parameter, and **every column on the cluster is nullable**
+   (whatever the client declared at `create_table`; `nullable=False` is widened
+   on write). The server refuses the mismatch at bind time:
+
+   ```
+   400 Bad Request: Function input 'value' type or nullability does not
+   match registered parameter 'value'
+   ```
+
+   So any Function relying on hints alone cannot bind to a real table. Use
+   `input_schema=input_schema(nullable_input(...))` — with `output_schema`,
+   since the two must be given together — and return a neutral value for `None`
+   (rule 4). `tests/test_types.py` fails the build if any Function declares a
+   non-nullable input.
 6. **Type hints or explicit schemas.** Hints cover `bool/int/float/str/bytes/date/list[T]`.
    Anything else — a fixed-size vector, a struct, `list<struct>`, `float32`, **and
    any batch signature** — needs `input_schema` **and** `output_schema` together

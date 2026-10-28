@@ -11,11 +11,18 @@ from __future__ import annotations
 
 from typing import Any
 
+import pyarrow as pa
+
 from fe_examples.core.functions import package_udf
+from fe_examples.core.types import input_schema, nullable_input
 
 
 def ffmpeg_version(id: int) -> str:
-    """First line of ``ffmpeg -version``, or a description of why it failed."""
+    """First line of ``ffmpeg -version``, or a description of why it failed.
+
+    ``id`` is bound only to give the Function a row to run on; its value is
+    unused, including when it is NULL.
+    """
     import subprocess
 
     try:
@@ -38,11 +45,18 @@ def ffmpeg_version(id: int) -> str:
 
 
 def build_ffmpeg_udf(cfg: Any):
-    """Package :func:`ffmpeg_version` with a conda environment (no pip at all)."""
+    """Package :func:`ffmpeg_version` with a conda environment (no pip at all).
+
+    The schemas are explicit for the same reason as ``faulty_score``: a bare
+    ``id: int`` hint is a non-nullable parameter and every cluster column is
+    nullable, so the binding would be refused.
+    """
     return package_udf(
         ffmpeg_version,
         cfg=cfg,
         name="ffmpeg_version",
+        input_schema=input_schema(nullable_input("id", pa.int64())),
+        output_schema=pa.field("ffmpeg_version", pa.string(), nullable=False),
         conda=["ffmpeg"],
         conda_channels=["conda-forge"],
     )

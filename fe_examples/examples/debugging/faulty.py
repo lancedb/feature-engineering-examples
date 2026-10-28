@@ -15,13 +15,18 @@ from __future__ import annotations
 
 from typing import Any
 
+import pyarrow as pa
+
 from fe_examples.core.functions import package_udf
+from fe_examples.core.types import input_schema, nullable_input
 
 FAIL_EVERY = 7
 
 
 def faulty_score(value: int) -> float:
     """``value / 10``, or ``ValueError`` when ``value`` is a multiple of ``FAIL_EVERY``."""
+    if value is None:
+        return 0.0
     if FAIL_EVERY > 0 and value % FAIL_EVERY == 0:
         raise ValueError(f"synthetic failure for value {value}")
     return float(value) / 10
@@ -30,11 +35,19 @@ def faulty_score(value: int) -> float:
 def build_faulty_udf(cfg: Any, *, fail_every: int | None = None):
     """Package :func:`faulty_score`; ``fail_every`` overrides the module default (``0`` disables).
 
-    Types come from the hints (``int -> float``) and the body needs no packages.
+    The schemas are explicit because the input must be **nullable**: a bare
+    ``value: int`` hint declares a non-nullable parameter, and every column on
+    the cluster is nullable, so such a binding is refused with "Function input
+    'value' type or nullability does not match registered parameter 'value'".
     """
     overrides: dict[str, object] = {}
     if fail_every is not None:
         overrides["FAIL_EVERY"] = int(fail_every)
     return package_udf(
-        faulty_score, cfg=cfg, name="faulty_score", globals_override=overrides
+        faulty_score,
+        cfg=cfg,
+        name="faulty_score",
+        input_schema=input_schema(nullable_input("value", pa.int64())),
+        output_schema=pa.field("score", pa.float64(), nullable=False),
+        globals_override=overrides,
     )

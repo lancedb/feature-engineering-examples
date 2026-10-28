@@ -61,3 +61,49 @@ def test_output_columns_from_definitions(cfg) -> None:
     scalar_def = build_minilm_udf(cfg)
     assert output_kind(scalar_def) == "scalar"
     assert output_columns(scalar_def, "embedding") == ["embedding"]
+
+
+def test_every_function_declares_nullable_inputs(cfg) -> None:
+    """Every column on the cluster is nullable, so every input must be too.
+
+    A bare ``value: int`` hint declares a *non-nullable* parameter, which the
+    server refuses to bind to any normally-created column:
+
+        Function input 'value' type or nullability does not match
+        registered parameter 'value'
+
+    The failure only appears at bind time against a real cluster, so this
+    catches it here instead. Builders are discovered by import, so a new
+    Function is covered the moment it exists.
+    """
+    import importlib
+    import inspect
+    import pkgutil
+
+    import fe_examples.examples as examples_pkg
+
+    builders: list[tuple[str, object]] = []
+    for info in pkgutil.walk_packages(
+        examples_pkg.__path__, prefix=examples_pkg.__name__ + "."
+    ):
+        module = importlib.import_module(info.name)
+        for name, obj in vars(module).items():
+            if (
+                name.startswith("build_")
+                and name.endswith("_udf")
+                and inspect.isfunction(obj)
+                and obj.__module__ == info.name
+            ):
+                builders.append((f"{info.name}.{name}", obj))
+
+    assert builders, "no Function builders discovered"
+    offenders = []
+    for label, build in builders:
+        udf_def = build(cfg)
+        for param in udf_def.registration_request.signature.inputs:
+            if not param.nullable:
+                offenders.append(f"{label}: {param.name!r}")
+    assert not offenders, (
+        "these Function inputs are non-nullable and cannot bind to a cluster "
+        f"column: {offenders}. Use input_schema(nullable_input(...))."
+    )

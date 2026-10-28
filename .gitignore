@@ -227,6 +227,14 @@ hf_cache/
 huggingface_cache/
 # User-provided PDFs for ingest-pdfs; keep the directory, ignore the files
 data/pdfs/*
+# Sample media for the ingest steps: supplied locally, never committed. A single
+# test video runs to hundreds of MB, which GitHub rejects outright at 100 MB.
+data/videos/*
+!data/videos/.gitkeep
+
+# macOS Finder droppings
+.DS_Store
+**/.DS_Store
 !data/pdfs/.gitkeep
 # Audio export directory default
 audio_out/

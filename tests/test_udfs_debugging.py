@@ -35,11 +35,14 @@ def test_faulty_score_scores_other_values():
     assert isinstance(faulty_score(20), float)
 
 
-def test_faulty_udf_signature_from_hints(cfg: Config):
+def test_faulty_udf_declares_a_nullable_input(cfg: Config):
+    # Explicit schemas, not hints: a bare `value: int` hint is a *non-nullable*
+    # parameter, and the server refuses to bind one to a cluster column (every
+    # column is nullable) with "type or nullability does not match".
     rr = build_faulty_udf(cfg).registration_request
     assert rr.name == "faulty_score"
     assert [(p.name, p.arrow_type, p.nullable) for p in rr.signature.inputs] == [
-        ("value", "int64", False)
+        ("value", "int64", True)
     ]
     assert rr.signature.output.arrow_type == "float64"
     assert rr.runtime.python_version == "3.12"
