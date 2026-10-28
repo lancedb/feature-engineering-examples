@@ -273,6 +273,19 @@ refuse `fineweb_edu`.
 Things this repo is designed to surface; file them to the FE M1 Bug Bash project
 with the step name and the sophon release:
 
+- **Function-name validation disagrees between client and server** — the SDK's
+  `lancedb.functions._FUNCTION_NAME` is `^[A-Za-z_][A-Za-z0-9_.-]*$`, so a
+  dotted name passes client validation, then the server refuses it: *"only
+  alphanumeric characters and underscores are allowed"*. The client regex is
+  stale relative to the server rule. (Hence the move to namespaces.)
+- **`create_namespace(mode="exist_ok")` is not honoured** — the server answers
+  `409 Conflict` for an existing namespace whatever the mode, so a caller must
+  treat a conflict as success (`core/common.py::ensure_namespace` does).
+  `create_database(exist_ok=True)` *is* honoured, so the two disagree.
+- **A lazy `Listing` moves where errors surface** — `list_functions()` returned
+  a plain list in 0.39 and returns a lazy `Listing` in 0.41, so the HTTP request
+  now happens during iteration. A `try` around the call alone silently stopped
+  catching anything (it bit `find_registered`).
 - **Second Function column on one table** — the server appends bindings
   (`phalanx/src/rest/table/function_columns.rs`, `bindings.push`), so
   `image-info` → `embed` → `caption` should all land on `fe_examples_images`.

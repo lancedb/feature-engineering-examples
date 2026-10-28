@@ -8,9 +8,11 @@ host_override: "http://k8s-lancedb-lancedbq-05240ca564-1127330853.us-west-2.elb.
 # Database the examples write to. `fineweb_edu` is read from here as well.
 db_uri: "db://demos"
 
-# Create this database on connect when the cluster does not have it. On by
+# Create the containers the examples write into when the cluster lacks them:
+# this database, and the Function namespace derived from table_prefix. On by
 # default so a fresh cluster works out of the box. Turn it off to make a typo
-# in db_uri an error ("Database not found") rather than a new empty database.
+# an error ("Database not found" / "Namespace not found") rather than a new
+# empty database or namespace.
 # create_database_if_missing: true
 
 # Every table the examples create gets this prefix (fe_examples_images, ...)

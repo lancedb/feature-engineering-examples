@@ -124,6 +124,43 @@ def ensure_database(config: Config) -> bool:
     return True
 
 
+# A create that lost the race, or a server that does not honour "exist_ok".
+_ALREADY_EXISTS = ("409", "conflict", "already exists")
+
+
+def _already_exists(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(marker in text for marker in _ALREADY_EXISTS)
+
+
+def ensure_namespace(conn: Any, config: Config) -> bool:
+    """Ensure ``config``'s Function namespace exists. Returns whether it does.
+
+    Unlike the database, a namespace is created *through the connection*, so
+    this runs after connecting. Without it the first registration fails with
+    ``404 Namespace not found: <name>`` — raised from inside a lazy listing,
+    far from the call that caused it.
+
+    ``mode="exist_ok"`` is passed but **not relied on**: this server answers
+    409 Conflict for an existing namespace whatever the mode, unlike
+    ``create_database(exist_ok=True)``, which is honoured. A conflict therefore
+    means the postcondition already holds, which is success. Anything else is
+    logged and swallowed, as in :func:`ensure_database`.
+    """
+    if not config.namespace_path:
+        return True  # the root namespace always exists
+    try:
+        conn.create_namespace(config.namespace_path, mode="exist_ok")
+    except Exception as exc:  # noqa: BLE001 - best effort; the 404 is clearer
+        if _already_exists(exc):
+            return True
+        logger.debug(
+            "could not ensure namespace %r exists: %s", config.namespace_path, exc
+        )
+        return False
+    return True
+
+
 def connect(config: Config):
     """Open the remote LanceDB connection described by ``config``."""
     import lancedb
@@ -131,9 +168,12 @@ def connect(config: Config):
     logger.info("connecting to %s via %s", config.db_uri, config.host_override)
     if config.create_database_if_missing:
         ensure_database(config)
-    return lancedb.connect(
+    conn = lancedb.connect(
         config.db_uri,
         api_key=config.lancedb_api_key,
         region=config.lancedb_region,
         host_override=config.host_override,
     )
+    if config.create_database_if_missing:
+        ensure_namespace(conn, config)
+    return conn

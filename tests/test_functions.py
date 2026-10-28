@@ -211,3 +211,22 @@ def test_rejects_a_nested_class(cfg) -> None:
     Nested.__module__ = "fe_examples.fake"
     with pytest.raises(TypeError, match="module level"):
         fns._check_packageable(Nested)
+
+
+def test_find_registered_survives_a_listing_that_fails_on_iteration(cfg) -> None:
+    """0.41's ``Listing`` is lazy: the request happens while iterating.
+
+    A missing namespace therefore raises from the ``for`` loop, not from the
+    ``list_functions`` call, so guarding only the call lets it escape and kill
+    the step. Reuse is an optimization; it must degrade to "register again".
+    """
+
+    def exploding_listing():
+        raise RuntimeError("404 Namespace not found: fe_examples")
+        yield  # pragma: no cover - never reached, makes this a generator
+
+    class LazyFailingConn:
+        def list_functions(self, **_kwargs):
+            return exploding_listing()
+
+    assert find_registered(LazyFailingConn(), ts.build_text_stats_udf(cfg)) is None

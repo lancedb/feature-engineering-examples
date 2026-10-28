@@ -73,9 +73,11 @@ class Config:
     # What to do when the server refuses a second Function column on a table:
     # "clone" snapshots the table and binds there, "fail" raises.
     on_binding_conflict: str = "clone"
-    # Create ``db_uri``'s database on connect when the cluster does not have it.
-    # On by default so a fresh cluster works out of the box; turn it off to make
-    # a typo in ``db_uri`` an error rather than a new empty database.
+    # Create the containers the examples write into when the cluster does not
+    # have them: ``db_uri``'s database and the Function namespace derived from
+    # ``table_prefix``. On by default so a fresh cluster works out of the box;
+    # turn it off to make a typo in either an error rather than a new empty
+    # database or namespace.
     create_database_if_missing: bool = True
 
     @property

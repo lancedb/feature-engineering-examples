@@ -237,20 +237,22 @@ def find_registered(
     ``globals_override`` changed a constant without changing the signature.
     """
     rr = udf_def.registration_request
+    # The whole scan is guarded, not just the call: 0.41 returns a lazy
+    # ``Listing`` whose HTTP request happens on iteration, so a missing
+    # namespace or an unreachable catalog raises from the loop. (In 0.39 this
+    # returned a plain list and guarding the call was enough.)
     try:
-        versions = conn.list_functions(namespace_path=namespace_path or None)
+        for fv in conn.list_functions(namespace_path=namespace_path or None):
+            if getattr(fv, "name", None) != rr.name:
+                continue
+            if function_source_digest(fv) != rr.artifact.digest:
+                continue
+            runtime = getattr(fv, "runtime", None)
+            if runtime is not None and runtime != rr.runtime:
+                continue
+            return fv
     except Exception as exc:  # noqa: BLE001 - listing is an optimization only
         logger.debug("list_functions failed (%s); registering without reuse", exc)
-        return None
-    for fv in versions:
-        if getattr(fv, "name", None) != rr.name:
-            continue
-        if function_source_digest(fv) != rr.artifact.digest:
-            continue
-        runtime = getattr(fv, "runtime", None)
-        if runtime is not None and runtime != rr.runtime:
-            continue
-        return fv
     return None
 
 
