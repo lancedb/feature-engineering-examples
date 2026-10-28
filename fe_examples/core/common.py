@@ -97,11 +97,40 @@ def format_cell(value: Any) -> str:
     return first
 
 
+def ensure_database(config: Config) -> bool:
+    """Create ``config``'s database when the cluster does not have it.
+
+    Returns whether a create call was issued. ``create_database(exist_ok=True)``
+    is idempotent, so this is one cheap round trip when the database is already
+    there — and the alternative is a ``404 Database not found`` raised much
+    later, from whichever step first touched a table.
+
+    A failure here is logged and swallowed: the caller still gets a connection,
+    and if the database really is missing the original 404 is a clearer error
+    than anything this could raise in its place.
+    """
+    import lancedb
+
+    try:
+        catalog = lancedb.connect_catalog(
+            config.host_override, api_key=config.lancedb_api_key
+        )
+        catalog.create_database(config.database_name, exist_ok=True)
+    except Exception as exc:  # noqa: BLE001 - best effort; the 404 is clearer
+        logger.debug(
+            "could not ensure database %r exists: %s", config.database_name, exc
+        )
+        return False
+    return True
+
+
 def connect(config: Config):
     """Open the remote LanceDB connection described by ``config``."""
     import lancedb
 
     logger.info("connecting to %s via %s", config.db_uri, config.host_override)
+    if config.create_database_if_missing:
+        ensure_database(config)
     return lancedb.connect(
         config.db_uri,
         api_key=config.lancedb_api_key,

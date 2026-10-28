@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import yaml
 
 from fe_examples.core.config import (
     ENV_API_KEY,
@@ -100,3 +102,41 @@ def test_table_and_function_naming() -> None:
 )
 def test_normalize_db_uri(given: str, expected: str) -> None:
     assert normalize_db_uri(given) == expected
+
+
+# --- database name + auto-create ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "db_uri, expected",
+    [
+        ("db://demos", "demos"),
+        ("db://my-db", "my-db"),
+        ("db://demos/", "demos"),
+    ],
+)
+def test_database_name_strips_the_scheme(db_uri: str, expected: str) -> None:
+    from tests._fakes import fake_config
+
+    assert replace(fake_config(), db_uri=db_uri).database_name == expected
+
+
+def test_create_database_if_missing_defaults_on_and_can_be_turned_off(
+    tmp_path: Path,
+) -> None:
+    base = {
+        "lancedb_api_key": "k",
+        "host_override": "http://host",
+        "db_uri": "db://demos",
+    }
+    path = tmp_path / "config.yaml"
+
+    path.write_text(yaml.safe_dump(base))
+    assert load_config(path).create_database_if_missing is True
+
+    path.write_text(yaml.safe_dump({**base, "create_database_if_missing": False}))
+    assert load_config(path).create_database_if_missing is False
+
+    # A quoted "false" is truthy in YAML; the loader normalizes it.
+    path.write_text(yaml.safe_dump({**base, "create_database_if_missing": "false"}))
+    assert load_config(path).create_database_if_missing is False

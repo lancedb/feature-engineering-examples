@@ -39,12 +39,15 @@ ENV_DB_URI = "LANCEDB_DB_URI"
 _TRUTHY = {"true", "1", "yes", "on"}
 
 
-def _as_bool(value: object) -> bool:
+def _as_bool(value: object, *, default: bool = False) -> bool:
     """Coerce a YAML scalar (native bool or a string like ``"false"``) to bool.
 
     YAML parses bare ``false`` to ``False`` but quoted ``"false"`` to the string
-    ``"false"`` (truthy), so both forms are normalized. Absent/None → ``False``.
+    ``"false"`` (truthy), so both forms are normalized. Absent/None → ``default``,
+    which is ``False`` for an opt-in setting and ``True`` for an opt-out one.
     """
+    if value is None:
+        return default
     if isinstance(value, str):
         return value.strip().lower() in _TRUTHY
     return bool(value)
@@ -70,6 +73,15 @@ class Config:
     # What to do when the server refuses a second Function column on a table:
     # "clone" snapshots the table and binds there, "fail" raises.
     on_binding_conflict: str = "clone"
+    # Create ``db_uri``'s database on connect when the cluster does not have it.
+    # On by default so a fresh cluster works out of the box; turn it off to make
+    # a typo in ``db_uri`` an error rather than a new empty database.
+    create_database_if_missing: bool = True
+
+    @property
+    def database_name(self) -> str:
+        """The database part of ``db_uri`` (``db://demos`` -> ``demos``)."""
+        return self.db_uri.split("://", 1)[-1].strip("/")
 
     def table(self, name: str) -> str:
         """The prefixed table name for an example table."""
@@ -195,4 +207,7 @@ def load_config(
             data.get("refresh_timeout_min") or DEFAULT_REFRESH_TIMEOUT_MIN
         ),
         on_binding_conflict=conflict,
+        create_database_if_missing=_as_bool(
+            data.get("create_database_if_missing"), default=True
+        ),
     )
