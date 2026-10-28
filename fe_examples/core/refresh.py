@@ -32,7 +32,12 @@ from typing import Any
 from fe_examples.core import jobs as jobs_mod
 from fe_examples.core.config import Config
 from fe_examples.core.functions import ensure_function
-from fe_examples.core.tables import base_columns, computed_columns, snapshot_table
+from fe_examples.core.tables import (
+    base_columns,
+    bound_function,
+    computed_columns,
+    snapshot_table,
+)
 from fe_examples.core.types import output_columns
 
 logger = logging.getLogger(__name__)
@@ -203,6 +208,36 @@ def _bind(
     return {output: app}, [output]
 
 
+class StaleFunctionBinding(RuntimeError):
+    """The column exists but is bound to a different Function version."""
+
+
+def _check_binding_is_current(
+    table: Any, columns: list[str], fn: Any, table_name: str
+) -> None:
+    """Refuse to refresh a column bound to a Function version we did not build.
+
+    Re-running a step is meant to be an incremental refresh, which is why an
+    existing column skips the binding. But a Function has no rebind: if its
+    source or environment changed, registration produces a *new* version while
+    the column stays bound to the old one. Refreshing then silently re-runs the
+    old body — the change appears to have no effect, with only an INFO line to
+    explain it. That is worse than failing, so this fails.
+    """
+    current = f"{fn.name}@{fn.version}"
+    for column in columns:
+        bound = bound_function(table.schema, column)
+        if bound is None or bound == current:
+            continue
+        raise StaleFunctionBinding(
+            f"{table_name}.{column} is bound to {bound}, but this step built "
+            f"{current}. A Function column cannot be rebound and cannot be "
+            f"dropped, so the refresh would re-run {bound} and your change "
+            f"would appear to do nothing. Use a new --output-column, a fresh "
+            f"--table-name, or drop the table and re-ingest."
+        )
+
+
 def add_function_column(
     *,
     conn: Any,
@@ -262,6 +297,7 @@ def add_function_column(
     existing = set(table.schema.names)
     declared = False
     if all(c in existing for c in columns):
+        _check_binding_is_current(table, columns, fn, table_name)
         logger.info(
             "columns %s exist on %s; incremental refresh only", columns, table_name
         )

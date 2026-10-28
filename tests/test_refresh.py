@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pyarrow as pa
 import pytest
 from lancedb.exceptions import JobFailedError
 
@@ -368,3 +369,73 @@ def test_real_function_version_binding_splits_columns_from_constants(cfg) -> Non
         fv(model_name="x")
     with pytest.raises(TypeError, match="takes a constant, not a column"):
         fv(image=col("frame"), model_name=col("other"))
+
+
+# --- stale bindings -----------------------------------------------------------
+
+
+def _schema_with_binding(column: str, name: str, version: str) -> pa.Schema:
+    import json
+
+    from fe_examples.core.tables import SCHEMA_META_BINDINGS
+
+    bindings = {
+        "version": 1,
+        "bindings": [
+            {
+                "binding_id": "fb_1",
+                "function": {"name": name, "version": version},
+                "outputs": [{"output_name": column, "result_field": "$value"}],
+            }
+        ],
+    }
+    return pa.schema(
+        [pa.field(column, pa.int64())],
+        metadata={SCHEMA_META_BINDINGS: json.dumps(bindings).encode()},
+    )
+
+
+class _Fn:
+    def __init__(self, name: str, version: str):
+        self.name, self.version = name, version
+
+
+class _Tbl:
+    def __init__(self, schema: pa.Schema):
+        self.schema = schema
+
+
+def test_stale_binding_is_refused_with_a_way_forward() -> None:
+    from fe_examples.core.refresh import (
+        StaleFunctionBinding,
+        _check_binding_is_current,
+    )
+
+    table = _Tbl(_schema_with_binding("embedding", "clip_image_embedding", "1"))
+    with pytest.raises(StaleFunctionBinding) as excinfo:
+        _check_binding_is_current(
+            table, ["embedding"], _Fn("clip_image_embedding", "2"), "images"
+        )
+    message = str(excinfo.value)
+    assert "bound to clip_image_embedding@1" in message
+    assert "built clip_image_embedding@2" in message
+    # The message has to say what to do, since there is no rebind and no drop.
+    assert "--output-column" in message and "--table-name" in message
+
+
+def test_matching_binding_passes() -> None:
+    from fe_examples.core.refresh import _check_binding_is_current
+
+    table = _Tbl(_schema_with_binding("embedding", "clip_image_embedding", "2"))
+    _check_binding_is_current(
+        table, ["embedding"], _Fn("clip_image_embedding", "2"), "images"
+    )
+
+
+def test_unreadable_binding_metadata_does_not_block() -> None:
+    from fe_examples.core.refresh import _check_binding_is_current
+
+    table = _Tbl(pa.schema([pa.field("embedding", pa.int64())]))  # no metadata
+    _check_binding_is_current(
+        table, ["embedding"], _Fn("clip_image_embedding", "2"), "images"
+    )

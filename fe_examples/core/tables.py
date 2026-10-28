@@ -213,6 +213,42 @@ def _binding_refs(schema: pa.Schema) -> dict[str, str]:
     return refs
 
 
+def bound_function(schema: pa.Schema, column: str) -> str | None:
+    """``name@version`` of the Function bound to ``column``, or ``None``.
+
+    Reads the schema-level bindings metadata, which records the exact version
+    each output column was bound to. Best effort: an unreadable or absent
+    binding returns ``None`` rather than raising, since every caller treats
+    this as a diagnostic.
+    """
+    meta = schema.metadata or {}
+    raw = meta.get(SCHEMA_META_BINDINGS)
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(_decode(raw))
+    except (ValueError, TypeError):
+        return None
+    entries = parsed.get("bindings", parsed) if isinstance(parsed, dict) else parsed
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        outputs = entry.get("outputs") or []
+        names = {
+            o.get("output_name")
+            for o in outputs
+            if isinstance(o, dict) and o.get("output_name")
+        }
+        if column not in names:
+            continue
+        fn = entry.get("function") or {}
+        name = fn.get("name") if isinstance(fn, dict) else None
+        version = fn.get("version") if isinstance(fn, dict) else None
+        if name:
+            return f"{name}@{version}" if version is not None else str(name)
+    return None
+
+
 def computed_columns(schema: pa.Schema) -> dict[str, ComputedColumn]:
     """Computed/Function columns declared in ``schema``, keyed by column name."""
     out: dict[str, ComputedColumn] = {}
