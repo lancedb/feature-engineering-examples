@@ -41,7 +41,7 @@ def test_video_clips_returns_an_empty_list_for_unusable_input() -> None:
 def test_video_clips_packages_as_a_list_output(cfg) -> None:
     udf_def = clips.build_video_clips_udf(cfg)
     rr = udf_def.registration_request
-    assert rr.name == "fe_examples.video_clips"
+    assert rr.name == "video_clips"
     # A Function in FROM position must return a list: each element is one row.
     # The exact Arrow type travels as JSON, so the list wrapper is asserted there.
     assert rr.signature.output.kind == "scalar"

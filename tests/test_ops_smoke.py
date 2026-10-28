@@ -20,7 +20,7 @@ from tests._fakes import FakeConn, FakeTable, fake_config
         ("jobs", ["events", "j1"]),
         ("jobs", ["tail", "j1", "--once"]),
         ("functions", []),
-        ("functions", ["describe", "fe_examples.f"]),
+        ("functions", ["describe", "f"]),
         ("stats", []),
         ("cleanup", ["--yes"]),
         ("delete_table", ["fe_examples_t", "--yes"]),
@@ -43,7 +43,7 @@ def test_ops_cli_forwards_db_uri_override_to_load_config(
     conn = FakeConn(
         {"fe_examples_t": FakeTable(rows=[{"a": 1}])},
         jobs=[FakeJob("j1", state="finished")],
-        functions=[fake_function_version("fe_examples.f")],
+        functions=[fake_function_version("f")],
     )
     monkeypatch.setattr(_common, "load_config", _fake_load_config)
     monkeypatch.setattr(_common, "connect", lambda _cfg: conn)

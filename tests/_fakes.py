@@ -163,7 +163,11 @@ def refresh_result(
 # --- catalog ----------------------------------------------------------------
 
 
-def function_version_from(udf_def: Any, version: str | None = None) -> FunctionVersion:
+def function_version_from(
+    udf_def: Any,
+    version: str | None = None,
+    namespace_path: tuple[str, ...] = (),
+) -> FunctionVersion:
     """A real ``FunctionVersion`` for a packaged ``UdfDefinition`` (what the server returns).
 
     0.41 shape: versions are monotonic integers, the environment is an OCI
@@ -175,7 +179,7 @@ def function_version_from(udf_def: Any, version: str | None = None) -> FunctionV
     digest = rr.artifact.digest
     return FunctionVersion(
         name=rr.name,
-        namespace_path=(),
+        namespace_path=tuple(namespace_path),
         object_id="fn_" + digest.split(":")[-1][:8],
         location="catalog://functions/" + rr.name,
         version=version or "1",
@@ -454,6 +458,7 @@ class FakeConn:
         self.dropped: list[str] = []
         self.created: list[str] = []
         self.registered: list[Any] = []
+        self.registered_namespaces: list[list[str]] = []
         self.dropped_functions: list[tuple[str, str]] = []
         self.cancelled: list[str] = []
         self.queries: list[str] = []
@@ -492,11 +497,21 @@ class FakeConn:
         return None
 
     # catalog
-    def create_function_async(self, udf_def: Any) -> FakeJob:
+    def create_function_async(
+        self,
+        udf_def: Any,
+        *,
+        secrets: Any = None,
+        namespace_path: list[str] | None = None,
+    ) -> FakeJob:
         self.registered.append(udf_def)
-        fv = function_version_from(udf_def)
+        self.registered_namespaces.append(list(namespace_path or []))
+        fv = function_version_from(udf_def, namespace_path=tuple(namespace_path or ()))
         if not any(
-            f.name == fv.name and f.version == fv.version for f in self.functions
+            f.name == fv.name
+            and f.version == fv.version
+            and tuple(f.namespace_path) == tuple(fv.namespace_path)
+            for f in self.functions
         ):
             self.functions.append(fv)
         if self._register_job is not None:
@@ -505,22 +520,48 @@ class FakeConn:
             "job-register", state="finished", job_type="create_function", result=fv
         )
 
-    def create_function(self, udf_def: Any) -> FunctionVersion:
-        return self.create_function_async(udf_def).wait()
+    def create_function(self, udf_def: Any, **kwargs: Any) -> FunctionVersion:
+        return self.create_function_async(udf_def, **kwargs).wait()
 
-    def get_function(self, name: str, *, version: str) -> FunctionVersion:
+    def get_function(
+        self, name: str, *, version: str, namespace_path: list[str] | None = None
+    ) -> FunctionVersion:
+        want = tuple(namespace_path or ())
         for f in self.functions:
-            if f.name == name and f.version == version:
+            if (
+                f.name == name
+                and f.version == version
+                and tuple(f.namespace_path) == want
+            ):
                 return f
         raise ValueError(f"function {name}@{version} not found")
 
-    def list_functions(self) -> list[FunctionVersion]:
-        return sorted(self.functions, key=lambda f: (f.name, f.version))
+    def list_functions(
+        self,
+        *,
+        namespace_path: list[str] | None = None,
+        page_token: str | None = None,
+        page_limit: int | None = None,
+    ) -> list[FunctionVersion]:
+        want = tuple(namespace_path or ())
+        return sorted(
+            (f for f in self.functions if tuple(f.namespace_path) == want),
+            key=lambda f: (f.name, f.version),
+        )
 
-    def drop_function(self, name: str, *, version: str) -> bool:
+    def drop_function(
+        self, name: str, *, version: str, namespace_path: list[str] | None = None
+    ) -> bool:
+        want = tuple(namespace_path or ())
         before = len(self.functions)
         self.functions = [
-            f for f in self.functions if not (f.name == name and f.version == version)
+            f
+            for f in self.functions
+            if not (
+                f.name == name
+                and f.version == version
+                and tuple(f.namespace_path) == want
+            )
         ]
         self.dropped_functions.append((name, version))
         return len(self.functions) != before
@@ -566,10 +607,12 @@ def patch_backend(
 
 
 def fake_function_version(
-    name: str = "fe_examples.text_stats",
+    name: str = "text_stats",
     version: str = "1",
     *,
-    namespace_path: tuple[str, ...] = (),
+    # The example namespace, matching what `cfg.namespace_path` resolves to:
+    # the server allows no dots in a name, so the prefix lives here.
+    namespace_path: tuple[str, ...] = ("fe_examples",),
     inputs: tuple[tuple[str, str], ...] = (("text", "utf8"),),
     output_type: str = "int64",
     fields: tuple[tuple[str, str], ...] = (),

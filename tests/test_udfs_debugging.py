@@ -37,7 +37,7 @@ def test_faulty_score_scores_other_values():
 
 def test_faulty_udf_signature_from_hints(cfg: Config):
     rr = build_faulty_udf(cfg).registration_request
-    assert rr.name == "fe_examples.faulty_score"
+    assert rr.name == "faulty_score"
     assert [(p.name, p.arrow_type, p.nullable) for p in rr.signature.inputs] == [
         ("value", "int64", False)
     ]
@@ -89,7 +89,7 @@ def test_ffmpeg_version_returns_a_string_whether_or_not_ffmpeg_is_installed():
 
 def test_ffmpeg_udf_uses_conda_backend(cfg: Config):
     rr = build_ffmpeg_udf(cfg).registration_request
-    assert rr.name == "fe_examples.ffmpeg_version"
+    assert rr.name == "ffmpeg_version"
     env = rr.runtime.environment
     assert env.kind == "conda"
     assert "ffmpeg" in env.packages

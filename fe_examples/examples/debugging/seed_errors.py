@@ -133,6 +133,7 @@ def run(
         conn,
         build_faulty_udf(cfg, fail_every=fail_every),
         timeout=timedelta(minutes=register_timeout_min),
+        namespace_path=cfg.namespace_path,
     )
     if OUTPUT_COLUMN in set(table.schema.names):
         logger.info(

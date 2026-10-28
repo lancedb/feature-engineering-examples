@@ -737,10 +737,8 @@ def test_tui_functions_pane_lists_describes_and_drops(monkeypatch):
     _quiet_tables(monkeypatch)
     conn = FakeConn(
         functions=[
-            fake_function_version("fe_examples.text_stats", "1"),
-            fake_function_version(
-                "fe_examples.minilm_embedding", "2", namespace_path=("models",)
-            ),
+            fake_function_version("text_stats", "1"),
+            fake_function_version("minilm_embedding", "2"),
         ]
     )
     monkeypatch.setattr(tui_app, "connect", lambda _cfg: conn)
@@ -755,8 +753,8 @@ def test_tui_functions_pane_lists_describes_and_drops(monkeypatch):
             assert node.label.plain == "Functions — 2"
             assert _labels(node) == [
                 "↻ refresh",
-                "fe_examples.minilm_embedding@2  models  active",
-                "fe_examples.text_stats@1  -  active",
+                "minilm_embedding@2  fe_examples  active",
+                "text_stats@1  fe_examples  active",
             ]
 
             # the drop button needs a selection first
@@ -767,9 +765,9 @@ def test_tui_functions_pane_lists_describes_and_drops(monkeypatch):
             app.query_one("#nav", Tree).select_node(node.children[2])
             await pilot.pause()
             assert app.query_one("#main", ContentSwitcher).current == "function-pane"
-            assert app._current_function == ("fe_examples.text_stats", "1")
+            assert app._current_function == ("text_stats", "1")
             detail = _text(app.query_one("#function-detail-value", Static))
-            assert "name:      fe_examples.text_stats" in detail
+            assert "name:      text_stats" in detail
             assert "version:   1" in detail
             assert "text: utf8 (nullable)" in detail
 
@@ -777,7 +775,7 @@ def test_tui_functions_pane_lists_describes_and_drops(monkeypatch):
             await pilot.pause()
             assert isinstance(app.screen, ConfirmAction)
             question = _text(app.screen.query_one("#confirm-question", Static))
-            assert question == "Drop Function fe_examples.text_stats@1?"
+            assert question == "Drop Function text_stats@1?"
             app.screen.query_one("#confirm-no", Button).press()
             await pilot.pause()
             assert conn.dropped_functions == []
@@ -786,12 +784,12 @@ def test_tui_functions_pane_lists_describes_and_drops(monkeypatch):
             await pilot.pause()
             app.screen.query_one("#confirm-yes", Button).press()
             await _until(pilot, lambda: bool(conn.dropped_functions))
-            assert conn.dropped_functions == [("fe_examples.text_stats", "1")]
+            assert conn.dropped_functions == [("text_stats", "1")]
             await _until(pilot, lambda: len(_section(app, FUNCTIONS).children) == 2)
             assert app._current_function is None
             assert _labels(_section(app, FUNCTIONS)) == [
                 "↻ refresh",
-                "fe_examples.minilm_embedding@2  models  active",
+                "minilm_embedding@2  fe_examples  active",
             ]
 
             # Run in the functions pane re-lists

@@ -16,7 +16,7 @@ def _computed_schema() -> pa.Schema:
         "bindings": [
             {
                 "binding_id": "b1",
-                "function": {"name": "fe_examples.text_stats", "version": "fv_1"},
+                "function": {"name": "text_stats", "version": "fv_1"},
             }
         ]
     }
@@ -67,8 +67,8 @@ def test_computed_columns_reads_field_and_schema_metadata():
     assert sql.describe() == "sql length(text)"
     fn = computed["word_count"]
     assert fn.kind == "function"
-    assert fn.function_ref == "fe_examples.text_stats@fv_1"
-    assert fn.describe() == "function fe_examples.text_stats@fv_1"
+    assert fn.function_ref == "text_stats@fv_1"
+    assert fn.describe() == "function text_stats@fv_1"
     assert computed["orphan"].function_ref is None
     assert computed["orphan"].describe() == "function ?"
     assert tables.base_columns(_computed_schema()) == ["text", "plain"]
@@ -108,7 +108,7 @@ def test_schema_lines_marks_computed_columns():
     lines = tables.schema_lines(_computed_schema())
     assert lines[0] == "text: string"
     assert lines[1] == "ƒ char_count: int64  ← sql length(text)"
-    assert lines[2] == "ƒ word_count: int64  ← function fe_examples.text_stats@fv_1"
+    assert lines[2] == "ƒ word_count: int64  ← function text_stats@fv_1"
     assert lines[-1] == "plain: int64"
 
 

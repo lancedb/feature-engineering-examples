@@ -88,14 +88,27 @@ class Config:
         return f"{self.table_prefix}{name}"
 
     def function(self, name: str) -> str:
-        """The catalog name for an example Function, e.g. ``fe_examples.image_info``.
+        """The catalog name for an example Function, e.g. ``image_info``.
 
-        The Function name grammar allows ``.`` and ``-`` but the prefix's trailing
-        ``_`` would read oddly, so ``fe_examples_`` → ``fe_examples.``. An empty
-        prefix leaves the bare name.
+        Bare: the server allows only alphanumerics and underscores in a Function
+        name, so the example prefix cannot be joined into it. It is carried
+        separately as :attr:`namespace_path`, which is what lancedb 0.41 takes
+        on ``create_function``/``get_function``/``list_functions``/``drop_function``.
+
+        (``lancedb.functions._FUNCTION_NAME`` still permits ``.`` and ``-``, so a
+        dotted name passes client validation and is rejected by the server —
+        worth a bug-bash entry.)
+        """
+        return name
+
+    @property
+    def namespace_path(self) -> list[str]:
+        """The namespace example Functions are registered in, root when empty.
+
+        Derived from ``table_prefix``: ``fe_examples_`` → ``["fe_examples"]``.
         """
         stem = self.table_prefix.rstrip("_")
-        return f"{stem}.{name}" if stem else name
+        return [stem] if stem else []
 
 
 # Uri schemes that mean "somewhere else, deliberately": passed through untouched.

@@ -47,7 +47,7 @@ def test_image_info_null_and_undecodable_are_neutral() -> None:
 def test_image_info_udf_signature_and_runtime(cfg) -> None:
     d = imageinfo.build_image_info_udf(cfg)
     rr = d.registration_request
-    assert rr.name == "fe_examples.image_info"
+    assert rr.name == "image_info"
     assert rr.runtime.python_version == "3.12"
     assert rr.runtime.kind == "python" and rr.runtime.gpu is None
     (inp,) = rr.signature.inputs
@@ -86,7 +86,7 @@ class _Movable(dict):
 def test_clip_udf_vector_output_and_pins(cfg) -> None:
     d = clip.build_clip_udf(cfg)
     rr = d.registration_request
-    assert rr.name == "fe_examples.clip_image_embedding"
+    assert rr.name == "clip_image_embedding"
     (inp,) = rr.signature.inputs
     assert (inp.arrow_type, inp.nullable) == ("binary", True)
     out = rr.signature.output
@@ -174,7 +174,7 @@ def test_clip_batch_handles_nulls_and_undecodable_bytes(png_bytes) -> None:
 def test_blip_udf_scalar_string_output(cfg) -> None:
     d = blip.build_blip_udf(cfg)
     rr = d.registration_request
-    assert rr.name == "fe_examples.blip_caption"
+    assert rr.name == "blip_caption"
     (inp,) = rr.signature.inputs
     assert (inp.name, inp.arrow_type, inp.nullable) == ("image", "binary", True)
     out = rr.signature.output

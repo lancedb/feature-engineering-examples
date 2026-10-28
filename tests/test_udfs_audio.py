@@ -67,7 +67,7 @@ def test_whisper_batch_sends_one_call_and_keeps_row_order():
 
 def test_mms_tts_signature_and_runtime(cfg: Config):
     rr = build_mms_tts_udf(cfg).registration_request
-    assert rr.name == "fe_examples.mms_tts"
+    assert rr.name == "mms_tts"
     assert [(p.name, p.arrow_type, p.nullable) for p in rr.signature.inputs] == [
         ("text", "utf8", True)
     ]
@@ -126,7 +126,7 @@ def test_mms_tts_artifact_blank_rows_run_in_a_fresh_namespace(cfg: Config):
 
 def test_whisper_signature_and_runtime(cfg: Config):
     rr = build_whisper_udf(cfg).registration_request
-    assert rr.name == "fe_examples.whisper_transcribe"
+    assert rr.name == "whisper_transcribe"
     assert [(p.name, p.arrow_type, p.nullable) for p in rr.signature.inputs] == [
         ("audio", "list<float32>", True)
     ]

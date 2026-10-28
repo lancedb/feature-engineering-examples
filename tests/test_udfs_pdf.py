@@ -67,7 +67,7 @@ def test_pdf_chunks_null_and_garbage_are_neutral() -> None:
 def test_pdf_chunks_udf_signature(cfg) -> None:
     d = document.build_pdf_chunks_udf(cfg)
     rr = d.registration_request
-    assert rr.name == "fe_examples.pdf_chunks"
+    assert rr.name == "pdf_chunks"
     assert rr.runtime.python_version == "3.12"
     assert rr.runtime.kind == "python" and rr.runtime.gpu is None
     (inp,) = rr.signature.inputs

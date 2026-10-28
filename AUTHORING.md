@@ -70,7 +70,7 @@ def build_text_shape_udf(cfg, *, gpu=None):
     return package_udf(
         text_shape,
         cfg=cfg,
-        name="text_shape",  # → fe_examples.text_shape
+        name="text_shape",  # bare; the namespace comes from cfg.namespace_path
         input_schema=input_schema(nullable_input("text", pa.string())),
         output_schema=struct_out(words=pa.int64(), longest=pa.int64()),
         pip=(),
@@ -110,6 +110,12 @@ friendlier messages for the common ones):
    `struct_out`, `list_of_struct`. `bytes` is Arrow `binary` or `large_binary`.
 7. **`python_version` is pinned by config** (3.12); never rely on the default,
    which is the client's interpreter.
+7b. **A Function name holds only alphanumerics and underscores.** The example
+   prefix is a catalog *namespace*, not part of the name: `cfg.function(name)`
+   is bare and `cfg.namespace_path` carries `["fe_examples"]`, which
+   `ensure_function` passes to the catalog. (`lancedb.functions._FUNCTION_NAME`
+   still permits `.` and `-`, so a dotted name passes client validation and is
+   refused by the server — one for the bug bash.)
 8. **pip XOR conda.** `pip=pip_list(...)` uses the pins in `package_specs.py`;
    `conda=["ffmpeg"], conda_channels=["conda-forge"]` for system packages.
 9. **A model Function is a class.** `__init__` takes the checkpoint as

@@ -25,7 +25,7 @@ from tests._fakes import FakeConn, FakeJob, fake_config, function_version_from
 def test_package_udf_names_versions_and_env(cfg) -> None:
     d = ts.build_text_stats_udf(cfg)
     rr = d.registration_request
-    assert rr.name == "fe_examples.text_stats"
+    assert rr.name == "text_stats"
     assert rr.runtime.python_version == "3.12"
     assert rr.runtime.kind == "python" and rr.runtime.gpu is None
     assert dict(rr.runtime.env) == DEFAULT_WORKER_ENV
@@ -114,7 +114,7 @@ def test_ensure_function_registers_then_reuses(cfg) -> None:
     conn = FakeConn()
     d = ts.build_text_stats_udf(cfg)
     fv = ensure_function(conn, d, timeout=timedelta(minutes=1))
-    assert fv.name == "fe_examples.text_stats" and len(conn.registered) == 1
+    assert fv.name == "text_stats" and len(conn.registered) == 1
     again = ensure_function(conn, d, timeout=timedelta(minutes=1))
     assert again == fv and len(conn.registered) == 1  # reused via list_functions
     forced = ensure_function(conn, d, timeout=timedelta(minutes=1), reuse=False)

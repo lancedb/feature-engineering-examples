@@ -222,7 +222,9 @@ def function_source_digest(fv: Any) -> str | None:
     return None
 
 
-def find_registered(conn: Any, udf_def: Any) -> Any | None:
+def find_registered(
+    conn: Any, udf_def: Any, *, namespace_path: list[str] | None = None
+) -> Any | None:
     """The catalog version whose name + source digest + runtime match ``udf_def``.
 
     Reuse needs the digest of the *packaged source*, which is the only thing a
@@ -236,7 +238,7 @@ def find_registered(conn: Any, udf_def: Any) -> Any | None:
     """
     rr = udf_def.registration_request
     try:
-        versions = conn.list_functions()
+        versions = conn.list_functions(namespace_path=namespace_path or None)
     except Exception as exc:  # noqa: BLE001 - listing is an optimization only
         logger.debug("list_functions failed (%s); registering without reuse", exc)
         return None
@@ -258,6 +260,7 @@ def ensure_function(
     *,
     timeout: timedelta,
     reuse: bool = True,
+    namespace_path: list[str] | None = None,
 ) -> Any:
     """Register ``udf_def`` (or reuse an identical catalog version) and return it.
 
@@ -266,10 +269,14 @@ def ensure_function(
     the catalog already has the same artifact + runtime. The registration job
     can take many minutes the first time a torch environment is baked, hence
     the explicit ``timeout``.
+
+    ``namespace_path`` is where the Function lives in the catalog. The server
+    allows only alphanumerics and underscores in a *name*, so the example
+    prefix cannot be joined into one; it is this instead.
     """
     rr = udf_def.registration_request
     if reuse:
-        existing = find_registered(conn, udf_def)
+        existing = find_registered(conn, udf_def, namespace_path=namespace_path)
         if existing is not None:
             logger.info(
                 "function %s@%s already registered; reusing",
@@ -278,10 +285,15 @@ def ensure_function(
             )
             return existing
     logger.info("registering function: %s", describe_udf(udf_def))
-    job = conn.create_function_async(udf_def)
+    job = conn.create_function_async(udf_def, namespace_path=namespace_path or None)
     logger.info("create_function job %s", getattr(job, "id", None))
     created = job.wait(timeout=timeout)
-    fn = conn.get_function(created.name, version=created.version)
+    created_namespace = list(getattr(created, "namespace_path", ()) or ())
+    fn = conn.get_function(
+        created.name,
+        version=created.version,
+        namespace_path=created_namespace or None,
+    )
     logger.info("registered %s@%s", fn.name, fn.version)
     if rr.name != fn.name:
         logger.warning("catalog renamed %s -> %s", rr.name, fn.name)

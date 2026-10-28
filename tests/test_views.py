@@ -19,6 +19,17 @@ def test_quote_identifier_only_quotes_what_needs_it() -> None:
     assert views.quote_identifier("ti`ck") == "`ti``ck`"
 
 
+def test_qualified_function_dots_the_namespace_path() -> None:
+    # The dot is a path separator in SQL, not part of the name -- which is why
+    # the catalog refuses one inside a name.
+    assert views.qualified_function("video_clips", ["fe_examples"]) == (
+        "fe_examples.video_clips"
+    )
+    assert views.qualified_function("video_clips", []) == "video_clips"
+    assert views.qualified_function("video_clips") == "video_clips"
+    assert views.qualified_function("Odd Name", ["ns"]) == "ns.`Odd Name`"
+
+
 def test_expanded_view_sql_puts_the_function_in_from_position() -> None:
     sql = views.expanded_view_sql(
         view_name="fe_examples_video_clips",

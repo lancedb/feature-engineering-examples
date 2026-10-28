@@ -173,10 +173,33 @@ def newest_first(versions: Iterable[Any]) -> list[Any]:
     )
 
 
-def _versions_named(conn: Any, name: str) -> list[Any]:
+def namespace_option():
+    return typer.Option(
+        None,
+        "--namespace",
+        help="Catalog namespace (default: from table_prefix; '' for the root).",
+    )
+
+
+def resolve_namespace(cfg: Any, override: str | None) -> list[str]:
+    """The namespace to act in: ``--namespace`` wins, else the config's.
+
+    An explicit empty string means the root namespace, which is why this takes
+    ``None`` rather than ``""`` as "not given".
+    """
+    if override is None:
+        return list(cfg.namespace_path)
+    return [part for part in override.split(".") if part]
+
+
+def _versions_named(conn: Any, name: str, namespace: list[str]) -> list[Any]:
     # ``list_functions`` returns a paginated Listing on 0.41; it is iterable.
     return newest_first(
-        [fv for fv in conn.list_functions() if function_name(fv) == name]
+        [
+            fv
+            for fv in conn.list_functions(namespace_path=namespace or None)
+            if function_name(fv) == name
+        ]
     )
 
 
@@ -189,16 +212,21 @@ def list_functions(
     config: Path | None = config_option(),
     db_uri: str | None = db_uri_option(),
     log_level: str = log_level_option(),
+    namespace: str | None = namespace_option(),
 ) -> None:
     """List the Functions registered in the database's catalog."""
     if ctx.invoked_subcommand is not None:
         return
     cfg, conn = open_connection(config, db_uri, log_level)
+    ns = resolve_namespace(cfg, namespace)
     versions = sorted(
-        conn.list_functions(),
+        conn.list_functions(namespace_path=ns or None),
         key=lambda fv: (function_name(fv), str(_get(fv, "created_at", default=""))),
     )
-    typer.echo(f"db_uri: {cfg.db_uri}   functions: {len(versions)}")
+    typer.echo(
+        f"db_uri: {cfg.db_uri}   namespace: {'.'.join(ns) or '(root)'}   "
+        f"functions: {len(versions)}"
+    )
     if not versions:
         typer.echo("  (no functions registered)")
         return
@@ -210,19 +238,21 @@ def list_functions(
 
 @app.command()
 def describe(
-    name: str = typer.Argument(..., help="Function name, e.g. fe_examples.text_stats."),
+    name: str = typer.Argument(..., help="Function name, e.g. text_stats."),
     config: Path | None = config_option(),
     db_uri: str | None = db_uri_option(),
     log_level: str = log_level_option(),
     version: str | None = typer.Option(
         None, "--version", help="Version to show (default: the newest)."
     ),
+    namespace: str | None = namespace_option(),
 ) -> None:
-    """Show one Function version: signature, runtime, packages, digests."""
+    """Show one Function version: signature, image, packages, digests."""
     cfg, conn = open_connection(config, db_uri, log_level)
+    ns = resolve_namespace(cfg, namespace)
     if version is not None:
         try:
-            fv = conn.get_function(name, version=version)
+            fv = conn.get_function(name, version=version, namespace_path=ns or None)
         except Exception as exc:  # noqa: BLE001 - the SDK's error type is not fixed
             typer.secho(
                 f"function {name}@{version} not found on {cfg.db_uri}: {exc}",
@@ -231,7 +261,7 @@ def describe(
             )
             raise typer.Exit(code=1) from None
     else:
-        versions = _versions_named(conn, name)
+        versions = _versions_named(conn, name, ns)
         if not versions:
             typer.secho(f"no function named {name} on {cfg.db_uri}", fg="red", err=True)
             raise typer.Exit(code=1)
@@ -252,6 +282,7 @@ def drop(
         False, "--all-versions", help="Drop every version of the Function."
     ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation."),
+    namespace: str | None = namespace_option(),
 ) -> None:
     """Drop one version (``--version``) or every version (``--all-versions``)."""
     if (version is None) == (not all_versions):
@@ -259,8 +290,11 @@ def drop(
             "pass exactly one of --version or --all-versions", param_hint="--version"
         )
     cfg, conn = open_connection(config, db_uri, log_level)
+    ns = resolve_namespace(cfg, namespace)
     if all_versions:
-        targets = [(name, function_version(fv)) for fv in _versions_named(conn, name)]
+        targets = [
+            (name, function_version(fv)) for fv in _versions_named(conn, name, ns)
+        ]
         if not targets:
             typer.secho(f"no function named {name} on {cfg.db_uri}", fg="red", err=True)
             raise typer.Exit(code=1)
@@ -278,7 +312,9 @@ def drop(
     failed = False
     for fn_name, fn_version in targets:
         try:
-            ok = conn.drop_function(fn_name, version=fn_version)
+            ok = conn.drop_function(
+                fn_name, version=fn_version, namespace_path=ns or None
+            )
         except Exception as exc:  # noqa: BLE001 - report and continue
             typer.secho(f"skip {fn_name}@{fn_version}: {exc}", fg="red")
             failed = True

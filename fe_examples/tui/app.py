@@ -1058,7 +1058,13 @@ class ExamplesTUI(App):
     def _list_functions(self, cfg, epoch: int = 0) -> None:
         try:
             versions = sorted(
-                newest_first(list(connect(cfg).list_functions())),
+                newest_first(
+                    list(
+                        connect(cfg).list_functions(
+                            namespace_path=cfg.namespace_path or None
+                        )
+                    )
+                ),
                 key=function_name,
             )
             # The detail text rides along so selecting a leaf needs no read.
@@ -1135,7 +1141,11 @@ class ExamplesTUI(App):
     @work(thread=True, group="tools")
     def _drop_function(self, cfg, name: str, version: str, epoch: int = 0) -> None:
         try:
-            ok = bool(connect(cfg).drop_function(name, version=version))
+            ok = bool(
+                connect(cfg).drop_function(
+                    name, version=version, namespace_path=cfg.namespace_path or None
+                )
+            )
             err = None
         except Exception as exc:  # noqa: BLE001 - surface to the pane
             ok, err = False, f"{type(exc).__name__}: {exc}"

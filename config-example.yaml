@@ -14,8 +14,9 @@ db_uri: "db://demos"
 # create_database_if_missing: true
 
 # Every table the examples create gets this prefix (fe_examples_images, ...)
-# so a shared database is not clobbered. Registered Functions are named
-# `<prefix without trailing _>.<name>`, e.g. fe_examples.image_info.
+# so a shared database is not clobbered. Registered Functions keep a bare
+# name (the server allows only alphanumerics and underscores in one) and
+# live in the matching catalog namespace, e.g. image_info in fe_examples.
 table_prefix: "fe_examples_"
 
 # Register model Functions with the GPU marker (@udf(gpu=True)). Every model

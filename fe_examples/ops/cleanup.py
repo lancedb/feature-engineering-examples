@@ -2,8 +2,8 @@
 
 Targets are the tables carrying ``cfg.table_prefix`` that are not shared —
 ``fineweb_edu`` is never dropped, whatever the prefix. ``--functions`` also
-drops the catalog entries whose name starts with the Function prefix
-(``fe_examples.`` by default). Prompts unless ``--yes``; ``--dry-run`` only lists.
+drops every catalog entry in the example namespace (``fe_examples`` by
+default). Prompts unless ``--yes``; ``--dry-run`` only lists.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from fe_examples.ops._common import (
     log_level_option,
     open_connection,
 )
+from fe_examples.ops.functions import resolve_namespace
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +36,10 @@ def run(
     functions: bool = typer.Option(
         False, "--functions", help="Also drop the example Functions from the catalog."
     ),
-    function_prefix: str | None = typer.Option(
+    function_namespace: str | None = typer.Option(
         None,
-        "--function-prefix",
-        help="Function-name prefix to drop (default: derived from table_prefix).",
+        "--function-namespace",
+        help="Catalog namespace to drop from (default: from table_prefix).",
     ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="List what would be dropped and exit."
@@ -55,13 +56,14 @@ def run(
         if not is_protected(n)
     ]
 
-    fn_prefix = function_prefix if function_prefix is not None else cfg.function("")
+    # The example Functions live in a namespace now, not behind a dotted name
+    # prefix: the server allows only alphanumerics and underscores in a name.
+    ns = resolve_namespace(cfg, function_namespace)
     fn_targets: list[tuple[str, str]] = []
     if functions:
         fn_targets = [
             (str(fv.name), str(fv.version))
-            for fv in conn.list_functions()
-            if str(getattr(fv, "name", "")).startswith(fn_prefix)
+            for fv in conn.list_functions(namespace_path=ns or None)
         ]
 
     typer.echo(f"About to drop from {cfg.db_uri} (table prefix {cfg.table_prefix!r}):")
@@ -71,7 +73,7 @@ def run(
     if not tables:
         typer.echo("    (none)")
     if functions:
-        typer.echo(f"  functions (prefix {fn_prefix!r}):")
+        typer.echo(f"  functions (namespace {'.'.join(ns) or '(root)'}):")
         for name, version in fn_targets:
             typer.echo(f"    - {name}@{version}")
         if not fn_targets:
@@ -94,7 +96,7 @@ def run(
             typer.echo(f"skip {name}: {exc}")
     for name, version in fn_targets:
         try:
-            ok = conn.drop_function(name, version=version)
+            ok = conn.drop_function(name, version=version, namespace_path=ns or None)
             typer.echo(
                 f"dropped {name}@{version}"
                 if ok

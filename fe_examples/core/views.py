@@ -59,6 +59,16 @@ def quote_identifier(name: str) -> str:
     return "`" + name.replace("`", "``") + "`"
 
 
+def qualified_function(name: str, namespace_path: list[str] | None = None) -> str:
+    """A Function reference for SQL: ``namespace.name``, dotted as SQL expects.
+
+    The dot is a *path separator here*, not part of the name — which is exactly
+    why the catalog refuses it inside one.
+    """
+    parts = [*(namespace_path or []), name]
+    return ".".join(quote_identifier(part) for part in parts)
+
+
 def expanded_view_sql(
     *,
     view_name: str,
@@ -170,14 +180,22 @@ def create_expanded_view(
             elapsed_s=time.perf_counter() - start,
         )
 
-    fn = ensure_function(conn, udf_def, timeout=register_timeout, reuse=reuse_function)
+    fn = ensure_function(
+        conn,
+        udf_def,
+        timeout=register_timeout,
+        reuse=reuse_function,
+        namespace_path=cfg.namespace_path,
+    )
     logger.info("expanding %s through %s@%s", source_table, fn.name, fn.version)
 
     def _issue(as_materialized: bool) -> str:
         sql = expanded_view_sql(
             view_name=view_name,
             source_table=source_table,
-            function_name=fn.name,
+            function_name=qualified_function(
+                fn.name, list(getattr(fn, "namespace_path", ()) or [])
+            ),
             arguments=arguments,
             alias=alias,
             select=select,

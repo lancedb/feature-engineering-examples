@@ -88,7 +88,7 @@ def test_scalar_function_column_flow(cfg) -> None:
     )
     assert isinstance(out, RefreshOutcome)
     assert out.columns == ["embedding"] and out.declared
-    assert out.function.name == "fe_examples.minilm_embedding"
+    assert out.function.name == "minilm_embedding"
     assert table.refreshed == ["embedding"]
     (binding,) = table.added_columns
     assert list(binding) == ["embedding"]

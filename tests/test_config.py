@@ -87,7 +87,7 @@ def test_empty_prefix_is_honoured(tmp_path: Path) -> None:
 def test_table_and_function_naming() -> None:
     cfg = Config(lancedb_api_key="k", host_override="h", table_prefix="fe_examples_")
     assert cfg.table("images") == "fe_examples_images"
-    assert cfg.function("image_info") == "fe_examples.image_info"
+    assert cfg.function("image_info") == "image_info"
 
 
 @pytest.mark.parametrize(

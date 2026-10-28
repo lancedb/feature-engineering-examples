@@ -250,7 +250,13 @@ def add_function_column(
         table = conn.open_table(table_name)
         table.checkout_latest()
 
-    fn = ensure_function(conn, udf_def, timeout=register_timeout, reuse=reuse_function)
+    fn = ensure_function(
+        conn,
+        udf_def,
+        timeout=register_timeout,
+        reuse=reuse_function,
+        namespace_path=cfg.namespace_path,
+    )
     transforms, columns = _bind(fn, inputs, output, udf_def, initialization)
 
     existing = set(table.schema.names)

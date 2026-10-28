@@ -112,7 +112,7 @@ cp config-example.yaml config.yaml   # gitignored
 | `host_override` | — | Cluster endpoint (or env `LANCEDB_HOST_OVERRIDE`) |
 | `lancedb_region` | `us-west-2` | Region |
 | `db_uri` | `db://demos` | Database. `--db-uri` overrides per command |
-| `table_prefix` | `fe_examples_` | Prefix for every table the examples create. Functions are named `fe_examples.<name>` |
+| `table_prefix` | `fe_examples_` | Prefix for every table the examples create. Functions keep a bare name and live in the `fe_examples` catalog **namespace** (a name may hold only alphanumerics and underscores) |
 | `gpu` | `false` | Register model Functions with `@udf(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
 | `python_version` | `"3.12"` | Worker Python. Must be explicit: the SDK defaults to the *client's* version |
 | `hf_token` | — | Forwarded only to Functions that ask for it; stored in the catalog as an env var |
@@ -246,7 +246,7 @@ uv run jobs                                  # running jobs (add --all, --status
 uv run jobs describe <job_id>                # spec, result, failure, events
 uv run jobs tail <job_id>                    # follow events until terminal
 uv run functions                             # catalog: name, version, runtime, python, gpu, packages
-uv run functions describe fe_examples.image_info --version fv_...
+uv run functions describe image_info --version 1   # --namespace for another namespace
 uv run stats                                 # rows, versions, schema with ƒ markers, filled/NULL per computed column
 uv run cleanup --dry-run                     # what would be dropped (prefixed tables only; add --functions)
 uv run delete-table fe_examples_images

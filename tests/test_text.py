@@ -77,7 +77,7 @@ def test_text_example_spec() -> None:
 def test_embed_products_reuses_minilm_udf(cfg) -> None:
     d = minilm.build_minilm_udf(cfg)
     rr = d.registration_request
-    assert rr.name == "fe_examples.minilm_embedding"
+    assert rr.name == "minilm_embedding"
     assert rr.signature.output.arrow_type == "fixed_size_list<float32, 384>"
     (inp,) = rr.signature.inputs
     assert (inp.name, inp.arrow_type, inp.nullable) == ("text", "utf8", True)
