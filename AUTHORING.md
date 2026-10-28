@@ -101,9 +101,14 @@ friendlier messages for the common ones):
 4. **Outputs are non-nullable.** Return a neutral value for NULL/garbage input
    (`0`, `""`, `[]`, zero vector, empty struct). A raise fails the whole refresh job.
 5. **Declare nullable inputs — always.** A bare `text: str` hint is a
-   *non-nullable* parameter, and **every column on the cluster is nullable**
-   (whatever the client declared at `create_table`; `nullable=False` is widened
-   on write). The server refuses the mismatch at bind time:
+   *non-nullable* parameter, while `pa.field("x", pa.int64())` and
+   `pa.schema([("x", pa.int64())])` are **nullable** — pyarrow's default. The
+   two defaults are opposite, so the hints-only path cannot bind to a column
+   built the ordinary way. Every table this repo has created on the cluster
+   is nullable for exactly that reason. (`video/ingest.py` declares
+   `video_id` non-nullable, but that table has not been created yet, so
+   whether `nullable=False` survives `create_table` is still untested.) The server
+   refuses the mismatch at bind time:
 
    ```
    400 Bad Request: Function input 'value' type or nullability does not
