@@ -73,14 +73,31 @@ fe_examples/
 │   ├── refresh.py     add_computed_columns / add_function_column (replaces Geneva's backfill runner)
 │   ├── tables.py      write_table, snapshot_table, prefix rules, computed-column metadata
 │   ├── types.py       vector / struct_out / list_of_struct / nullable_input schema builders
+│   ├── views.py       expanded_view_sql / create_expanded_view (a Function in FROM position, 1 → N)
 │   └── jobs.py        Job/JobInfo formatting shared by the CLI, TUI and refresh flow
 ├── examples/     one subpackage per example; each exports EXAMPLE (spec) + step modules
-│   ├── fineweb/  images/  pdf/  text/  audio/  debugging/  video/ (stub)
+│   ├── fineweb/  images/  pdf/  text/  audio/  debugging/  video/
 │   └── _shared/  clip.py  blip.py  minilm.py  (model Functions used by >1 example)
 ├── ops/          jobs, functions, stats, cleanup, delete-table CLIs
 └── tui/          Textual runner: Tables · Jobs · Functions · Tools · Examples
 tests/            offline: real lancedb packaging + in-memory fakes for the connection
 ```
+
+### Not ported from `geneva-examples`
+
+**UDF Studio** (`geneva_examples/apps/`) — a Gradio sandbox that ran a draft
+`transform`/`chunk` function locally on the driver, with starter templates and a
+local library for works in progress. Deliberately left out: it never touches a
+cluster, and this repo's job is to exercise the Feature Engineering V2 surface
+against a real one. Its templates would need rewriting rather than translating
+anyway — class Functions with initialization fields, batch `__call__`, and
+`list<struct>` for the chunkers. It remains in `geneva-examples` if the local
+iterate loop is wanted; the thing that would make it worth porting is catching a
+packaging rejection *before* a multi-minute environment bake.
+
+**`reports/`** — one-off reportlab write-ups on the Geneva chunker's memory
+behaviour. That chunker does not exist here; chunking is a Function in a view's
+`FROM` position, so the analysis would have to be redone rather than ported.
 
 ## Install
 
