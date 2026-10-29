@@ -1,1 +1,342 @@
-# feature-engineering-examples
+# feature-engineering-examples — LanceDB Feature Engineering V2 examples
+
+End-to-end example pipelines for **Feature Engineering V2** (FEv2, the
+registered-Function system in LanceDB Enterprise): ingest text, images, PDFs and
+audio into LanceDB tables, then compute feature columns with **SQL computed
+columns** and **Python Functions** that run on the cluster.
+
+This is the FEv2 port of [`geneva-examples`](https://github.com/lancedb/geneva-examples).
+It keeps that repo's shape — a declarative `Example → Step → Param` spec that
+generates one CLI per step plus a Textual TUI — and swaps every Geneva
+construct for its FEv2 equivalent. It doubles as the **M1 bug-bash harness**:
+every step exercises one part of the alpha (registration, SQL columns, struct
+expansion, model environments, conda, failure inspection), and the
+[bug-bash notes](#bug-bash-notes) list what to watch. Remote mode only.
+
+- New to the CLIs? Read [`CLI_ARCHITECTURE.md`](CLI_ARCHITECTURE.md).
+- Adding a step or a Function? Read [`AUTHORING.md`](AUTHORING.md).
+- Chunking one row into many (video): [`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+  HF[("Hugging Face<br/>oxford-iiit-pet")]
+  PDFS[("./data/pdfs")]
+  FW[("fineweb_edu<br/>(shared, read-only)")]
+
+  subgraph driver["Your machine (CLIs / TUI)"]
+    ING["fineweb-sample / ingest-*"]
+    SQL["fineweb-sql-features"]
+    FN["fineweb-text-stats / image-info / chunk-pdfs<br/>embed / caption / embed-products<br/>synthesize-audio / transcribe-audio"]
+    OPS["jobs / functions / stats / cleanup / tui"]
+  end
+
+  subgraph cloud["LanceDB Enterprise (FEv2)"]
+    TABLES[("fe_examples_* tables")]
+    CATALOG[["Function catalog<br/>fe_examples.* versions"]]
+    JOBS[["jobs: function_bake<br/>function_refresh / computed_refresh"]]
+  end
+
+  HF --> ING
+  PDFS --> ING
+  FW -- "snapshot N rows" --> ING
+  ING --> TABLES
+  SQL -- "add_columns(computed=...)<br/>refresh_column_async" --> JOBS
+  FN -- "create_function_async" --> CATALOG
+  FN -- "add_columns(fn(col(...)))<br/>refresh_column_async" --> JOBS
+  JOBS -- "fill NULL rows" --> TABLES
+  OPS -. "list_jobs / open_job<br/>list_functions / schema" .-> cloud
+```
+
+Three primitives, used by every feature step
+([`fe_examples/core/refresh.py`](fe_examples/core/refresh.py)):
+
+1. **Register** — `db.create_function_async(udf).wait()` bakes the Function's
+   pip/conda environment on the cluster and returns an immutable, content-addressed
+   version. Re-registering an unchanged Function is a no-op; the repo reuses the
+   catalog entry when the artifact digest matches.
+2. **Bind** — `table.add_columns({"words": fn(text=col("text"))})` declares a
+   column computed by that exact version, or
+   `table.add_columns(computed={"c": "<SQL>"})` declares a SQL expression column.
+   Nothing is computed yet; the column is all NULL.
+3. **Refresh** — `table.refresh_column_async("words").wait()` runs a server job
+   that fills the NULL rows. It is incremental: append rows and refresh again,
+   only the new rows are computed.
+
+## Repository layout
+
+```
+fe_examples/
+├── core/         config, connect, spec → CLI, Function packaging, refresh flow, jobs, tables
+│   ├── functions.py   package_udf / ensure_function (the only way a body gets gpu, python_version, constants)
+│   ├── refresh.py     add_computed_columns / add_function_column (replaces Geneva's backfill runner)
+│   ├── tables.py      write_table, snapshot_table, prefix rules, computed-column metadata
+│   ├── types.py       vector / struct_out / list_of_struct / nullable_input schema builders
+│   ├── views.py       expanded_view_sql / create_expanded_view (a Function in FROM position, 1 → N)
+│   └── jobs.py        Job/JobInfo formatting shared by the CLI, TUI and refresh flow
+├── examples/     one subpackage per example; each exports EXAMPLE (spec) + step modules
+│   ├── fineweb/  images/  pdf/  text/  audio/  debugging/  video/
+│   └── _shared/  clip.py  blip.py  minilm.py  (model Functions used by >1 example)
+├── ops/          jobs, functions, stats, cleanup, delete-table CLIs
+└── tui/          Textual runner: Tables · Jobs · Functions · Tools · Examples
+tests/            offline: real lancedb packaging + in-memory fakes for the connection
+```
+
+### Not ported from `geneva-examples`
+
+**UDF Studio** (`geneva_examples/apps/`) — a Gradio sandbox that ran a draft
+`transform`/`chunk` function locally on the driver, with starter templates and a
+local library for works in progress. Deliberately left out: it never touches a
+cluster, and this repo's job is to exercise the Feature Engineering V2 surface
+against a real one. Its templates would need rewriting rather than translating
+anyway — class Functions with initialization fields, batch `__call__`, and
+`list<struct>` for the chunkers. It remains in `geneva-examples` if the local
+iterate loop is wanted; the thing that would make it worth porting is catching a
+packaging rejection *before* a multi-minute environment bake.
+
+**`reports/`** — one-off reportlab write-ups on the Geneva chunker's memory
+behaviour. That chunker does not exist here; chunking is a Function in a view's
+`FROM` position, so the analysis would have to be redone rather than ported.
+
+## Install
+
+Requires Python 3.12 (the worker `python_version` this repo pins) and
+[`uv`](https://docs.astral.sh/uv/). `lancedb` resolves from the LanceDB Gemfury
+index (betas ship there first):
+
+```bash
+uv sync --group dev
+```
+
+The `--query-text` search demos encode a text query on your machine and need
+torch; everything else uses row-to-row vector similarity so the base install has
+no ML stack:
+
+```bash
+uv sync --group dev --extra search
+```
+
+## Configure
+
+```bash
+cp config-example.yaml config.yaml   # gitignored
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `lancedb_api_key` | — | API key (or env `LANCEDB_API_KEY`) |
+| `host_override` | — | Cluster endpoint (or env `LANCEDB_HOST_OVERRIDE`) |
+| `lancedb_region` | `us-west-2` | Region |
+| `db_uri` | `db://demos` | Database. `--db-uri` overrides per command |
+| `table_prefix` | `fe_examples_` | Prefix for every table the examples create. Functions keep a bare name and live in the `fe_examples` catalog **namespace** (a name may hold only alphanumerics and underscores) |
+| `gpu` | `false` | Register model Functions with `@udf(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
+| `python_version` | `"3.12"` | Worker Python. Must be explicit: the SDK defaults to the *client's* version |
+| `hf_token` | — | Forwarded only to Functions that ask for it; stored in the catalog as an env var |
+| `fineweb_source_table` | `fineweb_edu` | Read-only shared table sampled by the fineweb example. Never written |
+| `register_timeout_min` / `refresh_timeout_min` | 30 / 240 | Job timeouts |
+| `on_binding_conflict` | `clone` | If the server refuses a second Function column: `clone` the table to `<table>__<column>` and bind there, or `fail` |
+
+Every command accepts `--config PATH`, `--db-uri`, `--log-level`, and (model
+steps) `--gpu/--no-gpu`.
+
+## What changed vs Geneva
+
+| Geneva v1 | Feature Engineering V2 (this repo, lancedb 0.41) |
+|---|---|
+| `@geneva.udf(data_type=, num_cpus=, num_gpus=, memory=, version=uuid4, manifest=)` | `@udf(pip=, conda=, env=, python_version=, gpu: bool, code=)`; versions are content-addressed |
+| Scalar, batch (`pa.Array`), and stateful class UDFs; cloudpickled | Same three shapes, shipped as **source text** rather than pickles. Every model Function here is now a **class** with a batch `__call__`. No closures, lambdas or nested definitions |
+| `setup()` loads the model once | `__init__` takes the checkpoint, and a lazy `_load()` fetches it once per instance; `close()` releases it |
+| Factory `build_*_udf(model_id=...)` closes over args | **Initialization fields**: annotated `__init__` parameters are per-binding constants, so `--model-id` no longer forks a Function version. `globals_override` is now only for values that change the *output schema* (a vector width) |
+| Helpers in `_shared/` imported by the UDF | `udf(code=[module, ...])` ships modules with the Function. (This repo still keeps helpers inside the body) |
+| `field_metadata=`, `large_binary`, numpy returns | `binary` or `large_binary`; **no output metadata**; return Python lists. A `bytes` input is materialized into the row (~133 MB budget); a `BlobReader` parameter streams a Blob V2 field instead — the video chunker takes one |
+| `input_columns=[...]` | `fn(param=col("column"))`, keyword-only, bare `col()` only |
+| `table.add_columns({c: udf}); table.backfill(c, concurrency=, task_size=, ...)` | `add_columns(...)` then `refresh_column_async(c).wait()`, or `auto_refresh_enabled=`/`auto_refresh_interval_seconds=`; resources are the platform's |
+| `on_error=skip_on_error()`, `table.get_errors()` | The policy is server-side; read what it skipped with `table.function_errors(job_id=, column=, limit=)` |
+| Drop a column and re-backfill to change the UDF | Historically the schema froze once a Function column existed. The error string behind the clone fallback is gone in 0.41 — **unverified on the cluster**, so the fallback stays for now |
+| UDF over another UDF's column | Still blocked as far as this repo has tested (computed-on-computed): the pdf Functions stay fused, audio still snapshots |
+| `@geneva.chunker` UDTFs, `create_udtf_view`, MV-hosted UDFs | A **Function in a view's `FROM` position** yields one row per element it returns, and `UNNEST(col)` expands a list column. See the [video example](fe_examples/examples/video/README.md) |
+| `--mode local` (local Lance + Ray) | Remote only |
+| — | **New:** Secrets (`db.create_secret` + `EnvVarSecret`), Function namespaces, `db.pause_job`/`resume_job` |
+
+The gap analysis lives outside the repo, shared with the FE team:
+`V2_FEATURE_GAPS.md` (written against 0.39.0b8) and the two 0.41 one-pagers
+beside it, `FEV2_041_FINDINGS.pdf` and `FEV2_041_VIDEO_UNLOCK.pdf`.
+
+## Interactive runner (TUI)
+
+```bash
+uv run tui
+```
+
+Left nav: **Tables** (prefixed tables plus `fineweb_edu (shared)`; rows, schema
+with computed/Function columns marked `ƒ`, version count; the filter box is a
+SQL `where`, e.g. `embedding IS NULL` to find unfilled rows), **Jobs**
+(`list_jobs`, newest first; select for spec/result/failure/events; `f` follows,
+`x` cancels), **Functions** (catalog versions, drop), **Tools** (Stats, Cleanup,
+Delete Table — prefixed tables only) and **Examples** (spec-driven forms that run
+the same console scripts). Keys: `r` run, `t`/`j`/`u` refresh a pane, `q` quit.
+
+## Runbooks
+
+Each step is a console script; `--help` lists its parameters. Table names below
+assume the default prefix.
+
+### fineweb-edu text features (start here)
+
+The cheapest full pass through the system, on the preloaded corpus.
+
+```bash
+uv run fineweb-sample --rows 200            # fineweb_edu → fe_examples_fineweb_sample (snapshot; shared table untouched)
+uv run fineweb-sql-features                 # char_count, tokens_per_kchar, is_long as SQL computed columns
+uv run fineweb-text-stats                   # pure-Python struct Function → word_count, sentence_count, avg_word_len, type_token_ratio
+uv run fineweb-embed                        # MiniLM 384-d embedding (torch bake on first registration) + nearest-neighbour demo
+```
+
+`fineweb-text-stats` declares the SQL columns itself if they are missing, since
+nothing can be added after a Function column. `fineweb-embed` is the second
+Function on the table: if the server refuses, the step clones the base columns
+into `fe_examples_fineweb_sample__embedding` and binds there.
+
+### Images
+
+```bash
+uv run ingest-images                         # 75 oxford-iiit-pet PNGs → fe_examples_images (image, label, image_id, label_cat_dog)
+uv run image-info                            # struct Function → file_size, width, height, mode (pillow only)
+uv run embed --gpu                           # OpenCLIP ViT-B-32 → embedding (512-d) + similarity demo
+uv run caption                               # BLIP → caption
+```
+
+This table gets up to three Function columns; it is the main probe of the
+second-binding behaviour.
+
+### PDFs
+
+```bash
+uv run ingest-pdfs --pdf-dir ./data/pdfs     # doc_id + pdf_bytes (binary); synthetic PDFs if the directory is empty
+uv run chunk-pdfs                            # one fused Function → page_count, pages: list<struct>, chunks: list<struct>
+```
+
+### Products text
+
+```bash
+uv run ingest-products --rows 200            # synthetic catalog (product_id, title, description, category, word_count)
+uv run embed-products                        # MiniLM embedding as a Function column (replaces the Geneva materialized view) + demo
+```
+
+### Audio round trip
+
+```bash
+uv run ingest-audio                          # 5 prompts (id, text)
+uv run synthesize-audio                      # MMS-TTS → audio: list<float32> @ 16 kHz
+uv run transcribe-audio --model-id openai/whisper-tiny   # snapshots audio → fe_examples_audio_wav first, then Whisper → transcript
+uv run export-audio --out-dir ./audio_out    # .wav files written client-side
+```
+
+The snapshot step exists because a Function cannot read another Function's
+output column.
+
+### Video clips (1 → N chunking)
+
+```bash
+uv run ingest-videos --video-dir ./data/videos   # video_id + video (binary), one fragment per file
+uv run chunk-videos                              # Function in the view's FROM position → one row per clip
+uv run frame-embed                               # the shared OpenCLIP Function, bound to the clips table
+```
+
+Not yet run against the cluster — see
+[`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md)
+for what still needs confirming.
+
+### Debugging
+
+```bash
+uv run demo-errors                           # Function raises on value % 7 == 0 → job FAILS by design; prints failure, events, open_job round trip
+uv run demo-errors --fail-every 0            # the success path
+uv run demo-ffmpeg                           # conda=["ffmpeg"] environment: proves the conda backend
+```
+
+## Inspecting state
+
+```bash
+uv run jobs                                  # running jobs (add --all, --status failed, --table, --type)
+uv run jobs describe <job_id>                # spec, result, failure, events
+uv run jobs tail <job_id>                    # follow events until terminal
+uv run functions                             # catalog: name, version, runtime, python, gpu, packages
+uv run functions describe image_info --version 1   # --namespace for another namespace
+uv run stats                                 # rows, versions, schema with ƒ markers, filled/NULL per computed column
+uv run cleanup --dry-run                     # what would be dropped (prefixed tables only; add --functions)
+uv run delete-table fe_examples_images
+```
+
+`cleanup` and `delete-table` refuse anything without the prefix and always
+refuse `fineweb_edu`.
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `@udf cannot package functions that capture closure values` | The Function is defined inside another function or references a non-literal global. Make it module-level; move state to `_X = None` + `global` |
+| `Function source references module ... that does not import` | The body calls a helper from this package. Inline it |
+| `... not supported on a table with registered Function bindings` | You tried to add/drop/alter a column after a Function column. Declare SQL first, or `--reset` / new `--table-name` |
+| `Function input 'x' is computed; computed-on-computed ...` | Function input is a SQL/Function column. Snapshot into a plain table first |
+| `create_function` job times out | First bake of a torch environment can exceed 15 min. Raise `--register-timeout-min`; the bake is cached by package set |
+| `JobFailedError` on refresh | A row raised. `uv run jobs describe <id>` shows `failure` and the events; fix the body's NULL/garbage handling |
+| `refresh_column is not supported` | Sync refresh is local-only; the repo always uses `refresh_column_async` |
+| Version mismatch on the worker | `python_version` must equal the cluster's baked minor (3.12 here) |
+
+## Bug-bash notes
+
+Things this repo is designed to surface; file them to the FE M1 Bug Bash project
+with the step name and the sophon release:
+
+- **Function-name validation disagrees between client and server** — the SDK's
+  `lancedb.functions._FUNCTION_NAME` is `^[A-Za-z_][A-Za-z0-9_.-]*$`, so a
+  dotted name passes client validation, then the server refuses it: *"only
+  alphanumeric characters and underscores are allowed"*. The client regex is
+  stale relative to the server rule. (Hence the move to namespaces.)
+- **`create_namespace(mode="exist_ok")` is not honoured** — the server answers
+  `409 Conflict` for an existing namespace whatever the mode, so a caller must
+  treat a conflict as success (`core/common.py::ensure_namespace` does).
+  `create_database(exist_ok=True)` *is* honoured, so the two disagree.
+- **A lazy `Listing` moves where errors surface** — `list_functions()` returned
+  a plain list in 0.39 and returns a lazy `Listing` in 0.41, so the HTTP request
+  now happens during iteration. A `try` around the call alone silently stopped
+  catching anything (it bit `find_registered`).
+- **Second Function column on one table** — the server appends bindings
+  (`phalanx/src/rest/table/function_columns.rs`, `bindings.push`), so
+  `image-info` → `embed` → `caption` should all land on `fe_examples_images`.
+  If the clone fallback fires, that is a bug to file.
+- **Struct binding refresh** — `fineweb-text-stats` refreshes through
+  `word_count`; are all four siblings filled? The step logs per-column NULL
+  counts and refreshes a still-all-NULL sibling by name.
+- **Environment bake time** — first `fineweb-embed`/`embed` registration
+  (torch + sentence-transformers / open_clip) vs the 30-min tool timeout.
+- **`rows_failed` semantics** — `demo-errors`: does the job fail after 3 attempts,
+  how long does that take, does `job.failure` carry the Python exception text?
+- **Raw job states** — the SDK normalizes to running/finished/failed/cancelled;
+  `uv run jobs --all` shows anything that leaks through (`created`, `claim`…).
+- **Remote query limits** — `fineweb-sample --rows 5000` pages 500 at a time; does
+  `.offset()` behave on the shared table?
+- **Worker model-cache persistence** — the caches sit under `/run/lance/work`, the
+  sandbox's only writable path (`/tmp` is read-only; see lancedb ENT-3331). Is the
+  model re-downloaded per worker
+  process? (Watch first-row latency in `jobs tail`.)
+- **Field metadata on remote schemas** — the TUI/`stats` mark computed columns
+  from `computed_column.*` field metadata; if the REST schema drops it the ƒ
+  markers silently disappear.
+- **`count_rows("\`col\` IS NULL")` on Function columns** and on `list<struct>`.
+- **Catalog env** — `functions describe` shows `env` including `HF_TOKEN` if
+  configured; secrets in the catalog are a known gap.
+
+## Development
+
+```bash
+make check        # ruff lint + format check + pytest (90% coverage gate)
+make typecheck    # ty (preview, informational)
+```
+
+Tests are offline: the real `lancedb` package packages every Function (so the
+packaging constraints are enforced in CI), the shipped source of the pure
+Functions is executed in a fresh namespace exactly as a worker would, and the
+connection/table/job/catalog boundary is faked in `tests/_fakes.py`.

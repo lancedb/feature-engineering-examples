@@ -1,0 +1,373 @@
+# Authoring steps, Functions and params
+
+How to add a step, a Function, or a whole example. Read
+[`CLI_ARCHITECTURE.md`](CLI_ARCHITECTURE.md) first if the generated CLIs are new
+to you.
+
+## 1. Mental model
+
+```
+Example  (one modality, e.g. images)
+ └── Step  (one CLI + one TUI form: key, title, description, run, params, gpu, requires)
+      └── Param  (name, type, default, help → --kebab-case option / form field)
+```
+
+A step's `run(cfg, *, ...)` does the work. Feature steps call exactly one of two
+helpers in [`fe_examples/core/refresh.py`](fe_examples/core/refresh.py):
+
+- `add_computed_columns(conn=, table_name=, exprs={col: sql}, timeout=)` — SQL
+  expression columns.
+- `add_function_column(conn=, cfg=, table_name=, udf_def=, inputs={param: column},
+  output=<col | {field: col}>, computed_first=..., ...)` — a registered Function.
+
+Both are incremental and safe to re-run.
+
+## 2. Where things live
+
+| Thing | Path |
+|---|---|
+| Spec types, CLI generation | `fe_examples/core/spec.py` |
+| Function packaging + catalog reuse | `fe_examples/core/functions.py` |
+| Arrow schema builders | `fe_examples/core/types.py` |
+| Refresh flow | `fe_examples/core/refresh.py` |
+| 1 → N views (chunking) | `fe_examples/core/views.py` |
+| Table writes / snapshots / prefix rules | `fe_examples/core/tables.py` |
+| Worker pip pins | `fe_examples/core/package_specs.py` |
+| Example registry | `fe_examples/examples/__init__.py` |
+| Generated commands | `fe_examples/examples/cli.py` (automatic) + `[project.scripts]` in `pyproject.toml` |
+| Shared model Functions | `fe_examples/examples/_shared/` |
+
+## 3. The Function recipe
+
+FEv2 ships a Function as **source text**. `lancedb.functions.udf` reads the
+function's source, re-emits imports of installed modules, inlines referenced
+module globals that are literals, and rejects everything else. That gives one
+shape every Function in this repo follows:
+
+```python
+# fe_examples/examples/<example>/<name>.py
+from __future__ import annotations
+
+import pyarrow as pa
+
+from fe_examples.core.functions import package_udf
+from fe_examples.core.types import input_schema, nullable_input, struct_out
+
+MIN_LEN = 3  # literal constants: inlined into the artifact
+
+
+def text_shape(text: str) -> dict:
+    """One row in, one struct out. Everything it needs is inside."""
+    import re  # imports live in the body
+
+    if text is None or not text.strip():
+        return {"words": 0, "longest": 0}  # NULL input → neutral non-null output
+    words = [w for w in re.split(r"\W+", text) if len(w) >= MIN_LEN]
+    return {"words": len(words), "longest": max((len(w) for w in words), default=0)}
+
+
+def build_text_shape_udf(cfg, *, gpu=None):
+    return package_udf(
+        text_shape,
+        cfg=cfg,
+        name="text_shape",  # bare; the namespace comes from cfg.namespace_path
+        input_schema=input_schema(nullable_input("text", pa.string())),
+        output_schema=struct_out(words=pa.int64(), longest=pa.int64()),
+        pip=(),
+        gpu=gpu,  # None → cfg.gpu
+    )
+```
+
+That is the shape for a **cheap, stateless** Function (`fineweb/text_stats.py`,
+`images/imageinfo.py`, `pdf/document.py`, `video/clips.py`). A Function that
+loads a **model** is a class instead — see §3b.
+
+Rules (the packager raises at build time if you break them; `package_udf` adds
+friendlier messages for the common ones):
+
+1. **Module-level `def` or `class`.** No closures, lambdas, `functools.partial`,
+   decorators other than `@udf`, `*args`/`**kwargs`, or parameter defaults on the
+   callable. A nested class is rejected — it would capture its enclosing scope.
+2. **Everything inside the body.** Imports and helper functions live in the body.
+   Modules from this package are not installed on the worker.
+   *(0.41's `udf(code=[module, ...])` ships real modules with the Function.
+   Unused here so far; see §7.)*
+3. **Module globals are literals or `None`.** `MODEL_ID = "..."`, `DIM = 384`.
+   A dict, list, or loaded model at module scope is rejected. `globals_override`
+   rebinds these before packaging, so the overridden literal is inlined.
+   Reach for it only when the value changes the **output schema** (a vector
+   width), since that is part of the Function's identity; anything else that
+   varies per binding is an initialization field (rule 9).
+4. **Outputs are non-nullable.** Return a neutral value for NULL/garbage input
+   (`0`, `""`, `[]`, zero vector, empty struct). A raise fails the whole refresh job.
+5. **Declare nullable inputs — always.** A bare `text: str` hint is a
+   *non-nullable* parameter, while `pa.field("x", pa.int64())` and
+   `pa.schema([("x", pa.int64())])` are **nullable** — pyarrow's default. The
+   two defaults are opposite, so the hints-only path cannot bind to a column
+   built the ordinary way. Every table this repo has created on the cluster
+   is nullable for exactly that reason. (`video/ingest.py` declares
+   `video_id` non-nullable, but that table has not been created yet, so
+   whether `nullable=False` survives `create_table` is still untested.) The server
+   refuses the mismatch at bind time:
+
+   ```
+   400 Bad Request: Function input 'value' type or nullability does not
+   match registered parameter 'value'
+   ```
+
+   So any Function relying on hints alone cannot bind to a real table. Use
+   `input_schema=input_schema(nullable_input(...))` — with `output_schema`,
+   since the two must be given together — and return a neutral value for `None`
+   (rule 4). `tests/test_types.py` fails the build if any Function declares a
+   non-nullable input.
+6. **Type hints or explicit schemas.** Hints cover `bool/int/float/str/bytes/date/list[T]`.
+   Anything else — a fixed-size vector, a struct, `list<struct>`, `float32`, **and
+   any batch signature** — needs `input_schema` **and** `output_schema` together
+   (names must match the parameters, in order). Builders: `vector`, `float_list`,
+   `struct_out`, `list_of_struct`. `bytes` is Arrow `binary` or `large_binary`.
+6b. **A big `bytes` input needs a Blob V2 column.** A `bytes` parameter is
+   *materialized* into the row the executor hands the Function, and one row may
+   not exceed ~133 MB:
+
+   ```
+   resource_exhausted: Function 'fe_examples$video_clips' single input row
+   exceeds budget after compaction: row_offset=0, rows=1,
+   observed_bytes=619091704, budget_bytes=139586437
+   ```
+
+   Declare the column `blob_column(name)` (write it with `blob_values`) and
+   annotate the parameter `BlobReader`: the packager tags it
+   `blob_access="reader"` and the worker gets a seekable reader that pulls only
+   the ranges the body reads. Read **forward** — a reader re-fetches what it has
+   already passed. `video/clips.py` is the worked example; a few-MB image or PDF
+   stays plain `binary`.
+7. **`python_version` is pinned by config** (3.12); never rely on the default,
+   which is the client's interpreter.
+7b. **A Function name holds only alphanumerics and underscores.** The example
+   prefix is a catalog *namespace*, not part of the name: `cfg.function(name)`
+   is bare and `cfg.namespace_path` carries `["fe_examples"]`, which
+   `ensure_function` passes to the catalog. (`lancedb.functions._FUNCTION_NAME`
+   still permits `.` and `-`, so a dotted name passes client validation and is
+   refused by the server — one for the bug bash.)
+8. **pip XOR conda.** `pip=pip_list(...)` uses the pins in `package_specs.py`;
+   `conda=["ffmpeg"], conda_channels=["conda-forge"]` for system packages.
+9. **A model Function is a class.** `__init__` takes the checkpoint as
+   *initialization fields*, `__call__` takes a `pa.Array` and runs the model once
+   per batch, `close()` releases it. See §3b.
+
+### 3b. Class Functions: state, initialization fields and batching
+
+Every model Function in this repo (`_shared/clip.py`, `_shared/blip.py`,
+`_shared/minilm.py`, `audio/tts.py`, `audio/whisper.py`) follows one shape:
+
+```python
+class clip_image_embedding:
+    def __init__(self, model_name: str = "", pretrained: str = ""):
+        self.model_name = model_name or CLIP_MODEL  # initialization fields
+        self._clip = None
+
+    def _load(self):  # lazy, once per instance
+        if self._clip is None:
+            ...
+        return self._clip
+
+    def __call__(self, image: pa.Array) -> pa.Array:  # one call per batch
+        ...
+        return pa.array(rows, type=pa.list_(pa.field("item", pa.float32(), False), DIM))
+
+    def close(self) -> None:
+        self._clip = None
+```
+
+- **Initialization fields** are the annotated `__init__` parameters. They are
+  constants of a *binding*, not of the Function version, so one registered
+  version serves every checkpoint. A parameter with a default is nullable
+  (omittable at bind time); one without must be supplied. Pass them from the
+  step with `add_function_column(..., initialization={...})` — each model module
+  exports a `*_initialization()` helper that builds the dict.
+- **The load is lazy**, not done in `__init__`, so constructing the Function
+  locally (tests, `describe`) stays cheap. A remote instance still loads at most
+  once; an instance serves many batches of one binding, but state is not shared
+  across instances or workers.
+- **Batch bodies must return an Arrow array** matching `output_schema` exactly,
+  with one element per input row — including the neutral value for rows the
+  model never saw. Build the output positionally (`rows = [None] * len(input)`),
+  not by appending only the rows you processed.
+- **Batch only where it is actually free.** `audio/tts.py` keeps a per-row model
+  call inside its batch `__call__`: padding a VITS batch produces waveforms that
+  need trimming by predicted length, and getting that wrong corrupts audio
+  silently. The per-instance load is the win there.
+- **Testing a batch body** needs no weights: construct the class, assign the
+  stubbed checkpoint to its private attribute, and call it with a `pa.Array`.
+  See `test_clip_batch_handles_nulls_and_undecodable_bytes`.
+
+### Struct outputs
+
+`output_schema=struct_out(a=pa.int64(), b=pa.string())` and return a dict.
+In the step, `output={"a": "col_a", "b": "col_b"}` expands the struct into
+sibling columns (one atomic binding), while `output="stats"` keeps one struct
+column.
+
+### Testing a Function offline
+
+```python
+def test_body():  # call the plain def with real data
+    assert image_info(png_bytes)["width"] == 64
+    assert image_info(None) == {"file_size": 0, "width": 0, "height": 0, "mode": ""}
+
+
+def test_packaging(cfg):  # the real packager validates the shape
+    d = build_image_info_udf(cfg)
+    assert d.registration_request.signature.output.kind == "named_struct"
+    src = base64.b64decode(d.registration_request.artifact.content.data).decode()
+    ns = {}
+    exec(compile(src, "<udf>", "exec"), ns)  # as a worker would
+    assert ns["image_info"](png_bytes)["width"] == 64
+```
+
+## 4. The step recipe
+
+```python
+# fe_examples/examples/<example>/<step>.py
+def run(
+    cfg: Config,
+    *,
+    table_name: str = "images",
+    input_column: str = "image",
+    register_timeout_min: int = 30,
+    refresh_timeout_min: int = 60,
+    poll_s: float = 5.0,
+) -> None:
+    conn = connect(cfg)
+    out = add_function_column(
+        conn=conn,
+        cfg=cfg,
+        table_name=cfg.table(table_name),
+        udf_def=build_image_info_udf(cfg),
+        inputs={"image": input_column},
+        output={f: f for f in INFO_FIELDS},
+        computed_first=None,  # SQL columns to declare before the binding
+        register_timeout=timedelta(minutes=register_timeout_min),
+        refresh_timeout=timedelta(minutes=refresh_timeout_min),
+        poll_s=poll_s,
+    )
+    logger.info("done: %s", out.summary())
+```
+
+- Keyword-only parameters with scalar defaults (`str`, `int`, `float`, `bool`);
+  they become the CLI options and TUI fields via `params_from_signature`.
+- Always go through `cfg.table(name)` so the prefix applies.
+- **Order matters on a table:** SQL computed columns first (`computed_first=` or a
+  dedicated SQL step), then Function columns. Nothing can be added after a
+  Function column.
+- **Chaining:** a Function cannot read a computed column. Fuse the work into one
+  Function, or `snapshot_table(conn, src, dst, columns=[...])` into a plain table
+  and bind there (see `audio/snapshot.py`).
+- **Reset:** there is no `drop_columns` on a bound table. `--reset`-style
+  behaviour is "drop the table and re-ingest" or a new `--table-name`.
+- `out.table_name` may differ from what you asked for if the clone fallback fired;
+  read samples from `out.table_name`.
+
+## 5. Register the step (3 edits)
+
+1. In the example's `__init__.py`, build a `Step` with
+   `params=params_from_signature(step.run, help=_HELP)` and add it to
+   `EXAMPLE.steps`. Set `gpu=True` if it registers a model Function (adds
+   `--gpu/--no-gpu`).
+2. Add the console script in `pyproject.toml`:
+   `my-step = "fe_examples.examples.cli:my_step"` (the attribute is the key with
+   `-` → `_`; `cli.py` creates it automatically from the registry).
+3. `uv sync` to install the entry point. Add the step to the README runbook.
+
+A **new example** is a new subpackage exporting `EXAMPLE`, imported and appended
+to `EXAMPLES` in `fe_examples/examples/__init__.py` (keep `VIDEO` last). Keep
+the subpackage import-cheap: no torch/transformers at import time (a test
+enforces this).
+
+## 6. One row in, many rows out
+
+A Function that returns a **list** can sit in a view's `FROM` position, where
+the server emits one row per element:
+
+```python
+from fe_examples.core.views import create_expanded_view
+
+out = create_expanded_view(
+    conn=conn,
+    cfg=cfg,
+    view_name=cfg.table("video_clips"),
+    source_table=cfg.table("videos"),
+    udf_def=build_video_clips_udf(cfg),  # output_schema=list_of_struct(...)
+    arguments=["video"],  # source columns, in parameter order
+    alias="clip",
+    select=["video_id", "clip.chunk_id", "clip.frame"],
+)
+```
+
+which issues
+
+```sql
+CREATE MATERIALIZED VIEW video_clips AS
+SELECT video_id, clip.chunk_id, clip.frame
+FROM   videos, fe_examples.video_clips(video) AS clip
+```
+
+Rules:
+
+- The output must be a **list** (`list_of_struct(...)`); each element is a row,
+  and the alias exposes that element's fields as `alias.field`.
+- A Function in `FROM` position **needs an alias**, and `*` must be the only
+  column selected if you use it.
+- `UNNEST(column)` is the alternative when the list column already exists; it
+  takes one top-level list column of the table.
+- A `GROUP BY` view reads only its source — it cannot also expand a Function.
+- A view has **no replace**: changing one is a drop then a create, so
+  `create_expanded_view` leaves an existing view alone.
+- The materialized result is an ordinary table, so Function columns bind to it
+  normally. `create_expanded_view` falls back to `CREATE VIEW` when the server
+  refuses `CREATE MATERIALIZED VIEW`.
+- **Bound what one row produces.** The fan-out multiplies the payload: N
+  elements of a `list<struct>` all come back in one Function result, against the
+  same per-row budget the input has (rule 6b). The video chunker caps the clip
+  count *and* downscales each clip.
+
+See `fe_examples/examples/video/` for the worked example.
+
+## 7. Not used here yet (lancedb 0.41)
+
+Available in the SDK, deliberately not adopted while the cluster behaviour is
+unverified. Each would simplify code this repo currently works around:
+
+| Capability | What it replaces here |
+|---|---|
+| `udf(code=[module, ...])` | helpers copied into every Function body (rule 2) |
+| `table.fetch_blobs` / `fetch_blob_files` | reading a Blob V2 column back on the *client* (the video example only streams it worker-side) |
+| Secrets (`db.create_secret` + `EnvVarSecret`) | `env=` in the catalog, which is plaintext |
+| `table.function_errors(...)` | reading `job.failure` after a whole job fails |
+| `add_columns(..., auto_refresh_enabled=)` | re-running a step to pick up new rows |
+
+Already adopted: class Functions, initialization fields and batch `__call__`
+(§3b), a Function in a view's `FROM` position (§6), and `BlobReader` inputs
+over a Blob V2 column (rule 6b).
+
+## 8. Config and credentials
+
+`config.yaml` is gitignored and holds the API key. `load_config` also accepts
+`LANCEDB_API_KEY` / `LANCEDB_HOST_OVERRIDE` from the environment. Worker-side
+environment variables go on the Function via `package_udf(env=...)`; they are
+stored in the catalog in plaintext, so `hf_token` is only forwarded when a
+builder passes `needs_hf_token=True`.
+
+## 9. Checklists
+
+**New Function**
+- [ ] module-level plain `def`, imports/helpers inside, literal constants, `_X = None` cache
+- [ ] NULL input handled; never returns `None`; never raises for bad rows
+- [ ] `input_schema` + `output_schema` when the hint grammar does not cover the types
+- [ ] `build_*_udf(cfg, *, gpu=None, ...)` with `pip=pip_list(...)` or `conda=`
+- [ ] tests: body with real data, packaging signature, artifact `exec` (pure Functions)
+
+**New step**
+- [ ] `run(cfg, *, ...)` keyword-only scalars; `cfg.table(...)`; SQL before Function
+- [ ] `Step` in the example `__init__.py`; console script in `pyproject.toml`; README runbook
+- [ ] `make check` green

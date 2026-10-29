@@ -1,0 +1,45 @@
+# Copy to config.yaml (gitignored) and fill in. Remote LanceDB Enterprise only.
+
+# API key for the cluster (or set LANCEDB_API_KEY in the environment).
+lancedb_api_key: "sk-..."
+lancedb_region: "us-west-2"
+# Cluster endpoint (or LANCEDB_HOST_OVERRIDE).
+host_override: "http://k8s-lancedb-lancedbq-05240ca564-1127330853.us-west-2.elb.amazonaws.com"
+# Database the examples write to. `fineweb_edu` is read from here as well.
+db_uri: "db://demos"
+
+# Create the containers the examples write into when the cluster lacks them:
+# this database, and the Function namespace derived from table_prefix. On by
+# default so a fresh cluster works out of the box. Turn it off to make a typo
+# an error ("Database not found" / "Namespace not found") rather than a new
+# empty database or namespace.
+# create_database_if_missing: true
+
+# Every table the examples create gets this prefix (fe_examples_images, ...)
+# so a shared database is not clobbered. Registered Functions keep a bare
+# name (the server allows only alphanumerics and underscores in one) and
+# live in the matching catalog namespace, e.g. image_info in fe_examples.
+table_prefix: "fe_examples_"
+
+# Register model Functions with the GPU marker (@udf(gpu=True)). Every model
+# step also takes --gpu/--no-gpu. Default off: the alpha cluster may have no
+# GPU capacity, and the small demo row counts run fine on CPU.
+gpu: false
+
+# Python minor version the remote workers bake Function environments for. Must
+# be set explicitly: the SDK defaults to the *client's* interpreter version.
+python_version: "3.12"
+
+# Optional Hugging Face token, forwarded to Functions that download gated
+# models (stored in the Function catalog as an env var -- treat accordingly).
+# hf_token: "hf_..."
+
+# Advanced -------------------------------------------------------------------
+# Read-only shared table the fineweb example samples from. Never written.
+# fineweb_source_table: "fineweb_edu"
+# Timeouts (minutes) for registering a Function (env bake) and refreshing a column.
+# register_timeout_min: 30
+# refresh_timeout_min: 240
+# What to do when the server refuses a second Function column on a table:
+# "clone" snapshots the table into <table>__<column> and binds there; "fail" raises.
+# on_binding_conflict: "clone"
