@@ -15,13 +15,14 @@ from __future__ import annotations
 import inspect
 import logging
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
 import pyarrow as pa
 
 from fe_examples.core.config import Config
+from fe_examples.core.secrets import secret_label
 
 logger = logging.getLogger(__name__)
 
@@ -232,9 +233,13 @@ def function_source_digest(fv: Any) -> str | None:
 
 
 def find_registered(
-    conn: Any, udf_def: Any, *, namespace_path: list[str] | None = None
+    conn: Any,
+    udf_def: Any,
+    *,
+    namespace_path: list[str] | None = None,
+    secrets: Sequence[Any] | None = None,
 ) -> Any | None:
-    """The catalog version whose name + source digest + runtime match ``udf_def``.
+    """The catalog version whose name + source digest + runtime + Secrets match.
 
     Reuse needs the digest of the *packaged source*, which is the only thing a
     client can recompute. lancedb 0.41 replaced ``FunctionVersion.artifact``
@@ -244,8 +249,13 @@ def find_registered(
     server is content-addressed and reuses the baked environment), whereas
     matching on name alone would silently reuse a stale body whenever a
     ``globals_override`` changed a constant without changing the signature.
+
+    The Secret bindings are compared too. They are not part of the source, so
+    the same body registered without its Secret has the same digest — and
+    reusing that version would fail on its first row, with no key.
     """
     rr = udf_def.registration_request
+    bindings = tuple(udf_def.bind_secrets(secrets).secret_bindings) if secrets else ()
     # The whole scan is guarded, not just the call: 0.41 returns a lazy
     # ``Listing`` whose HTTP request happens on iteration, so a missing
     # namespace or an unreachable catalog raises from the loop. (In 0.39 this
@@ -258,6 +268,8 @@ def find_registered(
                 continue
             runtime = getattr(fv, "runtime", None)
             if runtime is not None and runtime != rr.runtime:
+                continue
+            if tuple(getattr(fv, "secret_bindings", None) or ()) != bindings:
                 continue
             return fv
     except Exception as exc:  # noqa: BLE001 - listing is an optimization only
@@ -272,6 +284,7 @@ def ensure_function(
     timeout: timedelta,
     reuse: bool = True,
     namespace_path: list[str] | None = None,
+    secrets: Sequence[Any] | None = None,
 ) -> Any:
     """Register ``udf_def`` (or reuse an identical catalog version) and return it.
 
@@ -284,10 +297,15 @@ def ensure_function(
     ``namespace_path`` is where the Function lives in the catalog. The server
     allows only alphanumerics and underscores in a *name*, so the example
     prefix cannot be joined into one; it is this instead.
+
+    ``secrets`` are ``EnvVarSecret`` bindings (see ``fe_examples.core.secrets``):
+    each names a Secret the database holds and the variable it arrives in.
     """
     rr = udf_def.registration_request
     if reuse:
-        existing = find_registered(conn, udf_def, namespace_path=namespace_path)
+        existing = find_registered(
+            conn, udf_def, namespace_path=namespace_path, secrets=secrets
+        )
         if existing is not None:
             logger.info(
                 "function %s@%s already registered; reusing",
@@ -296,7 +314,17 @@ def ensure_function(
             )
             return existing
     logger.info("registering function: %s", describe_udf(udf_def))
-    job = conn.create_function_async(udf_def, namespace_path=namespace_path or None)
+    for binding in secrets or ():
+        logger.info(
+            "  secret: %s <- %s",
+            binding.env_variable,
+            secret_label(binding.secret_name, binding.secret_namespace_path),
+        )
+    job = conn.create_function_async(
+        udf_def,
+        secrets=list(secrets or ()) or None,
+        namespace_path=namespace_path or None,
+    )
     logger.info("create_function job %s", getattr(job, "id", None))
     created = job.wait(timeout=timeout)
     created_namespace = list(getattr(created, "namespace_path", ()) or ())

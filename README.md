@@ -256,6 +256,72 @@ uv run demo-errors --fail-every 0            # the success path
 uv run demo-ffmpeg                           # conda=["ffmpeg"] environment: proves the conda backend
 ```
 
+### OpenAI (optional)
+
+Needs an OpenAI account; nothing else in this repository does. The key is read
+from your shell once and stored as the LanceDB Secret
+`fe_examples/openai_api_key`, and workers receive it as `OPENAI_API_KEY`
+through the Secret binding. It never goes into `config.yaml` or the catalog,
+and no API returns it.
+
+```bash
+OPENAI_API_KEY=sk-... uv run openai-setup   # store (or rotate) the Secret, then run the free models.list() probe on a worker
+uv run openai-setup                         # re-run the probe with the stored Secret
+uv run functions describe openai_probe      # shows the binding (OPENAI_API_KEY <- openai_api_key), never the key
+```
+
+The probe re-creates a one-row `openai_probe` table: `reachable` means the
+worker got an HTTP answer from api.openai.com, and `status` says the rest.
+
+| `status` | Meaning |
+|---|---|
+| `ok: key delivered; N models listed` | Ready |
+| `…; not listed: <model>` | The key cannot use that model; check the account's model access |
+| `no OPENAI_API_KEY (Secret not delivered); …` | OpenAI answered, but the Secret did not reach the worker |
+| `…; HTTP 401 (invalid_api_key)` | The stored key is wrong or revoked: rotate it with `OPENAI_API_KEY=sk-... uv run openai-setup` |
+| `…; api.openai.com unreachable (…)` | No outbound route from the Function sandbox to OpenAI |
+
+Then the feature steps. Each copies at most `--rows` rows (default 200) of a
+shared table into its own `openai_*` table on the first run and binds there,
+so a refresh can never send more than that copy; `--reset` copies again.
+**Rows sent to these Functions leave the cluster**, and results are not
+deterministic: each binding records its model ID, and paid steps log an
+estimate before they send anything.
+
+```bash
+uv run openai-moderate      # fineweb_sample -> openai_fineweb: mod_flagged, top category, 13 scores (free)
+uv run openai-rate          # Decisions: edu_score (0-5) vs FineWeb-Edu's own score, p_code, p_advert
+uv run openai-embed         # products -> openai_products.openai_embedding + similarity demo
+uv run openai-classify      # Decisions: predicted_category, price_tier, p_outdoor; accuracy + calibration
+```
+
+| Step | Endpoint, default model | Rows | Estimate |
+|---|---|---|---|
+| `openai-moderate` | Moderations, `omni-moderation-latest` | 200 | free |
+| `openai-embed` | Embeddings, `text-embedding-3-small` | 200 | under $0.001 |
+| `openai-classify` | Decisions, `gpt-6-luna` | 200 | about $0.01 |
+| `openai-rate` | Decisions, `gpt-6-luna` | 200 | about $0.03 |
+
+Prices were read on 2026-10-29 and count input tokens only (Decisions and
+Embeddings bill no output). `--model` changes the model per binding;
+`openai-embed --dim` changes the width, which is a new Function version.
+`openai-embed --query-text "..."` embeds the query on this machine and needs
+`uv sync --extra openai` and `OPENAI_API_KEY` in the shell.
+
+What each row gets when OpenAI does not answer (AUTHORING §3c):
+
+| Situation | Row | Next refresh |
+|---|---|---|
+| NULL or blank input | neutral values, `status` `empty` | skipped |
+| OpenAI rejects the row (400) | neutral values, `status` `rejected` | skipped |
+| A 400 about the request (model, `dimensions`, a question), or every row of a batch rejected | the job fails; rows stay NULL | computed again |
+| One Decisions question refused | `NaN` for it, `status` `refused:<names>` | skipped |
+| 429, 5xx or timeout after the SDK's retries | the job fails; rows stay NULL | computed again |
+| 401, 403, unknown model, no quota | the job fails at once, naming `openai-setup` | computed again |
+
+Neutral values are permanent: a refresh only fills NULL rows. Filter on
+`status = 'ok'` (`mod_status` for moderation) before using a column.
+
 ## Inspecting state
 
 ```bash
@@ -284,6 +350,9 @@ refuse `fineweb_edu`.
 | `JobFailedError` on refresh | A row raised. `uv run jobs describe <id>` shows `failure` and the events; fix the body's NULL/garbage handling |
 | `refresh_column is not supported` | Sync refresh is local-only; the repo always uses `refresh_column_async` |
 | Version mismatch on the worker | `python_version` must equal the cluster's baked minor (3.12 here) |
+| `MissingSecretError: Secret fe_examples/openai_api_key does not exist` | Store it: `OPENAI_API_KEY=sk-... uv run openai-setup` |
+| `OpenAI refused the request: HTTP 401` (or 403, 404, `insufficient_quota`) | The stored key is wrong, lacks the model, or has no quota. Fix the account, then `OPENAI_API_KEY=sk-... uv run openai-setup` |
+| OpenAI step fails with `RateLimitError` | 429 after the SDK's retries; the rows stay NULL. Re-run later, or lower `--max-concurrency` |
 
 ## Bug-bash notes
 
@@ -295,10 +364,36 @@ with the step name and the sophon release:
   dotted name passes client validation, then the server refuses it: *"only
   alphanumeric characters and underscores are allowed"*. The client regex is
   stale relative to the server rule. (Hence the move to namespaces.)
-- **`create_namespace(mode="exist_ok")` is not honoured** — the server answers
-  `409 Conflict` for an existing namespace whatever the mode, so a caller must
-  treat a conflict as success (`core/common.py::ensure_namespace` does).
-  `create_database(exist_ok=True)` *is* honoured, so the two disagree.
+- **`create_namespace(mode="exist_ok")`** — answered `409 Conflict` for an
+  existing namespace whatever the mode; on 2026-10-29 it succeeds.
+  `core/common.py::ensure_namespace` still treats a conflict as success, for
+  servers that predate the fix.
+- **Secret errors carry their cause only in text** — Secret calls raise
+  `HttpError` with `status_code` set (404, …) but no subclass per cause, and a
+  missing *namespace* is reported as `Secret '<ns>$<name>' does not exist`,
+  the same as a missing Secret. `core/secrets.py` branches on the status code.
+- **Secret delivery and egress** — `openai-setup` probes both from a worker
+  and reports them separately (see the [OpenAI runbook](#openai-optional)).
+  First run, 2026-10-29: the Secret was created and `openai_probe@1`
+  registered with the binding, then the refresh failed before any row ran:
+  *"Function worker provisioner advertises unsupported worker protocol
+  version 12"* (`function_refresh_failed`, not retryable). `demo-errors
+  --fail-every 0` fails the same way (no Secret, GPU marker), so every
+  Function refresh on the cluster was down, not only Secret-bound ones
+  (ENT-3369). Secret delivery and egress are still untested.
+- **A batch Function returning a struct** — the Decisions and Moderations
+  Functions return a `pa.StructArray` from a batch `__call__`; no other
+  Function here does, and the cluster has not run one yet.
+- **`NaN` and neutral values survive the write** — a refused Decisions answer
+  is `NaN` so it is never recomputed. Check that the column reads back `NaN`,
+  not NULL, and that the next refresh skips the row.
+- **Partial results of a failed job** — a 429 that outlasts the SDK's retries
+  fails the job. Are rows from batches that succeeded before it kept?
+- **Does a Secret binding change the Function version?** — the SDK folds the
+  bindings into the registration request (`bind_secrets`), so the same body
+  registered with and without a Secret should be two versions. Check on the
+  cluster with `uv run functions` after `openai-setup`; `find_registered`
+  never reuses a version whose bindings differ either way.
 - **A lazy `Listing` moves where errors surface** — `list_functions()` returned
   a plain list in 0.39 and returns a lazy `Listing` in 0.41, so the HTTP request
   now happens during iteration. A `try` around the call alone silently stopped

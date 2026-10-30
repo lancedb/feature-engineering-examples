@@ -10,7 +10,16 @@ from fe_examples.examples import all_examples, get_example, iter_steps
 
 def test_registry_order_and_unique_keys() -> None:
     names = [ex.name for ex in all_examples()]
-    assert names == ["fineweb", "images", "pdf", "text", "audio", "debugging", "video"]
+    assert names == [
+        "fineweb",
+        "images",
+        "pdf",
+        "text",
+        "audio",
+        "debugging",
+        "openai",
+        "video",
+    ]
     keys = [step.key for _, step in iter_steps()]
     assert len(keys) == len(set(keys))
     assert get_example("images").step("image-info").requires
@@ -44,7 +53,7 @@ def test_cli_module_exposes_every_step() -> None:
 def test_registry_import_is_cheap() -> None:
     code = (
         "import sys, fe_examples.examples, fe_examples.examples.cli; "
-        "heavy = {m for m in ('torch','transformers','sentence_transformers','open_clip','datasets') if m in sys.modules}; "
+        "heavy = {m for m in ('torch','transformers','sentence_transformers','open_clip','datasets','openai') if m in sys.modules}; "
         "print(sorted(heavy))"
     )
     out = subprocess.run(  # noqa: S603 - our own interpreter, our own code

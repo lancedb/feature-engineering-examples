@@ -167,6 +167,7 @@ def function_version_from(
     udf_def: Any,
     version: str | None = None,
     namespace_path: tuple[str, ...] = (),
+    secret_bindings: tuple[Any, ...] | None = None,
 ) -> FunctionVersion:
     """A real ``FunctionVersion`` for a packaged ``UdfDefinition`` (what the server returns).
 
@@ -189,7 +190,9 @@ def function_version_from(
             source=True,
         ),
         signature=rr.signature,
-        secret_bindings=rr.secret_bindings,
+        secret_bindings=rr.secret_bindings
+        if secret_bindings is None
+        else tuple(secret_bindings),
         created_at_millis=1767225600000,  # 2026-01-01T00:00:00Z
         metadata={"artifact_digest": digest},
         disabled=False,
@@ -459,6 +462,9 @@ class FakeConn:
         self.created: list[str] = []
         self.registered: list[Any] = []
         self.registered_namespaces: list[list[str]] = []
+        self.registered_secrets: list[list[Any]] = []
+        # (namespace path, name) -> value. Only the fake can read a value back.
+        self.secrets: dict[tuple[tuple[str, ...], str], str] = {}
         self.dropped_functions: list[tuple[str, str]] = []
         self.cancelled: list[str] = []
         self.queries: list[str] = []
@@ -496,6 +502,37 @@ class FakeConn:
             self.tables.setdefault(name.group("name").strip("`"), FakeTable("view"))
         return None
 
+    # secrets
+    def create_secret(
+        self, name: str, value: str, *, namespace_path: list[str] | None = None
+    ) -> None:
+        key = (tuple(namespace_path or ()), name)
+        if key in self.secrets:
+            raise http_error(409, f"Secret '{_joined(key)}' already exists")
+        self.secrets[key] = value
+
+    def alter_secret(
+        self, name: str, value: str, *, namespace_path: list[str] | None = None
+    ) -> None:
+        key = (tuple(namespace_path or ()), name)
+        if key not in self.secrets:
+            raise http_error(404, f"Secret '{_joined(key)}' does not exist")
+        self.secrets[key] = value
+
+    def describe_secret(
+        self, name: str, *, namespace_path: list[str] | None = None
+    ) -> Any:
+        from lancedb.secrets import SecretInfo
+
+        key = (tuple(namespace_path or ()), name)
+        if key not in self.secrets:
+            raise http_error(404, f"Secret '{_joined(key)}' does not exist")
+        return SecretInfo(name=name, created_at_millis=0, updated_at_millis=0)
+
+    def list_secrets(self, *, namespace_path: list[str] | None = None, **_: Any):
+        want = tuple(namespace_path or ())
+        return sorted(name for ns, name in self.secrets if ns == want)
+
     # catalog
     def create_function_async(
         self,
@@ -504,15 +541,53 @@ class FakeConn:
         secrets: Any = None,
         namespace_path: list[str] | None = None,
     ) -> FakeJob:
+        """Register like the server: Secrets must exist, versions are content-addressed.
+
+        The same source with the same Secret bindings is the same version; any
+        other content under an existing name gets the next integer version.
+        """
         self.registered.append(udf_def)
         self.registered_namespaces.append(list(namespace_path or []))
-        fv = function_version_from(udf_def, namespace_path=tuple(namespace_path or ()))
-        if not any(
-            f.name == fv.name
-            and f.version == fv.version
-            and tuple(f.namespace_path) == tuple(fv.namespace_path)
+        self.registered_secrets.append(list(secrets or []))
+        bindings = tuple(udf_def.bind_secrets(secrets).secret_bindings)
+        for binding in bindings:
+            key = (
+                tuple(binding.secret_ref.namespace_path),
+                binding.secret_ref.name,
+            )
+            if key not in self.secrets:
+                raise http_error(
+                    404,
+                    f"Secret '{_joined(key)}' bound to {binding.variable} does not exist",
+                )
+        ns = tuple(namespace_path or ())
+        digest = udf_def.registration_request.artifact.digest
+        same_name = [
+            f
             for f in self.functions
-        ):
+            if f.name == udf_def.registration_request.name
+            and tuple(f.namespace_path) == ns
+        ]
+        fv = next(
+            (
+                f
+                for f in same_name
+                if (f.metadata or {}).get("artifact_digest") == digest
+                and tuple(f.secret_bindings) == bindings
+            ),
+            None,
+        )
+        if fv is None:
+            latest = max(
+                (int(f.version) for f in same_name if str(f.version).isdigit()),
+                default=0,
+            )
+            fv = function_version_from(
+                udf_def,
+                version=str(latest + 1),
+                namespace_path=ns,
+                secret_bindings=bindings,
+            )
             self.functions.append(fv)
         if self._register_job is not None:
             return self._register_job
@@ -592,6 +667,25 @@ class FakeConn:
         job.cancel()
         self.cancelled.append(job_id)
         return True
+
+
+def http_error(status: int, message: str) -> Exception:
+    """A real ``HttpError`` worded like the cluster's (seen 2026-10-29)."""
+    from lancedb.remote.errors import HttpError
+
+    reason = {404: "Not Found", 409: "Conflict"}.get(status, "Error")
+    body = json.dumps({"code": 4, "error": message})
+    return HttpError(
+        f"Http error: (request_id=req-fake) {status} {reason}: {body}",
+        "req-fake",
+        status,
+    )
+
+
+def _joined(key: tuple[tuple[str, ...], str]) -> str:
+    """How the server names a namespaced Secret in its messages."""
+    path, name = key
+    return "$".join([*path, name])
 
 
 def patch_backend(

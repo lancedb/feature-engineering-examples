@@ -30,6 +30,8 @@ _DEFAULT_PINS: dict[str, str] = {
     "pypdf": "pypdf==6.21.2",
     "langchain-text-splitters": "langchain-text-splitters==1.1.3",
     "av": "av==19.0.2",
+    # Includes `client.decisions`, which the Decisions Functions call.
+    "openai": "openai==3.40.0",
 }
 
 
@@ -87,3 +89,8 @@ def whisper_pip() -> list[str]:
 def video_pip() -> list[str]:
     """The video chunker: PyAV decodes and re-encodes, pillow writes the frame PNG."""
     return pip_list("av", "pillow")
+
+
+def openai_pip() -> list[str]:
+    """OpenAI Functions: the SDK alone, no torch, so the bake takes seconds."""
+    return pip_list("openai")

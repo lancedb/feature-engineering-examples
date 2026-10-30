@@ -34,6 +34,9 @@ python_version: "3.12"
 # models (stored in the Function catalog as an env var -- treat accordingly).
 # hf_token: "hf_..."
 
+# The OpenAI key has no setting here, on purpose: it is used once and stored on
+# the cluster as a LanceDB Secret. `OPENAI_API_KEY=sk-... uv run openai-setup`
+
 # Advanced -------------------------------------------------------------------
 # Read-only shared table the fineweb example samples from. Never written.
 # fineweb_source_table: "fineweb_edu"

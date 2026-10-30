@@ -254,6 +254,7 @@ def add_function_column(
     on_conflict: str | None = None,
     clone_columns: list[str] | None = None,
     reuse_function: bool = True,
+    secrets: list[Any] | None = None,
     _cloned_from: str | None = None,
 ) -> RefreshOutcome:
     """Register ``udf_def``, bind it on ``table_name``, declare the column(s), refresh.
@@ -265,7 +266,9 @@ def add_function_column(
     output into sibling columns. ``computed_first``
     SQL columns are declared (and refreshed) before the binding, since nothing
     can be added after it. If the target columns already exist the binding is
-    skipped and only the incremental refresh runs.
+    skipped and only the incremental refresh runs. ``secrets`` are the
+    ``EnvVarSecret`` bindings the Function is registered with (see
+    ``fe_examples.core.secrets``).
     """
     register_timeout = register_timeout or timedelta(minutes=cfg.register_timeout_min)
     refresh_timeout = refresh_timeout or timedelta(minutes=cfg.refresh_timeout_min)
@@ -291,6 +294,7 @@ def add_function_column(
         timeout=register_timeout,
         reuse=reuse_function,
         namespace_path=cfg.namespace_path,
+        secrets=secrets,
     )
     transforms, columns = _bind(fn, inputs, output, udf_def, initialization)
 
@@ -348,6 +352,7 @@ def add_function_column(
                 poll_s=poll_s,
                 on_conflict="fail",
                 reuse_function=reuse_function,
+                secrets=secrets,
                 _cloned_from=table_name,
             )
         table.checkout_latest()

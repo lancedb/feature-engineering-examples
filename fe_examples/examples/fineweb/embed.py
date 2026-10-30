@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import timedelta
 
 from fe_examples.core.common import connect, format_sample
@@ -24,17 +25,23 @@ def similarity_demo(
     query_text: str = "",
     model_id: str = "",
     extra_columns: tuple[str, ...] | list[str] = (),
+    encode: Callable[[str], list[float]] | None = None,
 ) -> list[dict]:
     """Nearest neighbours of a query: ``query_text`` (client model) or row 0's own vector.
 
     ``extra_columns`` are selected alongside ``text_column`` when the table has
-    them (e.g. ``title`` for the products catalog).
+    them (e.g. ``title`` for the products catalog). ``encode`` embeds
+    ``query_text`` with the model that filled ``vector_column``; without it,
+    the client-side MiniLM does.
     """
     extras = [c for c in extra_columns if c in table.schema.names and c != text_column]
     if query_text:
-        from fe_examples.examples._shared.minilm import MODEL_ID, encode_query
+        if encode is None:
+            from fe_examples.examples._shared.minilm import MODEL_ID, encode_query
 
-        vec = encode_query(query_text, model_id=model_id or MODEL_ID)
+            vec = encode_query(query_text, model_id=model_id or MODEL_ID)
+        else:
+            vec = encode(query_text)
         label = f"query {query_text!r}"
     else:
         seed = table.search().select([vector_column, text_column]).limit(1).to_list()

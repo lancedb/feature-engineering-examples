@@ -1,0 +1,155 @@
+"""Secrets: storing, checking, and carrying them through registration."""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+
+import pytest
+
+from fe_examples.core.functions import ensure_function, find_registered
+from fe_examples.core.refresh import add_function_column
+from fe_examples.core.secrets import (
+    OPENAI_ENV_VAR,
+    OPENAI_SECRET,
+    MissingSecretError,
+    ensure_secret,
+    openai_secret,
+    require_secret,
+    secret_exists,
+    secret_label,
+)
+from fe_examples.examples.openai_api.probe import build_openai_probe_udf
+from tests._fakes import FakeConn, FakeTable, fake_config, http_error
+
+T = timedelta(minutes=1)
+NS = ["fe_examples"]
+VALUE = "sk-test-value-never-logged"
+
+
+def test_ensure_secret_creates_then_rotates() -> None:
+    conn = FakeConn()
+    assert ensure_secret(conn, "k", VALUE, namespace_path=NS) == "created"
+    assert ensure_secret(conn, "k", "sk-new", namespace_path=NS) == "rotated"
+    assert conn.secrets[(("fe_examples",), "k")] == "sk-new"
+    with pytest.raises(ValueError, match="empty"):
+        ensure_secret(conn, "k", "", namespace_path=NS)
+
+
+def test_ensure_secret_reraises_anything_but_a_conflict() -> None:
+    class Refusing(FakeConn):
+        def create_secret(self, *a, **k):
+            raise http_error(403, "Forbidden: cannot write Secrets")
+
+    with pytest.raises(Exception, match="403"):
+        ensure_secret(Refusing(), "k", VALUE)
+
+
+def test_secret_exists_reads_the_status_code() -> None:
+    conn = FakeConn()
+    assert secret_exists(conn, "k", namespace_path=NS) is False
+    ensure_secret(conn, "k", VALUE, namespace_path=NS)
+    assert secret_exists(conn, "k", namespace_path=NS) is True
+
+    class Down(FakeConn):
+        def describe_secret(self, *a, **k):
+            raise http_error(503, "Service Unavailable")
+
+    with pytest.raises(Exception, match="503"):
+        secret_exists(Down(), "k")
+
+
+def test_require_secret_names_the_secret_and_the_remedy(cfg) -> None:
+    binding = openai_secret(cfg)
+    with pytest.raises(MissingSecretError) as excinfo:
+        require_secret(FakeConn(), binding, hint="run openai-setup")
+    assert "fe_examples/openai_api_key does not exist; run openai-setup" in str(
+        excinfo.value
+    )
+    conn = FakeConn()
+    ensure_secret(conn, OPENAI_SECRET, VALUE, namespace_path=NS)
+    require_secret(conn, binding, hint="unused")
+
+
+def test_openai_secret_binding_follows_the_namespace() -> None:
+    binding = openai_secret(fake_config())
+    assert binding.secret_name == OPENAI_SECRET
+    assert binding.env_variable == OPENAI_ENV_VAR
+    assert binding.secret_namespace_path == ["fe_examples"]
+    assert openai_secret(fake_config(table_prefix="")).secret_namespace_path == []
+    assert secret_label("k", ["a", "b"]) == "a/b/k" and secret_label("k") == "k"
+
+
+def _conn_with_key(cfg) -> FakeConn:
+    conn = FakeConn()
+    ensure_secret(conn, OPENAI_SECRET, VALUE, namespace_path=cfg.namespace_path)
+    return conn
+
+
+def test_registration_carries_the_binding_and_never_the_value(cfg, caplog) -> None:
+    conn = _conn_with_key(cfg)
+    caplog.set_level(logging.INFO, logger="fe_examples")
+    fv = ensure_function(
+        conn,
+        build_openai_probe_udf(cfg),
+        timeout=T,
+        namespace_path=cfg.namespace_path,
+        secrets=[openai_secret(cfg)],
+    )
+    assert conn.registered_secrets == [[openai_secret(cfg)]]
+    (binding,) = fv.secret_bindings
+    assert binding.variable == OPENAI_ENV_VAR
+    assert binding.secret_ref.name == OPENAI_SECRET
+    assert "OPENAI_API_KEY <- fe_examples/openai_api_key" in caplog.text
+    assert VALUE not in caplog.text
+
+
+def test_a_version_without_the_secret_is_not_reused(cfg) -> None:
+    """Same source, no binding: same digest, but no key on the worker."""
+    conn = _conn_with_key(cfg)
+    udf_def = build_openai_probe_udf(cfg)
+    bare = ensure_function(conn, udf_def, timeout=T, namespace_path=NS)
+    assert bare.secret_bindings == ()
+    secrets = [openai_secret(cfg)]
+    assert find_registered(conn, udf_def, namespace_path=NS, secrets=secrets) is None
+    bound = ensure_function(
+        conn, udf_def, timeout=T, namespace_path=NS, secrets=secrets
+    )
+    assert bound.version != bare.version and bound.secret_bindings
+    again = ensure_function(
+        conn, udf_def, timeout=T, namespace_path=NS, secrets=secrets
+    )
+    assert again.version == bound.version and len(conn.registered) == 2
+    # ... and the bound version is not mistaken for the bare one either.
+    assert find_registered(conn, udf_def, namespace_path=NS).version == bare.version
+
+
+def test_registration_fails_when_the_secret_is_missing(cfg) -> None:
+    with pytest.raises(Exception, match="404"):
+        ensure_function(
+            FakeConn(),
+            build_openai_probe_udf(cfg),
+            timeout=T,
+            namespace_path=NS,
+            secrets=[openai_secret(cfg)],
+        )
+
+
+def test_clone_fallback_keeps_the_secret(cfg) -> None:
+    conn = _conn_with_key(cfg)
+    table = FakeTable("fe_examples_probe", [{"id": 1, "models": "m"}])
+    conn.tables[table.name] = table
+    table._function_fields["other"] = "x@1"  # already bound: refuses a second
+    out = add_function_column(
+        conn=conn,
+        cfg=cfg,
+        table_name=table.name,
+        udf_def=build_openai_probe_udf(cfg),
+        inputs={"models": "models"},
+        output={"reachable": "reachable", "status": "status"},
+        secrets=[openai_secret(cfg)],
+        on_conflict="clone",
+    )
+    assert out.cloned_from == table.name
+    assert out.function.secret_bindings
+    assert all(s == [openai_secret(cfg)] for s in conn.registered_secrets)
