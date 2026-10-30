@@ -26,7 +26,6 @@ def test_load_config_reads_file_and_defaults(config_yaml: Path) -> None:
     assert cfg.gpu is False
     assert cfg.python_version == "3.12"
     assert cfg.on_binding_conflict == "clone"
-    assert cfg.fineweb_source_table == "fineweb_edu"
 
 
 def test_overrides_win_over_file(config_yaml: Path) -> None:

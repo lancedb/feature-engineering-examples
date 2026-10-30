@@ -23,7 +23,7 @@ expansion, model environments, conda, failure inspection), and the
 flowchart LR
   HF[("Hugging Face<br/>oxford-iiit-pet")]
   PDFS[("./data/pdfs")]
-  FW[("fineweb_edu<br/>(shared, read-only)")]
+  FW[("Hugging Face<br/>fineweb-edu")]
 
   subgraph driver["Your machine (CLIs / TUI)"]
     ING["fineweb-sample / ingest-*"]
@@ -40,7 +40,7 @@ flowchart LR
 
   HF --> ING
   PDFS --> ING
-  FW -- "snapshot N rows" --> ING
+  FW -- "stream N rows" --> ING
   ING --> TABLES
   SQL -- "add_columns(computed=...)<br/>refresh_column_async" --> JOBS
   FN -- "create_function_async" --> CATALOG
@@ -133,7 +133,6 @@ cp config-example.yaml config.yaml   # gitignored
 | `gpu` | `false` | Register model Functions with `@udf(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
 | `python_version` | `"3.12"` | Worker Python. Must be explicit: the SDK defaults to the *client's* version |
 | `hf_token` | — | Forwarded only to Functions that ask for it; stored in the catalog as an env var |
-| `fineweb_source_table` | `fineweb_edu` | Read-only shared table sampled by the fineweb example. Never written |
 | `register_timeout_min` / `refresh_timeout_min` | 30 / 240 | Job timeouts |
 | `on_binding_conflict` | `clone` | If the server refuses a second Function column: `clone` the table to `<table>__<column>` and bind there, or `fail` |
 
@@ -169,9 +168,10 @@ beside it, `FEV2_041_FINDINGS.pdf` and `FEV2_041_VIDEO_UNLOCK.pdf`.
 uv run tui
 ```
 
-Left nav: **Tables** (prefixed tables plus `fineweb_edu (shared)`; rows, schema
-with computed/Function columns marked `ƒ`, version count; the filter box is a
-SQL `where`, e.g. `embedding IS NULL` to find unfilled rows), **Jobs**
+Left nav: **Tables** (prefixed tables, plus `fineweb_edu (shared)` where the
+cluster has it; rows, schema with computed/Function columns marked `ƒ`, version
+count; the filter box is a SQL `where`, e.g. `embedding IS NULL` to find
+unfilled rows), **Jobs**
 (`list_jobs`, newest first; select for spec/result/failure/events; `f` follows,
 `x` cancels), **Functions** (catalog versions, drop), **Tools** (Stats, Cleanup,
 Delete Table — prefixed tables only) and **Examples** (spec-driven forms that run
@@ -184,10 +184,12 @@ assume the default prefix.
 
 ### fineweb-edu text features (start here)
 
-The cheapest full pass through the system, on the preloaded corpus.
+The cheapest full pass through the system. The sample streams from Hugging Face
+(`HuggingFaceFW/fineweb-edu`, subset `sample-10BT`), so it needs no preloaded
+table on the cluster.
 
 ```bash
-uv run fineweb-sample --rows 200            # fineweb_edu → fe_examples_fineweb_sample (snapshot; shared table untouched)
+uv run fineweb-sample --rows 200            # FineWeb-Edu (Hugging Face) → fe_examples_fineweb_sample
 uv run fineweb-sql-features                 # char_count, tokens_per_kchar, is_long as SQL computed columns
 uv run fineweb-text-stats                   # pure-Python struct Function → word_count, sentence_count, avg_word_len, type_token_ratio
 uv run fineweb-embed                        # MiniLM 384-d embedding (torch bake on first registration) + nearest-neighbour demo
@@ -316,8 +318,6 @@ with the step name and the sophon release:
   how long does that take, does `job.failure` carry the Python exception text?
 - **Raw job states** — the SDK normalizes to running/finished/failed/cancelled;
   `uv run jobs --all` shows anything that leaks through (`created`, `claim`…).
-- **Remote query limits** — `fineweb-sample --rows 5000` pages 500 at a time; does
-  `.offset()` behave on the shared table?
 - **Worker model-cache persistence** — the caches sit under `/run/lance/work`, the
   sandbox's only writable path (`/tmp` is read-only; see lancedb ENT-3331). Is the
   model re-downloaded per worker

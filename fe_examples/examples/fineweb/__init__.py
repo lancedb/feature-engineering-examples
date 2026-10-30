@@ -1,8 +1,8 @@
 """fineweb-edu text features — the first thing to run against a new cluster.
 
-Samples the preloaded ``fineweb_edu`` table into a prefixed table, then adds
-features three ways: SQL computed columns, a pure-Python struct Function, and a
-model Function (MiniLM embeddings). Nothing here writes to ``fineweb_edu``.
+Streams a sample of FineWeb-Edu from Hugging Face into a prefixed table, then
+adds features three ways: SQL computed columns, a pure-Python struct Function,
+and a model Function (MiniLM embeddings).
 """
 
 from __future__ import annotations
@@ -11,9 +11,12 @@ from fe_examples.core.spec import COMMON_HELP, Example, Step, params_from_signat
 from fe_examples.examples.fineweb import embed, sample, sql_features, text_stats
 
 _HELP = COMMON_HELP | {
-    "rows": "Rows to sample from the shared fineweb_edu table.",
-    "where": "SQL filter applied while sampling (bounds document length).",
-    "page_size": "Rows per page while copying.",
+    "rows": "Rows to sample from FineWeb-Edu.",
+    "hf_dataset": "Hugging Face dataset to stream the sample from.",
+    "hf_subset": "Subset (config) of the dataset.",
+    "min_tokens": "Skip documents shorter than this many tokens.",
+    "max_tokens": "Skip documents longer than this many tokens.",
+    "batch_size": "Rows per write batch.",
     "dim": "Embedding width of the model (0 = the MiniLM default, 384).",
 }
 
@@ -21,12 +24,16 @@ SAMPLE = Step(
     key="fineweb-sample",
     title="Sample fineweb-edu",
     description=(
-        "Copy a bounded sample of the shared `fineweb_edu` table into a prefixed "
-        "table (default `fe_examples_fineweb_sample`). Every later step works on "
-        "the copy; the shared table is never mutated."
+        "Stream a bounded sample of FineWeb-Edu (`HuggingFaceFW/fineweb-edu`, "
+        "subset `sample-10BT`) from Hugging Face into a prefixed table (default "
+        "`fe_examples_fineweb_sample`). Every later step works on that table."
     ),
     run=sample.run,
-    params=params_from_signature(sample.run, help=_HELP, bounds={"rows": (1, None)}),
+    params=params_from_signature(
+        sample.run,
+        help=_HELP,
+        bounds={"rows": (1, None), "min_tokens": (0, None), "batch_size": (1, None)},
+    ),
 )
 
 SQL_FEATURES = Step(
@@ -75,7 +82,7 @@ EXAMPLE = Example(
     name="fineweb",
     title="fineweb-edu text features",
     description=(
-        "Sample the preloaded fineweb-edu corpus, then add features with SQL "
+        "Sample the fineweb-edu corpus from Hugging Face, then add features with SQL "
         "computed columns, a pure-Python struct Function, and MiniLM embeddings.\n\n"
         "Start with **Sample fineweb-edu**, then **SQL computed columns**, then "
         "either Function step."

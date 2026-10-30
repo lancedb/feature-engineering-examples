@@ -24,7 +24,6 @@ DEFAULT_DB_URI = "db://demos"
 DEFAULT_REGION = "us-west-2"
 DEFAULT_TABLE_PREFIX = "fe_examples_"
 DEFAULT_PYTHON_VERSION = "3.12"
-DEFAULT_FINEWEB_SOURCE_TABLE = "fineweb_edu"
 DEFAULT_REGISTER_TIMEOUT_MIN = 30
 DEFAULT_REFRESH_TIMEOUT_MIN = 240
 
@@ -65,9 +64,6 @@ class Config:
     gpu: bool = False
     python_version: str = DEFAULT_PYTHON_VERSION
     hf_token: str | None = None
-    # Read-only shared table the fineweb example samples from. Never prefixed,
-    # never written: a Function binding would freeze its schema for everyone.
-    fineweb_source_table: str = DEFAULT_FINEWEB_SOURCE_TABLE
     register_timeout_min: int = DEFAULT_REGISTER_TIMEOUT_MIN
     refresh_timeout_min: int = DEFAULT_REFRESH_TIMEOUT_MIN
     # What to do when the server refuses a second Function column on a table:
@@ -212,9 +208,6 @@ def load_config(
         gpu=gpu,
         python_version=str(data.get("python_version") or DEFAULT_PYTHON_VERSION),
         hf_token=data.get("hf_token") or None,
-        fineweb_source_table=str(
-            data.get("fineweb_source_table") or DEFAULT_FINEWEB_SOURCE_TABLE
-        ),
         register_timeout_min=int(
             data.get("register_timeout_min") or DEFAULT_REGISTER_TIMEOUT_MIN
         ),
