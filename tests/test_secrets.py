@@ -45,7 +45,8 @@ def test_ensure_secret_reraises_anything_but_a_conflict() -> None:
         ensure_secret(Refusing(), "k", VALUE)
 
 
-def test_secret_exists_reads_the_status_code() -> None:
+def test_secret_exists_on_the_sql_job_path() -> None:
+    """The demos cluster answers Secret calls as SQL jobs (FakeConn mirrors it)."""
     conn = FakeConn()
     assert secret_exists(conn, "k", namespace_path=NS) is False
     ensure_secret(conn, "k", VALUE, namespace_path=NS)
@@ -57,6 +58,48 @@ def test_secret_exists_reads_the_status_code() -> None:
 
     with pytest.raises(Exception, match="503"):
         secret_exists(Down(), "k")
+
+
+def _raising(method: str, exc: Exception) -> FakeConn:
+    conn = FakeConn()
+
+    def boom(*_a, **_k):
+        raise exc
+
+    setattr(conn, method, boom)
+    return conn
+
+
+def test_secret_exists_reads_the_typed_not_found() -> None:
+    from lancedb.remote.errors import HttpError, SecretNotFoundError
+
+    missing = HttpError(
+        "404 Not Found", "req", 404, error_code="not_found", resource_kind="secret"
+    )
+    assert isinstance(missing, SecretNotFoundError)
+    assert secret_exists(_raising("describe_secret", missing), "k") is False
+
+
+def test_a_route_not_found_is_not_a_missing_secret() -> None:
+    """A client/server API mismatch must surface, not read as "run setup"."""
+    route = http_error(404, "Route not found: POST /v1/secret/fe_examples$k/describe")
+    with pytest.raises(Exception, match="Route not found"):
+        secret_exists(_raising("describe_secret", route), "k")
+    with pytest.raises(Exception, match="Route not found"):
+        ensure_secret(_raising("create_secret", route), "k", VALUE)
+
+
+def test_ensure_secret_rotates_on_a_typed_conflict() -> None:
+    from lancedb.remote.errors import HttpError
+
+    conn = FakeConn()
+    conn.secrets[((), "k")] = "old"
+    taken = HttpError(
+        "409 Conflict", "req", 409, error_code="already_exists", resource_kind="secret"
+    )
+    conn.create_secret = lambda *_a, **_k: (_ for _ in ()).throw(taken)
+    assert ensure_secret(conn, "k", VALUE) == "rotated"
+    assert conn.secrets[((), "k")] == VALUE
 
 
 def test_require_secret_names_the_secret_and_the_remedy(cfg) -> None:

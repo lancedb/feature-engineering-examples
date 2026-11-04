@@ -359,19 +359,26 @@ refuse `fineweb_edu`.
 Things this repo is designed to surface; file them to the FE M1 Bug Bash project
 with the step name and the sophon release:
 
-- **Function-name validation disagrees between client and server** — the SDK's
-  `lancedb.functions._FUNCTION_NAME` is `^[A-Za-z_][A-Za-z0-9_.-]*$`, so a
-  dotted name passes client validation, then the server refuses it: *"only
-  alphanumeric characters and underscores are allowed"*. The client regex is
-  stale relative to the server rule. (Hence the move to namespaces.)
+- **Function-name validation disagreed between client and server** — through
+  0.41 the SDK's `_FUNCTION_NAME` admitted `.` and `-`, which the server
+  refuses. Fixed in 0.42 (lancedb#4724). (Hence the move to namespaces.)
 - **`create_namespace(mode="exist_ok")`** — answered `409 Conflict` for an
   existing namespace whatever the mode; on 2026-10-29 it succeeds.
   `core/common.py::ensure_namespace` still treats a conflict as success, for
   servers that predate the fix.
-- **Secret errors carry their cause only in text** — Secret calls raise
-  `HttpError` with `status_code` set (404, …) but no subclass per cause, and a
-  missing *namespace* is reported as `Secret '<ns>$<name>' does not exist`,
-  the same as a missing Secret. `core/secrets.py` branches on the status code.
+- **Secret errors** — 0.42 adds typed errors (`SecretNotFoundError`,
+  `AlreadyExistsError`, …), but on the demos cluster Secret calls run as SQL
+  jobs and fail as `JobFailedError` with the cause only in the message, so
+  `core/secrets.py` still reads that text. A missing *namespace* still reads
+  as a missing Secret (ENT-3370).
+- **Client and cluster must match** — after the 2026-11 redeploy, every
+  Function and Secret call from 0.41.0b17 got `404 Route not found`. A bare
+  404 like that is re-raised, not read as "no Secret".
+- **A Secret stored before the redeploy cannot be read** — on 2026-11-04
+  `describe_secret` on `fe_examples/openai_api_key` (created 2026-10-29) fails
+  with `Secret store integrity error: serde json error: unknown field
+  `kms_envelope``. Re-storing the value is the way out, if `alter_secret` can
+  write over it.
 - **Secret delivery and egress** — `openai-setup` probes both from a worker
   and reports them separately (see the [OpenAI runbook](#openai-optional)).
   First run, 2026-10-29: the Secret was created and `openai_probe@1`
@@ -380,7 +387,9 @@ with the step name and the sophon release:
   version 12"* (`function_refresh_failed`, not retryable). `demo-errors
   --fail-every 0` fails the same way (no Secret, GPU marker), so every
   Function refresh on the cluster was down, not only Secret-bound ones
-  (ENT-3369). Secret delivery and egress are still untested.
+  (ENT-3369). After the fix and the lancedb 0.42 bump, 2026-11-04: **both
+  work** — `ok: key delivered; 140 models listed` in 36 s, every model the
+  steps use included, and `openai_probe@1` was reused by its source digest.
 - **A batch Function returning a struct** — the Decisions and Moderations
   Functions return a `pa.StructArray` from a batch `__call__`; no other
   Function here does, and the cluster has not run one yet.

@@ -1,6 +1,6 @@
 """Named Secrets: store a credential once, bind it to Functions by name.
 
-lancedb 0.41 replaces ``env=`` (stored in the catalog in plaintext) with
+lancedb 0.41+ replaces ``env=`` (stored in the catalog in plaintext) with
 database-scoped Secrets. ``create_secret`` stores a value, a Function is
 registered with ``secrets=[EnvVarSecret(...)]``, and the service puts the value
 in the named environment variable on the worker. No API returns a stored value,
@@ -32,22 +32,31 @@ class MissingSecretError(RuntimeError):
     """A Function needs a Secret the database does not hold."""
 
 
-# Secret calls raise ``lancedb.remote.errors.HttpError`` with no subclass per
-# cause, so the HTTP status is the reliable signal. A 404 cannot say *what* is
-# missing: a missing namespace is reported as "Secret '<ns>$<name>' does not
-# exist" too (checked on the cluster 2026-10-29). ``connect`` creates the
-# example namespace first, which leaves the Secret as the missing thing.
 def _is_missing(exc: Exception) -> bool:
-    return getattr(exc, "status_code", None) == 404
+    """A Secret that is not there.
+
+    lancedb 0.42 raises ``SecretNotFoundError`` when the server says so over
+    HTTP. The demos cluster serves Secret calls as SQL jobs instead, which fail
+    as ``JobFailedError`` with the reason only in the message (checked
+    2026-11-04), so that case is matched by its text. A bare 404 such as
+    ``Route not found`` is neither: it means this client and the server
+    disagree on the API, and is re-raised rather than read as "no Secret".
+    A missing *namespace* reads as a missing Secret too (ENT-3370), which is
+    why ``connect`` creates the example namespace first.
+    """
+    from lancedb.exceptions import JobFailedError
+    from lancedb.remote.errors import SecretNotFoundError
+
+    if isinstance(exc, SecretNotFoundError):
+        return True
+    return isinstance(exc, JobFailedError) and "does not exist" in str(exc)
 
 
 def _is_conflict(exc: Exception) -> bool:
-    """A create that found the name taken.
+    """A create that found the name taken: ``AlreadyExistsError``, or its SQL-job text."""
+    from lancedb.remote.errors import AlreadyExistsError
 
-    Not yet observed for Secrets on the cluster, so the message check that
-    ``ensure_namespace`` uses backs up the 409.
-    """
-    return getattr(exc, "status_code", None) == 409 or _already_exists(exc)
+    return isinstance(exc, AlreadyExistsError) or _already_exists(exc)
 
 
 def secret_label(name: str, namespace_path: list[str] | None = None) -> str:

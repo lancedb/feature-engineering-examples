@@ -195,6 +195,7 @@ def function_version_from(
         else tuple(secret_bindings),
         created_at_millis=1767225600000,  # 2026-01-01T00:00:00Z
         metadata={"artifact_digest": digest},
+        source_digest=digest,
         disabled=False,
     )
 
@@ -508,7 +509,7 @@ class FakeConn:
     ) -> None:
         key = (tuple(namespace_path or ()), name)
         if key in self.secrets:
-            raise http_error(409, f"Secret '{_joined(key)}' already exists")
+            raise sql_job_error(f"Secret '{_joined(key)}' already exists")
         self.secrets[key] = value
 
     def alter_secret(
@@ -516,7 +517,7 @@ class FakeConn:
     ) -> None:
         key = (tuple(namespace_path or ()), name)
         if key not in self.secrets:
-            raise http_error(404, f"Secret '{_joined(key)}' does not exist")
+            raise sql_job_error(f"Secret '{_joined(key)}' does not exist")
         self.secrets[key] = value
 
     def describe_secret(
@@ -526,7 +527,7 @@ class FakeConn:
 
         key = (tuple(namespace_path or ()), name)
         if key not in self.secrets:
-            raise http_error(404, f"Secret '{_joined(key)}' does not exist")
+            raise sql_job_error(f"Secret '{_joined(key)}' does not exist")
         return SecretInfo(name=name, created_at_millis=0, updated_at_millis=0)
 
     def list_secrets(self, *, namespace_path: list[str] | None = None, **_: Any):
@@ -679,6 +680,18 @@ def http_error(status: int, message: str) -> Exception:
         f"Http error: (request_id=req-fake) {status} {reason}: {body}",
         "req-fake",
         status,
+    )
+
+
+def sql_job_error(message: str) -> Exception:
+    """A Secret call's failure as the cluster reports it (lancedb 0.42, seen 2026-11-04).
+
+    Secret calls run as SQL jobs there, so they fail as ``JobFailedError`` with
+    the reason only in the message, not as a typed ``HttpError``.
+    """
+    return JobFailedError(
+        "Job failed: Runtime error: SQL error (request_id=req-fake): code: "
+        f"'Internal error', message: \"Error executing SQL: Execution error: {message}\""
     )
 
 

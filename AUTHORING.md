@@ -116,8 +116,9 @@ friendlier messages for the common ones):
    ```
 
    So any Function relying on hints alone cannot bind to a real table. Use
-   `input_schema=input_schema(nullable_input(...))` — with `output_schema`,
-   since the two must be given together — and return a neutral value for `None`
+   `input_schema=input_schema(nullable_input(...))` (lancedb 0.42 accepts it
+   without `output_schema`; this repo still passes both), or annotate the
+   parameter `Optional[T]`, and return a neutral value for `None`
    (rule 4). `tests/test_types.py` fails the build if any Function declares a
    non-nullable input.
 6. **Type hints or explicit schemas.** Hints cover `bool/int/float/str/bytes/date/list[T]`.
@@ -409,8 +410,9 @@ body reads it as it would any other (`openai.OpenAI()` finds
 `OPENAI_API_KEY` itself). No API returns a stored value, so nothing in this
 repo can log one. The binding is part of the Function version: the same body
 registered without it is a different version, and `find_registered` never
-reuses it. Secret calls raise `HttpError`; branch on `status_code`, not the
-message. `openai-setup` stores the OpenAI key; the OpenAI feature steps bind it (§3c).
+reuses it. Catch the typed errors lancedb 0.42 raises (`SecretNotFoundError`,
+`AlreadyExistsError`); on a cluster that runs Secret calls as SQL jobs they
+arrive as `JobFailedError` instead, and `core/secrets.py` handles both. `openai-setup` stores the OpenAI key; the OpenAI feature steps bind it (§3c).
 
 ## 9. Checklists
 
