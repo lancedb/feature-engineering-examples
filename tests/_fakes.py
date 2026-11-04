@@ -192,6 +192,7 @@ def function_version_from(
         secret_bindings=rr.secret_bindings,
         created_at_millis=1767225600000,  # 2026-01-01T00:00:00Z
         metadata={"artifact_digest": digest},
+        source_digest=digest,
         disabled=False,
     )
 
