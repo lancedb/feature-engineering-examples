@@ -230,3 +230,16 @@ def test_find_registered_survives_a_listing_that_fails_on_iteration(cfg) -> None
             return exploding_listing()
 
     assert find_registered(LazyFailingConn(), ts.build_text_stats_udf(cfg)) is None
+
+
+def test_find_registered_reuses_by_the_source_digest_field(cfg) -> None:
+    """lancedb 0.42 returns the packaged-source digest as its own field."""
+    conn = FakeConn()
+    d = ts.build_text_stats_udf(cfg)
+    fv = function_version_from(d)
+    conn.functions.append(fv.model_copy(update={"metadata": {}}))
+    found = find_registered(conn, d)
+    assert (
+        found is not None
+        and found.source_digest == d.registration_request.artifact.digest
+    )

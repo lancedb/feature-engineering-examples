@@ -122,8 +122,17 @@ def test_video_clips_overrides_bake_in_new_literals(cfg) -> None:
     )
 
 
-def test_video_clips_artifact_runs_as_a_worker_would(cfg) -> None:
+def test_video_clips_artifact_runs_as_a_worker_would(cfg, monkeypatch) -> None:
+    import sys
+    import types
+
     source = _artifact_source(clips.build_video_clips_udf(cfg))
+    # lancedb 0.42 packages a BlobReader annotation as an import of the worker
+    # runtime's own `lance_blob` module, which only exists on a worker.
+    assert "from lance_blob import BlobReader" in source
+    worker_module = types.ModuleType("lance_blob")
+    worker_module.BlobReader = FakeBlobReader  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "lance_blob", worker_module)
     namespace: dict = {}
     exec(compile(source, "<udf>", "exec"), namespace)
     assert namespace["video_clips"](None) == []

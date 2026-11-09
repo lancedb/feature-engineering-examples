@@ -116,8 +116,9 @@ friendlier messages for the common ones):
    ```
 
    So any Function relying on hints alone cannot bind to a real table. Use
-   `input_schema=input_schema(nullable_input(...))` — with `output_schema`,
-   since the two must be given together — and return a neutral value for `None`
+   `input_schema=input_schema(nullable_input(...))` (lancedb 0.42 accepts it
+   without `output_schema`; this repo still passes both), or annotate the
+   parameter `Optional[T]`, and return a neutral value for `None`
    (rule 4). `tests/test_types.py` fails the build if any Function declares a
    non-nullable input.
 6. **Type hints or explicit schemas.** Hints cover `bool/int/float/str/bytes/date/list[T]`.

@@ -214,11 +214,14 @@ _SOURCE_DIGEST_KEYS = ("artifact_digest", "source_digest", "digest")
 def function_source_digest(fv: Any) -> str | None:
     """The packaged-source digest of a catalog version, or ``None``.
 
-    0.41 replaced ``FunctionVersion.artifact`` with an OCI ``image`` whose
-    manifest digest covers the built environment rather than the source, so on
-    such a catalog there is nothing to compare and this returns ``None``. Some
-    servers echo the source digest back in ``metadata``.
+    lancedb 0.42 returns it as ``FunctionVersion.source_digest`` (ENT-3328).
+    0.41 had nothing to compare: it replaced ``FunctionVersion.artifact`` with
+    an OCI ``image`` whose manifest digest covers the built environment rather
+    than the source. Some servers echo the digest back in ``metadata``.
     """
+    source_digest = getattr(fv, "source_digest", None)
+    if source_digest:
+        return str(source_digest)
     artifact = getattr(fv, "artifact", None)
     digest = getattr(artifact, "digest", None)
     if digest:
@@ -237,12 +240,11 @@ def find_registered(
     """The catalog version whose name + source digest + runtime match ``udf_def``.
 
     Reuse needs the digest of the *packaged source*, which is the only thing a
-    client can recompute. lancedb 0.41 replaced ``FunctionVersion.artifact``
-    with an OCI ``image`` whose manifest digest covers the built environment
-    instead, so on such a catalog there is usually nothing to compare and this
-    returns ``None``. That is deliberate: registering again is correct (the
-    server is content-addressed and reuses the baked environment), whereas
-    matching on name alone would silently reuse a stale body whenever a
+    client can recompute; lancedb 0.42 returns it as ``source_digest`` (see
+    :func:`function_source_digest`). Where a catalog does not, this returns
+    ``None``. That is deliberate: registering again is correct (the server is
+    content-addressed and reuses the baked environment), whereas matching on
+    name alone would silently reuse a stale body whenever a
     ``globals_override`` changed a constant without changing the signature.
     """
     rr = udf_def.registration_request

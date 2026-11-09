@@ -17,6 +17,7 @@ _NOISY_LOGGERS = (
     "lancedb",
     "lance",
     "httpx",
+    "httpx2",  # huggingface_hub >= 1.0 logs every request through it
     "httpcore",
     "urllib3",
     "huggingface_hub",
