@@ -20,7 +20,13 @@ from fe_examples.core.secrets import (
     secret_label,
 )
 from fe_examples.examples.openai_api.probe import build_openai_probe_udf
-from tests._fakes import FakeConn, FakeTable, fake_config, http_error
+from tests._fakes import (
+    FakeConn,
+    FakeTable,
+    entry_with_runtime,
+    fake_config,
+    http_error,
+)
 
 T = timedelta(minutes=1)
 NS = ["fe_examples"]
@@ -151,20 +157,27 @@ def test_a_version_without_the_secret_is_not_reused(cfg) -> None:
     """Same source, no binding: same digest, but no key on the worker."""
     conn = _conn_with_key(cfg)
     udf_def = build_openai_probe_udf(cfg)
-    bare = ensure_function(conn, udf_def, timeout=T, namespace_path=NS)
-    assert bare.secret_bindings == ()
     secrets = [openai_secret(cfg)]
+    bare = entry_with_runtime(udf_def, version="1")
+    conn.list_functions = lambda **_: [bare]
     assert find_registered(conn, udf_def, namespace_path=NS, secrets=secrets) is None
-    bound = ensure_function(
-        conn, udf_def, timeout=T, namespace_path=NS, secrets=secrets
-    )
-    assert bound.version != bare.version and bound.secret_bindings
-    again = ensure_function(
-        conn, udf_def, timeout=T, namespace_path=NS, secrets=secrets
-    )
-    assert again.version == bound.version and len(conn.registered) == 2
+    bound = entry_with_runtime(udf_def, secrets=secrets, version="2")
+    conn.list_functions = lambda **_: [bare, bound]
+    found = find_registered(conn, udf_def, namespace_path=NS, secrets=secrets)
+    assert found is bound
     # ... and the bound version is not mistaken for the bare one either.
-    assert find_registered(conn, udf_def, namespace_path=NS).version == bare.version
+    assert find_registered(conn, udf_def, namespace_path=NS) is bare
+
+
+def test_registration_with_and_without_the_secret_are_two_versions(cfg) -> None:
+    conn = _conn_with_key(cfg)
+    udf_def = build_openai_probe_udf(cfg)
+    bare = ensure_function(conn, udf_def, timeout=T, namespace_path=NS)
+    bound = ensure_function(
+        conn, udf_def, timeout=T, namespace_path=NS, secrets=[openai_secret(cfg)]
+    )
+    assert bare.secret_bindings == () and bound.secret_bindings
+    assert bound.version != bare.version
 
 
 def test_registration_fails_when_the_secret_is_missing(cfg) -> None:

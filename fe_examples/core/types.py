@@ -1,6 +1,6 @@
 """Arrow schema builders for Function inputs and outputs.
 
-The ``@udf`` decorator infers simple types from annotations (``str``, ``int``,
+The ``@function`` decorator (``@udf`` before 0.42) infers simple types from annotations (``str``, ``int``,
 ``float``, ``bytes``, ``list[float]``…) but anything richer — a fixed-size
 vector, a struct that expands into sibling columns, a nullable input — needs an
 explicit ``input_schema`` + ``output_schema`` pair. These helpers build them
@@ -152,7 +152,7 @@ def decision_struct(questions_json: str) -> pa.Schema:
 
 
 def output_kind(udf_def: Any) -> str:
-    """``"scalar"`` or ``"named_struct"`` from a ``UdfDefinition``."""
+    """``"scalar"`` or ``"named_struct"`` from a ``FunctionDefinition``."""
     return str(udf_def.registration_request.signature.output.kind)
 
 

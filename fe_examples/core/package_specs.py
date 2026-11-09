@@ -31,7 +31,7 @@ _DEFAULT_PINS: dict[str, str] = {
     "langchain-text-splitters": "langchain-text-splitters==1.1.3",
     "av": "av==19.0.2",
     # Includes `client.decisions`, which the Decisions Functions call.
-    "openai": "openai==3.40.0",
+    "openai": "openai==3.46.0",
 }
 
 

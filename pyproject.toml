@@ -9,7 +9,7 @@ dependencies = [
     # 0.41 adds class Functions with initialization fields, `code=` module
     # bundles, Secrets, auto-refresh, table.function_errors(), and a Function in
     # a view's FROM position (1 row -> N rows).
-    "lancedb>=0.42.0b2",
+    "lancedb>=0.42.0b9",
     "pyarrow>=25",
     "numpy",
     "click>=8.1",
@@ -37,7 +37,7 @@ search = [
 ]
 # Only for `openai-embed --query-text`, which embeds the query on this machine.
 # The OpenAI Functions themselves get the SDK on the worker (package_specs.py).
-openai = ["openai>=3.40"]
+openai = ["openai>=3.46"]
 
 [project.scripts]
 # Per-step CLIs are generated from each example's spec (fe_examples/examples/
@@ -101,7 +101,7 @@ lancedb = { index = "fury" }
 dev = [
     # Real exception classes for the OpenAI Function tests; the same pin the
     # workers get (core/package_specs.py). Not needed to run anything.
-    "openai==3.40.0",
+    "openai==3.46.0",
     "pre-commit>=4.7.0",
     "pytest>=9.1.0",
     "pytest-cov>=7.1.0",

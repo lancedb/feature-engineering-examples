@@ -19,7 +19,13 @@ from fe_examples.core.types import input_schema, nullable_input, vector
 from fe_examples.examples import _shared
 from fe_examples.examples._shared import minilm
 from fe_examples.examples.fineweb import text_stats as ts
-from tests._fakes import FakeConn, FakeJob, fake_config, function_version_from
+from tests._fakes import (
+    FakeConn,
+    FakeJob,
+    entry_with_runtime,
+    fake_config,
+    function_version_from,
+)
 
 
 def test_package_udf_names_versions_and_env(cfg) -> None:
@@ -110,24 +116,38 @@ def test_rejects_unpackageable_shapes(cfg) -> None:
         package_udf(make(), cfg=cfg, name="c")
 
 
-def test_ensure_function_registers_then_reuses(cfg) -> None:
+def test_ensure_function_registers_again_and_gets_the_same_version(cfg) -> None:
+    """0.41+ catalogs report no runtime, so nothing is reused client-side.
+
+    The server is content-addressed: identical content returns the same version.
+    """
     conn = FakeConn()
     d = ts.build_text_stats_udf(cfg)
     fv = ensure_function(conn, d, timeout=timedelta(minutes=1))
     assert fv.name == "text_stats" and len(conn.registered) == 1
     again = ensure_function(conn, d, timeout=timedelta(minutes=1))
-    assert again == fv and len(conn.registered) == 1  # reused via list_functions
-    forced = ensure_function(conn, d, timeout=timedelta(minutes=1), reuse=False)
-    assert forced == fv and len(conn.registered) == 2
+    assert again == fv and len(conn.registered) == 2
+
+
+def test_ensure_function_reuses_a_version_with_a_comparable_runtime(cfg) -> None:
+    conn = FakeConn()
+    d = ts.build_text_stats_udf(cfg)
+    entry = entry_with_runtime(d, version="7")
+    conn.list_functions = lambda **_: [entry]
+    assert ensure_function(conn, d, timeout=timedelta(minutes=1)) is entry
+    assert conn.registered == []
+    ensure_function(conn, d, timeout=timedelta(minutes=1), reuse=False)
+    assert len(conn.registered) == 1
 
 
 def test_find_registered_ignores_other_digests(cfg) -> None:
-    conn = FakeConn()
     a = ts.build_text_stats_udf(cfg)
-    other = function_version_from(minilm.build_minilm_udf(cfg))
-    conn.functions.append(other)
+    other = entry_with_runtime(minilm.build_minilm_udf(cfg))
+    other.name = a.registration_request.name
+    conn = FakeConn()
+    conn.list_functions = lambda **_: [other]
     assert find_registered(conn, a) is None
-    conn.functions.append(function_version_from(a))
+    conn.list_functions = lambda **_: [other, entry_with_runtime(a)]
     assert find_registered(conn, a) is not None
 
 
@@ -232,14 +252,30 @@ def test_find_registered_survives_a_listing_that_fails_on_iteration(cfg) -> None
     assert find_registered(LazyFailingConn(), ts.build_text_stats_udf(cfg)) is None
 
 
-def test_find_registered_reuses_by_the_source_digest_field(cfg) -> None:
-    """lancedb 0.42 returns the packaged-source digest as its own field."""
-    conn = FakeConn()
-    d = ts.build_text_stats_udf(cfg)
-    fv = function_version_from(d)
-    conn.functions.append(fv.model_copy(update={"metadata": {}}))
-    found = find_registered(conn, d)
+def test_find_registered_never_reuses_an_unverifiable_environment(
+    cfg, monkeypatch
+) -> None:
+    """A pin bump keeps the source digest; reusing on it would run the old env.
+
+    lancedb 0.42 returns ``source_digest`` but no runtime, so a matching digest
+    alone is not enough.
+    """
+    from fe_examples.examples.openai_api.probe import build_openai_probe_udf
+
+    old = build_openai_probe_udf(cfg)
+    monkeypatch.setenv("OPENAI_PACKAGE_SPEC", "openai==9.9.9")
+    new = build_openai_probe_udf(cfg)
     assert (
-        found is not None
-        and found.source_digest == d.registration_request.artifact.digest
+        old.registration_request.artifact.digest
+        == new.registration_request.artifact.digest
     )
+    assert old.registration_request.runtime != new.registration_request.runtime
+
+    conn = FakeConn()
+    fv = function_version_from(old)  # a real 0.42 FunctionVersion: no runtime
+    assert fv.source_digest == old.registration_request.artifact.digest
+    conn.list_functions = lambda **_: [fv]
+    assert find_registered(conn, old) is None
+    conn.list_functions = lambda **_: [entry_with_runtime(old)]
+    assert find_registered(conn, old) is not None
+    assert find_registered(conn, new) is None  # same source, other packages

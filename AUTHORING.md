@@ -39,7 +39,7 @@ Both are incremental and safe to re-run.
 
 ## 3. The Function recipe
 
-FEv2 ships a Function as **source text**. `lancedb.functions.udf` reads the
+FEv2 ships a Function as **source text**. `lancedb.function` (`udf` before 0.42) reads the
 function's source, re-emits imports of installed modules, inlines referenced
 module globals that are literals, and rejects everything else. That gives one
 shape every Function in this repo follows:
@@ -86,11 +86,11 @@ Rules (the packager raises at build time if you break them; `package_udf` adds
 friendlier messages for the common ones):
 
 1. **Module-level `def` or `class`.** No closures, lambdas, `functools.partial`,
-   decorators other than `@udf`, `*args`/`**kwargs`, or parameter defaults on the
+   decorators other than `@function`, `*args`/`**kwargs`, or parameter defaults on the
    callable. A nested class is rejected — it would capture its enclosing scope.
 2. **Everything inside the body.** Imports and helper functions live in the body.
    Modules from this package are not installed on the worker.
-   *(0.41's `udf(code=[module, ...])` ships real modules with the Function.
+   *(`function(code=[module, ...])`, new in 0.41, ships real modules with the Function.
    Unused here so far; see §7.)*
 3. **Module globals are literals or `None`.** `MODEL_ID = "..."`, `DIM = 384`.
    A dict, list, or loaded model at module scope is rejected. `globals_override`
@@ -380,7 +380,7 @@ unverified. Each would simplify code this repo currently works around:
 
 | Capability | What it replaces here |
 |---|---|
-| `udf(code=[module, ...])` | helpers copied into every Function body (rule 2) |
+| `function(code=[module, ...])` | helpers copied into every Function body (rule 2) |
 | `table.fetch_blobs` / `fetch_blob_files` | reading a Blob V2 column back on the *client* (the video example only streams it worker-side) |
 | `table.function_errors(...)` | reading `job.failure` after a whole job fails |
 | `add_columns(..., auto_refresh_enabled=)` | re-running a step to pick up new rows |

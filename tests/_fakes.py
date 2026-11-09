@@ -1,7 +1,7 @@
 """In-memory stand-ins for the remote LanceDB connection, tables, jobs, and catalog.
 
 The real ``lancedb`` package is installed and used for everything that works
-offline: ``lancedb.functions.udf`` packaging, ``col``, ``FunctionVersion``
+offline: ``lancedb.function`` packaging, ``col``, ``FunctionVersion``
 binding/``rename``, ``RefreshColumnResult``, the exception types. Only the
 network boundary is faked here, and the fakes record every call so tests can
 assert on what a step asked the server to do.
@@ -169,7 +169,7 @@ def function_version_from(
     namespace_path: tuple[str, ...] = (),
     secret_bindings: tuple[Any, ...] | None = None,
 ) -> FunctionVersion:
-    """A real ``FunctionVersion`` for a packaged ``UdfDefinition`` (what the server returns).
+    """A real ``FunctionVersion`` for a packaged ``FunctionDefinition`` (what the server returns).
 
     0.41 shape: versions are monotonic integers, the environment is an OCI
     ``image`` rather than an ``artifact`` + ``runtime`` pair, and the packaged
@@ -668,6 +668,29 @@ class FakeConn:
         job.cancel()
         self.cancelled.append(job_id)
         return True
+
+
+def entry_with_runtime(
+    udf_def: Any, *, runtime: Any = None, secrets: Any = None, version: str = "1"
+) -> Any:
+    """A catalog entry that reports its runtime, which no 0.41+ server does.
+
+    The only shape ``find_registered`` can match: source digest, runtime and
+    Secret bindings all comparable. ``runtime`` defaults to the definition's own.
+    """
+    from types import SimpleNamespace
+
+    rr = udf_def.registration_request
+    return SimpleNamespace(
+        name=rr.name,
+        version=version,
+        namespace_path=(),
+        source_digest=rr.artifact.digest,
+        runtime=rr.runtime if runtime is None else runtime,
+        secret_bindings=tuple(udf_def.bind_secrets(secrets).secret_bindings)
+        if secrets
+        else (),
+    )
 
 
 def http_error(status: int, message: str) -> Exception:

@@ -130,7 +130,7 @@ cp config-example.yaml config.yaml   # gitignored
 | `lancedb_region` | `us-west-2` | Region |
 | `db_uri` | `db://demos` | Database. `--db-uri` overrides per command |
 | `table_prefix` | `fe_examples_` | Prefix for every table the examples create. Functions keep a bare name and live in the `fe_examples` catalog **namespace** (a name may hold only alphanumerics and underscores) |
-| `gpu` | `false` | Register model Functions with `@udf(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
+| `gpu` | `false` | Register model Functions with `@function(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
 | `python_version` | `"3.12"` | Worker Python. Must be explicit: the SDK defaults to the *client's* version |
 | `hf_token` | — | Forwarded only to Functions that ask for it; stored in the catalog as an env var |
 | `register_timeout_min` / `refresh_timeout_min` | 30 / 240 | Job timeouts |
@@ -143,11 +143,11 @@ steps) `--gpu/--no-gpu`.
 
 | Geneva v1 | Feature Engineering V2 (this repo, lancedb 0.41) |
 |---|---|
-| `@geneva.udf(data_type=, num_cpus=, num_gpus=, memory=, version=uuid4, manifest=)` | `@udf(pip=, conda=, env=, python_version=, gpu: bool, code=)`; versions are content-addressed |
+| `@geneva.udf(data_type=, num_cpus=, num_gpus=, memory=, version=uuid4, manifest=)` | `@function(pip=, conda=, env=, python_version=, gpu: bool, code=)` (`@udf` before 0.42); versions are content-addressed |
 | Scalar, batch (`pa.Array`), and stateful class UDFs; cloudpickled | Same three shapes, shipped as **source text** rather than pickles. Every model Function here is now a **class** with a batch `__call__`. No closures, lambdas or nested definitions |
 | `setup()` loads the model once | `__init__` takes the checkpoint, and a lazy `_load()` fetches it once per instance; `close()` releases it |
 | Factory `build_*_udf(model_id=...)` closes over args | **Initialization fields**: annotated `__init__` parameters are per-binding constants, so `--model-id` no longer forks a Function version. `globals_override` is now only for values that change the *output schema* (a vector width) |
-| Helpers in `_shared/` imported by the UDF | `udf(code=[module, ...])` ships modules with the Function. (This repo still keeps helpers inside the body) |
+| Helpers in `_shared/` imported by the UDF | `function(code=[module, ...])` ships modules with the Function. (This repo still keeps helpers inside the body) |
 | `field_metadata=`, `large_binary`, numpy returns | `binary` or `large_binary`; **no output metadata**; return Python lists. A `bytes` input is materialized into the row (~133 MB budget); a `BlobReader` parameter streams a Blob V2 field instead — the video chunker takes one |
 | `input_columns=[...]` | `fn(param=col("column"))`, keyword-only, bare `col()` only |
 | `table.add_columns({c: udf}); table.backfill(c, concurrency=, task_size=, ...)` | `add_columns(...)` then `refresh_column_async(c).wait()`, or `auto_refresh_enabled=`/`auto_refresh_interval_seconds=`; resources are the platform's |
@@ -344,7 +344,7 @@ refuse `fineweb_edu`.
 
 | Symptom | Cause / fix |
 |---|---|
-| `@udf cannot package functions that capture closure values` | The Function is defined inside another function or references a non-literal global. Make it module-level; move state to `_X = None` + `global` |
+| `@function cannot package functions that capture closure values` (`@udf` before 0.42) | The Function is defined inside another function or references a non-literal global. Make it module-level; move state to `_X = None` + `global` |
 | `Function source references module ... that does not import` | The body calls a helper from this package. Inline it |
 | `... not supported on a table with registered Function bindings` | You tried to add/drop/alter a column after a Function column. Declare SQL first, or `--reset` / new `--table-name` |
 | `Function input 'x' is computed; computed-on-computed ...` | Function input is a SQL/Function column. Snapshot into a plain table first |
@@ -369,10 +369,11 @@ with the step name and the sophon release:
   `core/common.py::ensure_namespace` still treats a conflict as success, for
   servers that predate the fix.
 - **Secret errors** — 0.42 adds typed errors (`SecretNotFoundError`,
-  `AlreadyExistsError`, …), but on the demos cluster Secret calls run as SQL
-  jobs and fail as `JobFailedError` with the cause only in the message, so
-  `core/secrets.py` still reads that text. A missing *namespace* still reads
-  as a missing Secret (ENT-3370).
+  `AlreadyExistsError`, …). With 0.42.0b2 the demos cluster still answered
+  Secret calls as SQL jobs that fail as `JobFailedError`, cause only in the
+  message; with 0.42.0b9 (2026-11-09) a missing Secret is a typed
+  `SecretNotFoundError`. `core/secrets.py` handles both. A missing
+  *namespace* still reads as a missing Secret (ENT-3370).
 - **Client and cluster must match** — after the 2026-11 redeploy, every
   Function and Secret call from 0.41.0b17 got `404 Route not found`. A bare
   404 like that is re-raised, not read as "no Secret".
@@ -391,7 +392,13 @@ with the step name and the sophon release:
   Function refresh on the cluster was down, not only Secret-bound ones
   (ENT-3369). After the fix and the lancedb 0.42 bump, 2026-11-04: **both
   work** — `ok: key delivered; 140 models listed` in 36 s, every model the
-  steps use included, and `openai_probe@1` was reused by its source digest.
+  steps use included.
+- **`source_digest` does not cover the environment** — 0.42 returns the
+  packaged-source digest but nothing about the runtime (pip/conda packages,
+  env, GPU), so a pin bump leaves the digest unchanged. Reusing on the digest
+  would keep running the old environment, so `find_registered` reuses only a
+  version that reports a comparable runtime, which no 0.41+ catalog does:
+  every run registers, and the server hands back the existing version.
 - **A batch Function returning a struct** — the Decisions and Moderations
   Functions return a `pa.StructArray` from a batch `__call__`; no other
   Function here does, and the cluster has not run one yet.

@@ -107,10 +107,13 @@ def test_scalar_function_column_flow(cfg) -> None:
         refresh_timeout=T,
         poll_s=0,
     )
+    # Registered again (0.41+ catalogs report no runtime to match on), and the
+    # content-addressed server hands back the version the column is bound to.
     assert (
         not out2.declared
         and len(table.added_columns) == 1
-        and len(conn.registered) == 1
+        and len(conn.registered) == 2
+        and out2.function.version == out.function.version
     )
 
 

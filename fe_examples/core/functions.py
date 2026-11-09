@@ -1,6 +1,6 @@
 """Package plain Python functions as Functions and register them once.
 
-Feature Engineering V2 ships a Function as *source text*: ``lancedb.functions.udf``
+Feature Engineering V2 ships a Function as *source text*: ``lancedb.function``
 reads the function's source, re-emits module-level imports, inlines referenced
 module globals that are literals, and rejects everything else (closures,
 classes, decorators, defaults, helpers defined in this package). Every example
@@ -131,7 +131,7 @@ def package_udf(
     needs_hf_token: bool = False,
     globals_override: Mapping[str, object] | None = None,
 ):
-    """Apply ``lancedb.functions.udf`` to a module-level function or class.
+    """Apply ``lancedb.function`` (``udf`` before 0.42) to a module-level function or class.
 
     A **class** is the stateful form: ``__init__`` runs once per remote
     instance (load the model there), ``__call__`` runs per row or per batch,
@@ -147,7 +147,7 @@ def package_udf(
     them so local calls keep the defaults. Override values must be literals
     (``None``/bool/int/float/str/bytes/tuple) — the same rule the packager applies.
     """
-    from lancedb.functions import udf
+    from lancedb.functions import function as lancedb_function
 
     _check_packageable(target)
     module = sys.modules[target.__module__]
@@ -166,7 +166,7 @@ def package_udf(
     try:
         for key, value in overrides.items():
             setattr(module, key, value)
-        return udf(
+        return lancedb_function(
             target,
             name=cfg.function(name),
             input_schema=input_schema,
@@ -244,13 +244,15 @@ def find_registered(
 ) -> Any | None:
     """The catalog version whose name + source digest + runtime + Secrets match.
 
-    Reuse needs the digest of the *packaged source*, which is the only thing a
-    client can recompute; lancedb 0.42 returns it as ``source_digest`` (see
-    :func:`function_source_digest`). Where a catalog does not, this returns
-    ``None``. That is deliberate: registering again is correct (the server is
-    content-addressed and reuses the baked environment), whereas matching on
-    name alone would silently reuse a stale body whenever a
-    ``globals_override`` changed a constant without changing the signature.
+    A match needs the digest of the *packaged source* and the *runtime* (pip or
+    conda packages, env, Python, GPU), because either one changes what runs.
+    lancedb 0.42 returns ``source_digest`` (see :func:`function_source_digest`)
+    but nothing about the runtime: its ``image`` digest covers the built
+    environment and cannot be recomputed here. Matching on the source alone
+    would keep running an old environment after a pin bump, so a version that
+    reports no runtime is never reused, and this returns ``None``. That costs a
+    registration per run, which is correct: the server is content-addressed
+    and returns the existing version for identical content.
 
     The Secret bindings are compared too. They are not part of the source, so
     the same body registered without its Secret has the same digest — and
@@ -269,8 +271,8 @@ def find_registered(
             if function_source_digest(fv) != rr.artifact.digest:
                 continue
             runtime = getattr(fv, "runtime", None)
-            if runtime is not None and runtime != rr.runtime:
-                continue
+            if runtime is None or runtime != rr.runtime:
+                continue  # an unverifiable environment is not a match
             if tuple(getattr(fv, "secret_bindings", None) or ()) != bindings:
                 continue
             return fv

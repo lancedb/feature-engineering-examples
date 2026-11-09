@@ -25,7 +25,7 @@ FROM [ns.]table [, function(args) AS alias | , UNNEST(column) AS alias]
 ```
 
 That is the chunker primitive, and it needs no new decorator: the chunker is an
-ordinary `@udf` with a `list<struct>` output, registered the same way as every
+ordinary `@function` with a `list<struct>` output, registered the same way as every
 other Function here. Two things follow.
 
 - **The result is an ordinary table** — it appears in `table_names` and accepts
