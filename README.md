@@ -385,7 +385,6 @@ refuse `fineweb_edu`.
 | `StaleFunctionBinding: … is bound to openai_…@1, but this step built …@2` | The Function changed (source or pin). Re-run the OpenAI step with `--reset` |
 | `ProbeFailedError: the OpenAI probe did not pass` | See the `status` table in the [OpenAI runbook](#openai-optional). The Secret is stored; fix the cause and re-run `openai-setup` |
 | `404 Route not found` on a Function or Secret call | The client is older than the cluster's API. `uv sync` to lancedb 0.42 or later |
-| `Secret store integrity error: … unknown field 'kms_envelope'` | A Secret stored before a cluster redeploy. Drop it (`conn.drop_secret("openai_api_key", namespace_path=["fe_examples"])`), then `OPENAI_API_KEY=sk-... uv run openai-setup` |
 
 ## Bug-bash notes
 
@@ -410,11 +409,6 @@ error payload instead of a release:
 - **Client and cluster must match** — after the 2026-11 redeploy, every
   Function and Secret call from 0.41.0b17 got `404 Route not found`. A bare
   404 like that is re-raised, not read as "no Secret".
-- **A Secret stored before the redeploy cannot be read** — on 2026-11-04
-  `describe_secret` on `fe_examples/openai_api_key` (created 2026-10-29) fails
-  with `Secret store integrity error: serde json error: unknown field
-  `kms_envelope``. Re-storing the value is the way out, if `alter_secret` can
-  write over it.
 - **Secret delivery and egress** — `openai-setup` probes both from a worker
   and reports them separately (see the [OpenAI runbook](#openai-optional)).
   First run, 2026-10-29: the Secret was created and `openai_probe@1`
