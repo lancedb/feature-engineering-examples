@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import math
+import time
 from types import SimpleNamespace
 
 import httpx2
@@ -646,7 +647,7 @@ def test_decisions_request_parameter_error_fails_the_job() -> None:
 def test_decisions_whole_batch_rejected_fails_the_job() -> None:
     bad = _error(openai.BadRequestError, 400, "invalid_value", param="input")
     fn = _product_fn({"a": bad, "b": bad})
-    with pytest.raises(RuntimeError, match="rejected all 2 rows"):
+    with pytest.raises(RuntimeError, match="rejected 2 rows in a row"):
         fn(pa.array(["a", "b", None]))  # the NULL row is not counted as sent
 
 
@@ -668,14 +669,14 @@ def test_embedding_whole_batch_rejected_fails_the_job(monkeypatch) -> None:
     monkeypatch.setattr(embedding, "DIM", 2)
     fn = embedding.openai_embedding()
     fn._client = _Embeddings(reject={"x", "y"})
-    with pytest.raises(RuntimeError, match="rejected all 2 rows"):
+    with pytest.raises(RuntimeError, match="rejected 2 rows in a row"):
         fn(pa.array(["x", "y"]))
 
 
 def test_moderation_whole_batch_rejected_fails_the_job() -> None:
     fn = moderation.openai_moderation()
     fn._client = _Moderations(reject={"x", "y"})
-    with pytest.raises(RuntimeError, match="rejected all 2 rows"):
+    with pytest.raises(RuntimeError, match="rejected 2 rows in a row"):
         fn(pa.array(["x", "y"]))
 
 
@@ -730,8 +731,15 @@ def test_a_failed_decision_cancels_the_queued_requests() -> None:
     texts = [f"row {i}" for i in range(10)]
     by_text = {t: _decision(PRODUCT_ANSWERS) for t in texts}
     by_text["row 0"] = _error(openai.AuthenticationError, 401)
+
+    class Slow(_Decisions):
+        def create(self, **kwargs):
+            if kwargs["input"] != "row 0":
+                time.sleep(0.2)  # still in flight when the cancel lands
+            return super().create(**kwargs)
+
     fn = decisions.openai_decisions(max_concurrency=1)
-    fn._client = _Decisions(by_text)
+    fn._client = Slow(by_text)
     with pytest.raises(RuntimeError, match="openai-setup"):
         fn(pa.array(texts))
     assert len(fn._client.calls) <= 2  # the failing call, and at most one in flight
@@ -784,3 +792,85 @@ def test_embed_step_lets_a_failed_search_propagate(monkeypatch, cfg) -> None:
     monkeypatch.setattr(embed_step, "similarity_demo", failing_search)
     with pytest.raises(ValueError, match="256 dims"):
         embed_step.run(cfg)
+
+
+# --- fixes from the second correctness pass ---------------------------------------
+
+
+def test_stale_binding_names_reset_for_the_openai_steps(monkeypatch, cfg) -> None:
+    from fe_examples.core.refresh import StaleFunctionBinding, _check_binding_is_current
+    from fe_examples.examples.openai_api import moderate as moderate_step
+    from tests.test_refresh import _Fn, _schema_with_binding, _Tbl
+
+    table = _Tbl(_schema_with_binding("mod_flagged", "openai_moderation", "1"))
+    with pytest.raises(StaleFunctionBinding, match="with --reset"):
+        _check_binding_is_current(
+            table,
+            ["mod_flagged"],
+            _Fn("openai_moderation", "2"),
+            "t",
+            common.STALE_REMEDY,
+        )
+    seen: dict = {}
+
+    def capture(**kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop after the call")
+
+    conn = FakeConn(
+        {
+            "fe_examples_fineweb_sample": FakeTable(
+                "fe_examples_fineweb_sample", [{"id": "d0", "text": "x", "score": 3.0}]
+            )
+        }
+    )
+    conn.secrets[(("fe_examples",), "openai_api_key")] = "sk-test"
+    monkeypatch.setattr(moderate_step, "connect", lambda _cfg: conn)
+    monkeypatch.setattr(moderate_step, "add_function_column", capture)
+    with pytest.raises(RuntimeError, match="stop after the call"):
+        moderate_step.run(cfg)
+    assert seen["stale_remedy"] == common.STALE_REMEDY
+
+
+def test_rejections_are_counted_across_one_row_batches() -> None:
+    bad = _error(openai.BadRequestError, 400, param="input")
+    fn = _product_fn({"a": bad, "b": bad, "ok": _decision(PRODUCT_ANSWERS)})
+    (first,) = _rows(fn(pa.array(["a"])))
+    assert first["status"] == "rejected"
+    fn(pa.array(["ok"]))  # a success resets the streak
+    (again,) = _rows(fn(pa.array(["a"])))
+    assert again["status"] == "rejected"
+    with pytest.raises(RuntimeError, match="rejected 2 rows in a row"):
+        fn(pa.array(["b"]))
+
+
+def test_estimate_cost_sets_an_explicit_limit() -> None:
+    table = _products(7)
+    queries: list = []
+    search = table.search
+    table.search = lambda *a, **k: queries.append(search(*a, **k)) or queries[-1]
+    common.estimate_cost(
+        table,
+        text_column="description",
+        output_column="x",
+        model="gpt-6-luna",
+        max_chars=100,
+    )
+    assert queries[0]._limit == 7
+
+
+def test_ensure_snapshot_warns_when_rows_differ_from_the_copy(cfg, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="fe_examples")
+    conn = FakeConn({"fe_examples_products": _products()})
+    args = dict(
+        source_table="products",
+        table_name="openai_products",
+        columns=common.PRODUCT_COLUMNS,
+        input_column="description",
+        reset=False,
+    )
+    common.ensure_snapshot(conn, cfg, rows=3, **args)
+    common.ensure_snapshot(conn, cfg, rows=3, **args)
+    assert "applies only when the copy is made" not in caplog.text
+    common.ensure_snapshot(conn, cfg, rows=5, **args)
+    assert "holds 3 rows; --rows 5 applies only when the copy is made" in caplog.text

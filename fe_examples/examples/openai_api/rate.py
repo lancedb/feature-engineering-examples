@@ -19,6 +19,7 @@ from fe_examples.core.refresh import add_function_column
 from fe_examples.core.types import decision_struct
 from fe_examples.examples.openai_api.common import (
     FINEWEB_COLUMNS,
+    STALE_REMEDY,
     ensure_snapshot,
     estimate_cost,
     openai_secrets,
@@ -83,6 +84,7 @@ def run(
         inputs={"text": input_column},
         output={f: f for f in FIELDS},
         secrets=secrets,
+        stale_remedy=STALE_REMEDY,
         register_timeout=timedelta(minutes=register_timeout_min),
         refresh_timeout=timedelta(minutes=refresh_timeout_min),
         poll_s=poll_s,

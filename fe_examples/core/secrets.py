@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from fe_examples.core.common import _already_exists
 from fe_examples.core.config import Config
 
 logger = logging.getLogger(__name__)
@@ -52,16 +53,8 @@ def _is_missing(exc: Exception) -> bool:
 
 
 def _is_conflict(exc: Exception) -> bool:
-    """A create that found the name taken: ``AlreadyExistsError``, a 409, or its SQL-job text.
-
-    Narrower than "conflict" anywhere in the message: a SQL commit conflict is
-    not a taken name, and rotating on one would hide the real error.
-    """
-    from lancedb.remote.errors import AlreadyExistsError
-
-    if isinstance(exc, AlreadyExistsError) or getattr(exc, "status_code", None) == 409:
-        return True
-    return "already exists" in str(exc).lower()
+    """A create that found the name taken; a SQL commit conflict is not one."""
+    return _already_exists(exc)
 
 
 def secret_label(name: str, namespace_path: list[str] | None = None) -> str:

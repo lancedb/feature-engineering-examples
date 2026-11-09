@@ -17,6 +17,7 @@ from fe_examples.core.refresh import add_function_column
 from fe_examples.examples.fineweb.embed import similarity_demo
 from fe_examples.examples.openai_api.common import (
     PRODUCT_COLUMNS,
+    STALE_REMEDY,
     ensure_snapshot,
     estimate_cost,
     openai_secrets,
@@ -79,6 +80,7 @@ def run(
         inputs={"text": input_column},
         output=output_column,
         secrets=secrets,
+        stale_remedy=STALE_REMEDY,
         register_timeout=timedelta(minutes=register_timeout_min),
         refresh_timeout=timedelta(minutes=refresh_timeout_min),
         poll_s=poll_s,

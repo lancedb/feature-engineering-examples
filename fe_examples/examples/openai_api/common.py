@@ -17,6 +17,13 @@ logger = logging.getLogger(__name__)
 
 SETUP_HINT = "store it with `OPENAI_API_KEY=sk-... uv run openai-setup`"
 
+# A new Function version (a source change or a pin bump) cannot be rebound onto
+# the copy's existing columns; copying again gives it fresh ones.
+STALE_REMEDY = (
+    "Run the step again with --reset: it copies the source again and binds the "
+    "new version (the copy's OpenAI columns are replaced)."
+)
+
 # USD per 1M input tokens, read from developers.openai.com on 2026-10-29. Output
 # tokens are not counted: Embeddings and Decisions bill none, Moderations are free.
 PRICE_PER_M_INPUT: dict[str, float] = {
@@ -64,10 +71,21 @@ def ensure_snapshot(
     """
     source, target = cfg.table(source_table), cfg.table(table_name)
     if table_exists(conn, target) and not reset:
-        if input_column not in conn.open_table(target).schema.names:
+        copy = conn.open_table(target)
+        if input_column not in copy.schema.names:
             raise ValueError(
                 f"{target} has no column {input_column!r}; copy it from {source} "
                 "with --reset"
+            )
+        held = int(copy.count_rows())
+        if held != rows:
+            logger.warning(
+                "%s holds %d rows; --rows %d applies only when the copy is made "
+                "(--reset copies %s again)",
+                target,
+                held,
+                rows,
+                source,
             )
         logger.info(
             "%s exists; refreshing the rows still NULL (--reset copies %s again)",
@@ -99,7 +117,8 @@ def estimate_cost(
     the first binding) at about four characters per token, plus
     ``tokens_per_row`` for the question set. A rough figure, not a quote.
     """
-    query = table.search().select([text_column])
+    # An explicit limit: a remote query without one may stop at a default.
+    query = table.search().select([text_column]).limit(max(int(table.count_rows()), 1))
     if output_column in table.schema.names:
         query = query.where(f"`{output_column}` IS NULL")
     pending = query.to_list()

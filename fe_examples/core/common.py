@@ -126,18 +126,18 @@ def ensure_database(config: Config) -> bool:
 
 
 # A create that lost the race, or a server that does not honour "exist_ok".
-_ALREADY_EXISTS = ("conflict", "already exists")
-
-
 def _already_exists(exc: Exception) -> bool:
-    """HTTP 409, or a message that names the conflict.
+    """A create that found the name taken.
 
-    Not a bare "409" in the text: those digits also turn up inside request IDs.
+    ``AlreadyExistsError`` (lancedb 0.42), HTTP 409, or a message that says
+    "already exists" (the SQL-job form). Not "conflict" or "409" anywhere in
+    the text: a commit conflict is a real failure, and request IDs are hex.
     """
-    if getattr(exc, "status_code", None) == 409:
+    from lancedb.remote.errors import AlreadyExistsError
+
+    if isinstance(exc, AlreadyExistsError) or getattr(exc, "status_code", None) == 409:
         return True
-    text = str(exc).lower()
-    return any(marker in text for marker in _ALREADY_EXISTS)
+    return "already exists" in str(exc).lower()
 
 
 def ensure_namespace(conn: Any, config: Config) -> bool:

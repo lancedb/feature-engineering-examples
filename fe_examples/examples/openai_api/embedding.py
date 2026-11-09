@@ -36,6 +36,7 @@ class openai_embedding:
         self.model = model or MODEL
         self.max_retries = int(max_retries) or MAX_RETRIES
         self._client = None
+        self._rejected_streak = 0
 
     def _load(self):
         if self._client is None:
@@ -75,13 +76,23 @@ class openai_embedding:
                 f"({code or '-'}). Every row would be refused the same way."
             ) from None
 
-    @staticmethod
-    def _check_batch(rejected: int, sent: int) -> None:
-        """Every row of a batch rejected points at the request, not at the rows."""
-        if sent > 1 and rejected == sent:
+    def _check_batch(self, rejected: int, sent: int) -> None:
+        """Rejections with no success in between point at the request, not the rows.
+
+        Counted on the instance, across batches, so it still fires when the
+        worker hands over one row at a time. Any batch with a success resets it.
+        """
+        if not sent:
+            return
+        if rejected < sent:
+            self._rejected_streak = 0
+            return
+        self._rejected_streak += rejected
+        if self._rejected_streak >= 2:
             raise RuntimeError(
-                f"OpenAI rejected all {sent} rows of this batch, which points at the "
-                "request (model or parameters), not at the rows; they stay NULL."
+                f"OpenAI rejected {self._rejected_streak} rows in a row with no "
+                "success in between, which points at the request (model or "
+                "parameters), not at the rows; they stay NULL."
             )
 
     @staticmethod

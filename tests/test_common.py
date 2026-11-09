@@ -129,13 +129,21 @@ def test_ensure_namespace_skips_the_root() -> None:
 def test_ensure_namespace_treats_a_conflict_as_success() -> None:
     # This server answers 409 for an existing namespace whatever the mode, so
     # "exist_ok" cannot be relied on; the postcondition still holds.
-    for message in (
-        "409 Conflict: Namespace already exists",
-        "Conflict: name taken",
-        "namespace already exists",
+    from lancedb.remote.errors import HttpError
+
+    for error in (
+        RuntimeError("409 Conflict: Namespace already exists"),
+        RuntimeError("namespace already exists"),
+        HttpError("Conflict: name taken", "req", 409),
     ):
-        conn = FakeNamespaceConn(error=RuntimeError(message))
+        conn = FakeNamespaceConn(error=error)
         assert common.ensure_namespace(conn, fake_config()) is True
+
+
+def test_a_commit_conflict_is_not_an_existing_namespace() -> None:
+    """Only a taken name counts; "conflict" alone can be a real failure."""
+    conn = FakeNamespaceConn(error=RuntimeError("commit conflict, retry the write"))
+    assert common.ensure_namespace(conn, fake_config()) is False
 
 
 def test_ensure_namespace_swallows_failures() -> None:
