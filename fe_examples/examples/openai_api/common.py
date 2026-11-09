@@ -50,6 +50,7 @@ def ensure_snapshot(
     source_table: str,
     table_name: str,
     columns: tuple[str, ...],
+    input_column: str,
     rows: int,
     reset: bool,
 ) -> str:
@@ -58,10 +59,16 @@ def ensure_snapshot(
     The OpenAI steps bind to their own ``openai_*`` copy: the shared tables
     stay clean, ``--reset`` can drop the copy freely, and the copy caps how
     many rows a refresh can send, since a refresh itself cannot be capped.
-    New source rows need ``--reset``.
+    New source rows need ``--reset``. ``input_column`` is always copied, on
+    top of ``columns``, so a non-default ``--input-column`` reaches the copy.
     """
     source, target = cfg.table(source_table), cfg.table(table_name)
     if table_exists(conn, target) and not reset:
+        if input_column not in conn.open_table(target).schema.names:
+            raise ValueError(
+                f"{target} has no column {input_column!r}; copy it from {source} "
+                "with --reset"
+            )
         logger.info(
             "%s exists; refreshing the rows still NULL (--reset copies %s again)",
             target,
@@ -69,7 +76,9 @@ def ensure_snapshot(
         )
         return target
     available = set(conn.open_table(source).schema.names)
-    keep = [c for c in columns if c in available]
+    if input_column not in available:
+        raise ValueError(f"{source} has no column {input_column!r} to send to OpenAI")
+    keep = [c for c in dict.fromkeys((*columns, input_column)) if c in available]
     snapshot_table(conn, source, target, columns=keep, limit=rows, overwrite=True)
     logger.info("copied at most %d rows of %s into %s", rows, source, target)
     return target

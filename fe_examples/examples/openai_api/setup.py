@@ -43,6 +43,10 @@ from fe_examples.examples.openai_api.probe import (
 logger = logging.getLogger(__name__)
 
 
+class ProbeFailedError(RuntimeError):
+    """The probe ran, but the key did not arrive or OpenAI did not answer it."""
+
+
 def probe_batch(models: str) -> pa.RecordBatch:
     """The probe table's one row: which models to look for."""
     return pa.record_batch(
@@ -135,4 +139,7 @@ def run(
     table = conn.open_table(out.table_name)
     table.checkout_latest()
     rows = table.search().select(["models", *PROBE_FIELDS]).limit(1).to_list()
-    report(rows[0] if rows else {})
+    row = rows[0] if rows else {}
+    if not report(row):
+        # Exit non-zero, so a script or the TUI does not go on to a paid step.
+        raise ProbeFailedError(f"the OpenAI probe did not pass: {row.get('status')}")

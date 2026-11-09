@@ -442,6 +442,7 @@ def test_ensure_snapshot_copies_once_caps_rows_and_resets(cfg, caplog) -> None:
         source_table="products",
         table_name="openai_products",
         columns=common.PRODUCT_COLUMNS,
+        input_column="description",
         rows=3,
     )
     target = common.ensure_snapshot(conn, cfg, reset=False, **args)
@@ -687,3 +688,99 @@ def test_moderation_request_parameter_error_fails_the_job() -> None:
     )
     with pytest.raises(RuntimeError, match="'model'"):
         fn(pa.array(["x"]))
+
+
+# --- fixes from the correctness pass ---------------------------------------------
+
+
+def test_ensure_snapshot_copies_a_custom_input_column(cfg) -> None:
+    conn = FakeConn({"fe_examples_products": _products()})
+    args = dict(
+        source_table="products",
+        table_name="openai_products",
+        columns=common.PRODUCT_COLUMNS,
+        rows=3,
+        reset=False,
+    )
+    target = common.ensure_snapshot(conn, cfg, input_column="word_count", **args)
+    assert "word_count" in conn.tables[target].rows[0]
+    with pytest.raises(ValueError, match="no column 'body' to send"):
+        common.ensure_snapshot(
+            conn, cfg, input_column="body", **{**args, "reset": True}
+        )
+
+
+def test_ensure_snapshot_refuses_an_old_copy_without_the_input_column(cfg) -> None:
+    conn = FakeConn({"fe_examples_products": _products()})
+    args = dict(
+        source_table="products",
+        table_name="openai_products",
+        columns=common.PRODUCT_COLUMNS,
+        rows=3,
+    )
+    common.ensure_snapshot(conn, cfg, input_column="description", reset=False, **args)
+    with pytest.raises(ValueError, match="with --reset"):
+        common.ensure_snapshot(
+            conn, cfg, input_column="word_count", reset=False, **args
+        )
+
+
+def test_a_failed_decision_cancels_the_queued_requests() -> None:
+    """One 401 fails the job; the rest of the batch must not be sent (and billed)."""
+    texts = [f"row {i}" for i in range(10)]
+    by_text = {t: _decision(PRODUCT_ANSWERS) for t in texts}
+    by_text["row 0"] = _error(openai.AuthenticationError, 401)
+    fn = decisions.openai_decisions(max_concurrency=1)
+    fn._client = _Decisions(by_text)
+    with pytest.raises(RuntimeError, match="openai-setup"):
+        fn(pa.array(texts))
+    assert len(fn._client.calls) <= 2  # the failing call, and at most one in flight
+
+
+def test_embedding_short_response_fails_instead_of_zeroing(monkeypatch) -> None:
+    monkeypatch.setattr(embedding, "DIM", 2)
+
+    class Short:
+        def __init__(self):
+            self.embeddings = self
+
+        def create(self, *, model, input, dimensions):
+            return SimpleNamespace(
+                data=[SimpleNamespace(index=0, embedding=[1.0, 1.0])]
+            )
+
+    fn = embedding.openai_embedding()
+    fn._client = Short()
+    with pytest.raises(RuntimeError, match="returned 1 embeddings for 2 inputs"):
+        fn(pa.array(["a", "b"]))
+
+
+def test_query_vector_falls_back_only_for_openai_errors(monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="fe_examples")
+
+    def refused(*_a, **_k):
+        raise _error(openai.AuthenticationError, 401)
+
+    monkeypatch.setattr(embed_step, "encode_query", refused)
+    assert embed_step.query_vector("q", model="", dim=0) is None
+    assert "AuthenticationError" in caplog.text and "wxyz" not in caplog.text
+
+    def broken(*_a, **_k):
+        raise KeyError("not an OpenAI error")
+
+    monkeypatch.setattr(embed_step, "encode_query", broken)
+    with pytest.raises(KeyError):
+        embed_step.query_vector("q", model="", dim=0)
+
+
+def test_embed_step_lets_a_failed_search_propagate(monkeypatch, cfg) -> None:
+    conn = FakeConn({"fe_examples_products": _products(3)})
+    conn.secrets[(("fe_examples",), "openai_api_key")] = "sk-test"
+    monkeypatch.setattr(embed_step, "connect", lambda _cfg: conn)
+
+    def failing_search(*_a, **_k):
+        raise ValueError("query vector has 256 dims, column has 1536")
+
+    monkeypatch.setattr(embed_step, "similarity_demo", failing_search)
+    with pytest.raises(ValueError, match="256 dims"):
+        embed_step.run(cfg)

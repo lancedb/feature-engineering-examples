@@ -138,6 +138,11 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     # The other OpenAI steps need the Secret to exist already, as after setup.
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-a-key")
     conn.secrets[(("fe_examples",), "openai_api_key")] = "sk-test-not-a-key"
+    # The fake fills `reachable`/`status` with placeholders, so the probe would
+    # fail; its verdict is tested in test_udfs_openai.
+    import fe_examples.examples.openai_api.setup as openai_setup
+
+    monkeypatch.setattr(openai_setup, "report", lambda _row: True)
     monkeypatch.chdir(tmp_path)
     # ingest-videos reads real files; one is enough to exercise the write path.
     videos = tmp_path / "data" / "videos"

@@ -59,6 +59,7 @@ def run(
         source_table=source_table,
         table_name=table_name,
         columns=PRODUCT_COLUMNS,
+        input_column=input_column,
         rows=rows,
         reset=reset,
     )

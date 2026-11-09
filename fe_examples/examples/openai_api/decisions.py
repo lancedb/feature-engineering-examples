@@ -197,11 +197,17 @@ class openai_decisions:
                 todo.append((position, str(raw)[:MAX_CHARS]))
         if todo:
             with ThreadPoolExecutor(max_workers=self.max_concurrency) as pool:
-                # map() re-raises the first failure, which fails the job: those
-                # rows stay NULL and the next refresh asks again.
-                answers = pool.map(self._answer, [t for _, t in todo])
-                for (position, _), row in zip(todo, answers, strict=True):
-                    rows[position] = row
+                futures = [pool.submit(self._answer, t) for _, t in todo]
+                try:
+                    for (position, _), future in zip(todo, futures, strict=True):
+                        rows[position] = future.result()
+                except BaseException:
+                    # The first failure fails the job: those rows stay NULL and
+                    # the next refresh asks again. Cancel what is still queued,
+                    # or the pool sends (and bills) every remaining request first.
+                    for future in futures:
+                        future.cancel()
+                    raise
             rejected = sum(rows[p]["status"] == "rejected" for p, _ in todo)
             self._check_batch(rejected, len(todo))
         return pa.array(rows, type=self._type())

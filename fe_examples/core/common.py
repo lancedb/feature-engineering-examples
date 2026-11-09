@@ -126,10 +126,16 @@ def ensure_database(config: Config) -> bool:
 
 
 # A create that lost the race, or a server that does not honour "exist_ok".
-_ALREADY_EXISTS = ("409", "conflict", "already exists")
+_ALREADY_EXISTS = ("conflict", "already exists")
 
 
 def _already_exists(exc: Exception) -> bool:
+    """HTTP 409, or a message that names the conflict.
+
+    Not a bare "409" in the text: those digits also turn up inside request IDs.
+    """
+    if getattr(exc, "status_code", None) == 409:
+        return True
     text = str(exc).lower()
     return any(marker in text for marker in _ALREADY_EXISTS)
 

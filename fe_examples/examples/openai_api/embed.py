@@ -59,6 +59,7 @@ def run(
         source_table=source_table,
         table_name=table_name,
         columns=PRODUCT_COLUMNS,
+        input_column=input_column,
         rows=rows,
         reset=reset,
     )
@@ -92,14 +93,34 @@ def run(
         text_column=input_column,
         extra_columns=DEMO_EXTRA_COLUMNS,
     )
+    query = query_vector(query_text, model=model, dim=dim) if query_text else None
+    similarity_demo(
+        table,
+        query_text=query_text if query is not None else "",
+        encode=lambda _text: query,
+        **demo,
+    )
+
+
+def query_vector(text: str, *, model: str, dim: int) -> list[float] | None:
+    """``text`` embedded on this machine, or ``None`` when it cannot be.
+
+    Only a missing ``[openai]`` extra or an OpenAI error (no key, refused) falls
+    back to row 0; anything else, including a failed search, propagates.
+    """
     try:
-        similarity_demo(
-            table,
-            query_text=query_text,
-            encode=lambda q: encode_query(q, model=model, dim=dim),
-            **demo,
+        import openai
+    except ImportError as exc:
+        logger.warning(
+            "--query-text needs the [openai] extra (%s); using row 0 instead", exc
         )
-    except Exception as exc:  # noqa: BLE001 - the client-side query is optional
-        # No [openai] extra, or no OPENAI_API_KEY in this shell.
-        logger.warning("could not embed the query here (%s); using row 0 instead", exc)
-        similarity_demo(table, query_text="", **demo)
+        return None
+    try:
+        return encode_query(text, model=model, dim=dim)
+    except openai.OpenAIError as exc:
+        # The type only: OpenAI's message can echo a masked fragment of the key.
+        logger.warning(
+            "could not embed the query here (%s); using row 0 instead",
+            type(exc).__name__,
+        )
+        return None

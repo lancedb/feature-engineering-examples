@@ -209,3 +209,20 @@ def test_clone_fallback_keeps_the_secret(cfg) -> None:
     assert out.cloned_from == table.name
     assert out.function.secret_bindings
     assert all(s == [openai_secret(cfg)] for s in conn.registered_secrets)
+
+
+def test_a_409_inside_a_request_id_is_not_a_conflict() -> None:
+    """Only the reason counts: request IDs are hex and often contain "409"."""
+    from lancedb.exceptions import JobFailedError
+
+    from fe_examples.core.common import _already_exists
+
+    integrity = JobFailedError(
+        "Job failed: SQL error (request_id=4f2409a1-77): Secret store integrity error"
+    )
+    assert not _already_exists(integrity)
+    with pytest.raises(JobFailedError, match="integrity"):
+        ensure_secret(_raising("create_secret", integrity), "k", VALUE)
+    commit = JobFailedError("Job failed: commit conflict, retry the write")
+    with pytest.raises(JobFailedError, match="commit conflict"):
+        ensure_secret(_raising("create_secret", commit), "k", VALUE)

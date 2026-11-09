@@ -107,6 +107,12 @@ class openai_embedding:
         vectors: list = [None] * len(texts)
         for item in out.data:
             vectors[item.index] = [float(x) for x in item.embedding]
+        missing = sum(v is None for v in vectors)
+        if missing:
+            # Not a rejection: zeros would be permanent. Fail, so the rows stay NULL.
+            raise RuntimeError(
+                f"OpenAI returned {len(texts) - missing} embeddings for {len(texts)} inputs"
+            )
         return vectors
 
     def __call__(self, text: pa.Array) -> pa.Array:

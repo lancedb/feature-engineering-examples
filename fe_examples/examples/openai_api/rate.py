@@ -60,6 +60,7 @@ def run(
         source_table=source_table,
         table_name=table_name,
         columns=FINEWEB_COLUMNS,
+        input_column=input_column,
         rows=rows,
         reset=reset,
     )

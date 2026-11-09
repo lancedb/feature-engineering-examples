@@ -177,12 +177,15 @@ def test_setup_run_binds_the_probe_with_the_secret(monkeypatch, cfg) -> None:
     conn = FakeConn()
     monkeypatch.setattr(setup, "connect", lambda _cfg: conn)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    setup.run(cfg, models="m1")
+    # The fake fills placeholders, which the probe rightly reads as a failure.
+    with pytest.raises(setup.ProbeFailedError, match="did not pass"):
+        setup.run(cfg, models="m1")
     table = conn.tables["fe_examples_openai_probe"]
     assert table.rows[0]["models"] == "m1"
     assert {"reachable", "status"} <= set(table.schema.names)
     (fv,) = conn.functions
     assert fv.name == "openai_probe" and fv.secret_bindings
+    monkeypatch.setattr(setup, "report", lambda _row: True)
     setup.run(cfg, models="m2")  # re-created, so the row is computed again
     assert conn.tables["fe_examples_openai_probe"].rows[0]["models"] == "m2"
 
