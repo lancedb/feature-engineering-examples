@@ -118,6 +118,11 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         module = importlib.import_module(name)
         monkeypatch.setattr(module, "connect", lambda _cfg, conn=conn: conn)
     # Never hit Hugging Face.
+    import fe_examples.examples.fineweb.sample as fineweb_sample
+
+    monkeypatch.setattr(
+        fineweb_sample, "stream_rows", lambda *a, **k: iter(_fineweb_rows())
+    )
     import fe_examples.core.utils.images as images_utils
 
     monkeypatch.setattr(
@@ -142,7 +147,7 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
 
 STEP_ARGS: dict[str, list[str]] = {
-    "fineweb-sample": ["--rows", "4", "--page-size", "2"],
+    "fineweb-sample": ["--rows", "4", "--batch-size", "2"],
     "ingest-pdfs": ["--pdf-dir", "./no-such-dir"],  # → synthetic PDFs
     "export-audio": ["--out-dir", "./audio_out"],
     "demo-errors": ["--fail-every", "0"],

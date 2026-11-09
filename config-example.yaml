@@ -5,7 +5,7 @@ lancedb_api_key: "sk-..."
 lancedb_region: "us-west-2"
 # Cluster endpoint (or LANCEDB_HOST_OVERRIDE).
 host_override: "http://k8s-lancedb-lancedbq-05240ca564-1127330853.us-west-2.elb.amazonaws.com"
-# Database the examples write to. `fineweb_edu` is read from here as well.
+# Database the examples write to.
 db_uri: "db://demos"
 
 # Create the containers the examples write into when the cluster lacks them:
@@ -38,8 +38,6 @@ python_version: "3.12"
 # the cluster as a LanceDB Secret. `OPENAI_API_KEY=sk-... uv run openai-setup`
 
 # Advanced -------------------------------------------------------------------
-# Read-only shared table the fineweb example samples from. Never written.
-# fineweb_source_table: "fineweb_edu"
 # Timeouts (minutes) for registering a Function (env bake) and refreshing a column.
 # register_timeout_min: 30
 # refresh_timeout_min: 240
