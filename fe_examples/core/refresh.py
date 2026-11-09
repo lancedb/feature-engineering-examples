@@ -37,6 +37,7 @@ from fe_examples.core.tables import (
     bound_function,
     computed_columns,
     snapshot_table,
+    table_exists,
 )
 from fe_examples.core.types import output_columns
 
@@ -338,20 +339,35 @@ def add_function_column(
                     "Set on_binding_conflict: clone, or use a fresh --table-name."
                 ) from exc
             clone = f"{table_name}__{columns[0]}"
-            logger.warning(
-                "%s refused a second Function binding (%s); snapshotting base columns "
-                "into %s and binding there",
-                table_name,
-                exc,
-                clone,
-            )
-            snapshot_table(
-                conn,
-                table_name,
-                clone,
-                columns=clone_columns or base_columns(table.schema),
-                overwrite=True,
-            )
+            if table_exists(conn, clone) and set(columns) <= set(
+                conn.open_table(clone).schema.names
+            ):
+                # An earlier run already cloned and bound here. Snapshotting
+                # again would wipe its results and recompute every row (paid
+                # ones, for the OpenAI steps); refresh the clone incrementally.
+                logger.warning(
+                    "%s refused a second Function binding (%s); refreshing the "
+                    "existing clone %s (new rows in %s need a fresh clone)",
+                    table_name,
+                    exc,
+                    clone,
+                    table_name,
+                )
+            else:
+                logger.warning(
+                    "%s refused a second Function binding (%s); snapshotting base "
+                    "columns into %s and binding there",
+                    table_name,
+                    exc,
+                    clone,
+                )
+                snapshot_table(
+                    conn,
+                    table_name,
+                    clone,
+                    columns=clone_columns or base_columns(table.schema),
+                    overwrite=True,
+                )
             return add_function_column(
                 conn=conn,
                 cfg=cfg,

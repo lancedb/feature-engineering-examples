@@ -316,7 +316,7 @@ What each row gets when OpenAI does not answer (AUTHORING §3c):
 |---|---|---|
 | NULL or blank input | neutral values, `status` `empty` | skipped |
 | OpenAI rejects the row (400) | neutral values, `status` `rejected` | skipped |
-| A 400 about the request (model, `dimensions`, a question), or every row of a batch rejected | the job fails; rows stay NULL | computed again |
+| A 400 about the request (model, `dimensions`, a question), or two or more rows rejected with no success in between, across batches | the job fails; rows stay NULL | computed again |
 | One Decisions question refused | `NaN` for it, `status` `refused:<names>` | skipped |
 | 429, 5xx or timeout after the SDK's retries | the job fails; rows stay NULL | computed again |
 | 401, 403, unknown model, no quota | the job fails at once, naming `openai-setup` | computed again |

@@ -442,3 +442,36 @@ def test_unreadable_binding_metadata_does_not_block() -> None:
     _check_binding_is_current(
         table, ["embedding"], _Fn("clip_image_embedding", "2"), "images"
     )
+
+
+def test_clone_fallback_reuses_an_existing_clone(cfg) -> None:
+    """A re-run must not re-snapshot the clone: that wipes and recomputes every row."""
+    conn, table = _conn()
+    add_function_column(
+        conn=conn,
+        cfg=cfg,
+        table_name=table.name,
+        udf_def=build_text_stats_udf(cfg),
+        inputs={"text": "text"},
+        output={f: f for f in STATS_FIELDS},
+        register_timeout=T,
+        refresh_timeout=T,
+        poll_s=0,
+    )
+    args = dict(
+        conn=conn,
+        cfg=cfg,
+        table_name=table.name,
+        udf_def=build_minilm_udf(cfg),
+        inputs={"text": "text"},
+        output="embedding",
+        register_timeout=T,
+        refresh_timeout=T,
+        poll_s=0,
+    )
+    first = add_function_column(**args)
+    clone = f"{table.name}__embedding"
+    assert first.table_name == clone and first.declared
+    second = add_function_column(**args)
+    assert second.table_name == clone and second.cloned_from == table.name
+    assert not second.declared and conn.created.count(clone) == 1

@@ -874,3 +874,20 @@ def test_ensure_snapshot_warns_when_rows_differ_from_the_copy(cfg, caplog) -> No
     assert "applies only when the copy is made" not in caplog.text
     common.ensure_snapshot(conn, cfg, rows=5, **args)
     assert "holds 3 rows; --rows 5 applies only when the copy is made" in caplog.text
+
+
+def test_rows_warning_allows_for_a_small_source(cfg, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="fe_examples")
+    conn = FakeConn({"fe_examples_products": _products(5)})
+    args = dict(
+        source_table="products",
+        table_name="openai_products",
+        columns=common.PRODUCT_COLUMNS,
+        input_column="description",
+        reset=False,
+    )
+    common.ensure_snapshot(conn, cfg, rows=200, **args)  # the copy holds all 5
+    common.ensure_snapshot(conn, cfg, rows=200, **args)
+    assert "applies only when the copy is made" not in caplog.text
+    common.ensure_snapshot(conn, cfg, rows=3, **args)
+    assert "holds 5 rows; --rows 3 applies only when the copy is made" in caplog.text

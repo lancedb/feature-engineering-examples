@@ -82,11 +82,34 @@ def store_key(conn: Any, cfg: Config):
     )
 
 
+# Which steps need each probed model, for a key that can reach OpenAI but
+# cannot use every model.
+STEPS_BY_MODEL: dict[str, tuple[str, ...]] = {
+    "gpt-6-luna": ("openai-classify", "openai-rate"),
+    "text-embedding-3-small": ("openai-embed",),
+    "omni-moderation-latest": ("openai-moderate",),
+}
+
+
 def report(row: dict) -> bool:
-    """Log the probe's verdict. True when the key arrived and OpenAI answered."""
+    """Log the probe's verdict. True when the key arrived and OpenAI answered it.
+
+    A model the key cannot use is a warning naming the steps that need it, not
+    a failure: the others still work.
+    """
     reachable, status = row.get("reachable"), row.get("status")
-    if reachable is True and str(status).startswith("ok"):
+    text = str(status)
+    if reachable is True and text.startswith("ok"):
         logger.info("probe passed: %s", status)
+        return True
+    if reachable is True and text.startswith("key delivered") and "not listed:" in text:
+        missing = [m.strip() for m in text.split("not listed:", 1)[1].split(",")]
+        steps = sorted({s for m in missing for s in STEPS_BY_MODEL.get(m, ())})
+        logger.warning(
+            "probe passed, but this key cannot use %s; steps that need it: %s",
+            ", ".join(missing),
+            ", ".join(steps) or "none in this example",
+        )
         return True
     logger.error("probe did not pass: reachable=%s status=%s", reachable, status)
     if reachable is False:
@@ -142,4 +165,7 @@ def run(
     row = rows[0] if rows else {}
     if not report(row):
         # Exit non-zero, so a script or the TUI does not go on to a paid step.
-        raise ProbeFailedError(f"the OpenAI probe did not pass: {row.get('status')}")
+        raise ProbeFailedError(
+            f"the OpenAI probe did not pass: {row.get('status')}. The Secret is "
+            "stored; fix the cause above and run openai-setup again."
+        )

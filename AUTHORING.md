@@ -219,7 +219,7 @@ whose `_load()` builds an API client instead of a model. Four rules on top of
   |---|---|---|
   | NULL or blank input | neutral value, `status="empty"` | filled |
   | The API rejects this row (400, 422) | neutral value, `status="rejected"` | filled |
-  | A 400 naming a request parameter, or every row of a batch rejected | raise | NULL, computed again |
+  | A 400 naming a request parameter, or two or more rows rejected with no success in between (counted across batches) | raise | NULL, computed again |
   | One Decisions question refused | `NaN` for it, its name in `status` | filled |
   | 429, 5xx, timeout after the SDK's retries | raise | NULL, computed again |
   | 401, 403, unknown model, no quota | raise at once, naming `openai-setup` | NULL |

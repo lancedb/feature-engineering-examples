@@ -78,7 +78,10 @@ def ensure_snapshot(
                 "with --reset"
             )
         held = int(copy.count_rows())
-        if held != rows:
+        expected = rows
+        if table_exists(conn, source):
+            expected = min(rows, int(conn.open_table(source).count_rows()))
+        if held != expected:
             logger.warning(
                 "%s holds %d rows; --rows %d applies only when the copy is made "
                 "(--reset copies %s again)",

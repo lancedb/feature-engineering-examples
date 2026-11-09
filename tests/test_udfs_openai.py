@@ -205,6 +205,14 @@ def test_setup_run_binds_the_probe_with_the_secret(monkeypatch, cfg) -> None:
             "did not reach the worker",
         ),
         ({"reachable": True, "status": "key delivered; HTTP 401 (x)"}, False, "rotate"),
+        (
+            {
+                "reachable": True,
+                "status": "key delivered; 9 models listed; not listed: gpt-6-luna",
+            },
+            True,
+            "steps that need it: openai-classify, openai-rate",
+        ),
         ({}, False, ""),
     ],
 )
