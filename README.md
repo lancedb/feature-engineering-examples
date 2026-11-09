@@ -8,10 +8,12 @@ columns** and **Python Functions** that run on the cluster.
 This is the FEv2 port of [`geneva-examples`](https://github.com/lancedb/geneva-examples).
 It keeps that repo's shape — a declarative `Example → Step → Param` spec that
 generates one CLI per step plus a Textual TUI — and swaps every Geneva
-construct for its FEv2 equivalent. It doubles as the **M1 bug-bash harness**:
-every step exercises one part of the alpha (registration, SQL columns, struct
-expansion, model environments, conda, failure inspection), and the
-[bug-bash notes](#bug-bash-notes) list what to watch. Remote mode only.
+construct for its FEv2 equivalent. It doubles as a **bug-bash harness**:
+every step exercises one part of the platform (registration, SQL columns, struct
+expansion, model environments, conda, Secrets, failure inspection), and the
+[bug-bash notes](#bug-bash-notes) list what to watch. Remote mode only. An
+optional [OpenAI section](#openai-optional) calls the OpenAI API from Functions,
+with the key delivered as a LanceDB Secret.
 
 - New to the CLIs? Read [`CLI_ARCHITECTURE.md`](CLI_ARCHITECTURE.md).
 - Adding a step or a Function? Read [`AUTHORING.md`](AUTHORING.md).
@@ -28,7 +30,7 @@ flowchart LR
   subgraph driver["Your machine (CLIs / TUI)"]
     ING["fineweb-sample / ingest-*"]
     SQL["fineweb-sql-features"]
-    FN["fineweb-text-stats / image-info / chunk-pdfs<br/>embed / caption / embed-products<br/>synthesize-audio / transcribe-audio"]
+    FN["fineweb-text-stats / image-info / chunk-pdfs<br/>embed / caption / embed-products<br/>synthesize-audio / transcribe-audio<br/>openai-* (optional)"]
     OPS["jobs / functions / stats / cleanup / tui"]
   end
 
@@ -36,7 +38,10 @@ flowchart LR
     TABLES[("fe_examples_* tables")]
     CATALOG[["Function catalog<br/>fe_examples.* versions"]]
     JOBS[["jobs: function_bake<br/>function_refresh / computed_refresh"]]
+    SECRETS[["Secrets<br/>fe_examples/openai_api_key"]]
   end
+
+  OAI[("api.openai.com")]
 
   HF --> ING
   PDFS --> ING
@@ -46,6 +51,8 @@ flowchart LR
   FN -- "create_function_async" --> CATALOG
   FN -- "add_columns(fn(col(...)))<br/>refresh_column_async" --> JOBS
   JOBS -- "fill NULL rows" --> TABLES
+  SECRETS -. "OPENAI_API_KEY" .-> JOBS
+  JOBS -. "openai-* Functions" .-> OAI
   OPS -. "list_jobs / open_job<br/>list_functions / schema" .-> cloud
 ```
 
@@ -54,8 +61,10 @@ Three primitives, used by every feature step
 
 1. **Register** — `db.create_function_async(udf).wait()` bakes the Function's
    pip/conda environment on the cluster and returns an immutable, content-addressed
-   version. Re-registering an unchanged Function is a no-op; the repo reuses the
-   catalog entry when the artifact digest matches.
+   version. Re-registering an unchanged Function returns the existing version.
+   The repo registers on every run: the catalog reports a source digest but not
+   the environment, so it cannot tell a pin bump from an unchanged Function
+   (ENT-3744).
 2. **Bind** — `table.add_columns({"words": fn(text=col("text"))})` declares a
    column computed by that exact version, or
    `table.add_columns(computed={"c": "<SQL>"})` declares a SQL expression column.
@@ -70,13 +79,15 @@ Three primitives, used by every feature step
 fe_examples/
 ├── core/         config, connect, spec → CLI, Function packaging, refresh flow, jobs, tables
 │   ├── functions.py   package_udf / ensure_function (the only way a body gets gpu, python_version, constants)
+│   ├── secrets.py     store a credential as a Secret; the OPENAI_API_KEY binding
 │   ├── refresh.py     add_computed_columns / add_function_column (replaces Geneva's backfill runner)
 │   ├── tables.py      write_table, snapshot_table, prefix rules, computed-column metadata
-│   ├── types.py       vector / struct_out / list_of_struct / nullable_input schema builders
+│   ├── types.py       vector / struct_out / list_of_struct / nullable_input / decision_struct schema builders
 │   ├── views.py       expanded_view_sql / create_expanded_view (a Function in FROM position, 1 → N)
 │   └── jobs.py        Job/JobInfo formatting shared by the CLI, TUI and refresh flow
 ├── examples/     one subpackage per example; each exports EXAMPLE (spec) + step modules
 │   ├── fineweb/  images/  pdf/  text/  audio/  debugging/  video/
+│   ├── openai_api/   optional: openai-setup + Moderations, Embeddings and Decisions Functions
 │   └── _shared/  clip.py  blip.py  minilm.py  (model Functions used by >1 example)
 ├── ops/          jobs, functions, stats, cleanup, delete-table CLIs
 └── tui/          Textual runner: Tables · Jobs · Functions · Tools · Examples
@@ -103,7 +114,8 @@ behaviour. That chunker does not exist here; chunking is a Function in a view's
 
 Requires Python 3.12 (the worker `python_version` this repo pins) and
 [`uv`](https://docs.astral.sh/uv/). `lancedb` resolves from the LanceDB Gemfury
-index (betas ship there first):
+index (betas ship there first). The demos cluster needs lancedb 0.42 or later:
+an older client gets `404 Route not found` on every Function and Secret call.
 
 ```bash
 uv sync --group dev
@@ -116,6 +128,10 @@ no ML stack:
 ```bash
 uv sync --group dev --extra search
 ```
+
+`openai-embed --query-text` embeds its query with OpenAI on your machine instead,
+which needs the `openai` extra (`uv sync --group dev --extra openai`). No other
+OpenAI step needs anything installed locally.
 
 ## Configure
 
@@ -137,11 +153,12 @@ cp config-example.yaml config.yaml   # gitignored
 | `on_binding_conflict` | `clone` | If the server refuses a second Function column: `clone` the table to `<table>__<column>` and bind there, or `fail` |
 
 Every command accepts `--config PATH`, `--db-uri`, `--log-level`, and (model
-steps) `--gpu/--no-gpu`.
+steps) `--gpu/--no-gpu`. The OpenAI key is deliberately not a setting: it is
+stored once as a Secret by `openai-setup` (see the [OpenAI runbook](#openai-optional)).
 
 ## What changed vs Geneva
 
-| Geneva v1 | Feature Engineering V2 (this repo, lancedb 0.41) |
+| Geneva v1 | Feature Engineering V2 (this repo, lancedb 0.42) |
 |---|---|
 | `@geneva.udf(data_type=, num_cpus=, num_gpus=, memory=, version=uuid4, manifest=)` | `@function(pip=, conda=, env=, python_version=, gpu: bool, code=)` (`@udf` before 0.42); versions are content-addressed |
 | Scalar, batch (`pa.Array`), and stateful class UDFs; cloudpickled | Same three shapes, shipped as **source text** rather than pickles. Every model Function here is now a **class** with a batch `__call__`. No closures, lambdas or nested definitions |
@@ -152,11 +169,11 @@ steps) `--gpu/--no-gpu`.
 | `input_columns=[...]` | `fn(param=col("column"))`, keyword-only, bare `col()` only |
 | `table.add_columns({c: udf}); table.backfill(c, concurrency=, task_size=, ...)` | `add_columns(...)` then `refresh_column_async(c).wait()`, or `auto_refresh_enabled=`/`auto_refresh_interval_seconds=`; resources are the platform's |
 | `on_error=skip_on_error()`, `table.get_errors()` | The policy is server-side; read what it skipped with `table.function_errors(job_id=, column=, limit=)` |
-| Drop a column and re-backfill to change the UDF | Historically the schema froze once a Function column existed. The error string behind the clone fallback is gone in 0.41 — **unverified on the cluster**, so the fallback stays for now |
+| Drop a column and re-backfill to change the UDF | Historically the schema froze once a Function column existed. The error string behind the clone fallback is gone since 0.41 — **unverified on the cluster**, so the fallback stays for now |
 | UDF over another UDF's column | Still blocked as far as this repo has tested (computed-on-computed): the pdf Functions stay fused, audio still snapshots |
 | `@geneva.chunker` UDTFs, `create_udtf_view`, MV-hosted UDFs | A **Function in a view's `FROM` position** yields one row per element it returns, and `UNNEST(col)` expands a list column. See the [video example](fe_examples/examples/video/README.md) |
 | `--mode local` (local Lance + Ray) | Remote only |
-| — | **New:** Secrets (`db.create_secret` + `EnvVarSecret`), Function namespaces, `db.pause_job`/`resume_job` |
+| — | **New:** Secrets (`db.create_secret` + `EnvVarSecret`; the OpenAI steps use them), Function namespaces, `db.pause_job`/`resume_job` |
 
 The gap analysis lives outside the repo, shared with the FE team:
 `V2_FEATURE_GAPS.md` (written against 0.39.0b8) and the two 0.41 one-pagers
@@ -274,21 +291,30 @@ uv run functions describe openai_probe      # shows the binding (OPENAI_API_KEY 
 
 The probe re-creates a one-row `openai_probe` table: `reachable` means the
 worker got an HTTP answer from api.openai.com, and `status` says the rest.
+`openai-setup` exits non-zero when the probe fails; the Secret is stored either
+way, so fix the cause and run it again.
 
 | `status` | Meaning |
 |---|---|
 | `ok: key delivered; N models listed` | Ready |
-| `…; not listed: <model>` | The key cannot use that model; check the account's model access |
+| `key delivered; …; not listed: <model>` | Passes with a warning: the key cannot use that model, and the warning names the steps that need it (`gpt-6-luna`: `openai-classify`, `openai-rate`) |
 | `no OPENAI_API_KEY (Secret not delivered); …` | OpenAI answered, but the Secret did not reach the worker |
 | `…; HTTP 401 (invalid_api_key)` | The stored key is wrong or revoked: rotate it with `OPENAI_API_KEY=sk-... uv run openai-setup` |
 | `…; api.openai.com unreachable (…)` | No outbound route from the Function sandbox to OpenAI |
 
-Then the feature steps. Each copies at most `--rows` rows (default 200) of a
-shared table into its own `openai_*` table on the first run and binds there,
-so a refresh can never send more than that copy; `--reset` copies again.
-**Rows sent to these Functions leave the cluster**, and results are not
+Then the feature steps: `openai-moderate` and `openai-rate` after
+`fineweb-sample`, `openai-embed` and `openai-classify` after `ingest-products`.
+Each copies at most `--rows` rows (default 200) of that table into its own
+`openai_*` table on the first run, `--input-column` included, and binds there,
+so a refresh can never send more than that copy. A later `--rows` applies only
+when the copy is made; `--reset` copies again, replacing the copy's OpenAI
+columns. **Rows sent to these Functions leave the cluster**, and results are not
 deterministic: each binding records its model ID, and paid steps log an
 estimate before they send anything.
+
+A new Function version cannot be bound onto a copy's existing columns. After a
+source change or a pin bump (such as the openai SDK pin), a re-run stops with
+`StaleFunctionBinding` and asks you to re-run with `--reset`.
 
 ```bash
 uv run openai-moderate      # fineweb_sample -> openai_fineweb: mod_flagged, top category, 13 scores (free)
@@ -330,7 +356,7 @@ Neutral values are permanent: a refresh only fills NULL rows. Filter on
 uv run jobs                                  # running jobs (add --all, --status failed, --table, --type)
 uv run jobs describe <job_id>                # spec, result, failure, events
 uv run jobs tail <job_id>                    # follow events until terminal
-uv run functions                             # catalog: name, version, runtime, python, gpu, packages
+uv run functions                             # catalog: name, version, namespace, state, image digest, created
 uv run functions describe image_info --version 1   # --namespace for another namespace
 uv run stats                                 # rows, versions, schema with ƒ markers, filled/NULL per computed column
 uv run cleanup --dry-run                     # what would be dropped (prefixed tables only; add --functions)
@@ -355,11 +381,18 @@ refuse `fineweb_edu`.
 | `MissingSecretError: Secret fe_examples/openai_api_key does not exist` | Store it: `OPENAI_API_KEY=sk-... uv run openai-setup` |
 | `OpenAI refused the request: HTTP 401` (or 403, 404, `insufficient_quota`) | The stored key is wrong, lacks the model, or has no quota. Fix the account, then `OPENAI_API_KEY=sk-... uv run openai-setup` |
 | OpenAI step fails with `RateLimitError` | 429 after the SDK's retries; the rows stay NULL. Re-run later, or lower `--max-concurrency` |
+| `OpenAI rejected N rows in a row with no success in between` | A request-level problem (the model, `--dim`, a question set), not bad rows; the job fails and the batch's rows stay NULL. Fix the parameter and re-run |
+| `StaleFunctionBinding: … is bound to openai_…@1, but this step built …@2` | The Function changed (source or pin). Re-run the OpenAI step with `--reset` |
+| `ProbeFailedError: the OpenAI probe did not pass` | See the `status` table in the [OpenAI runbook](#openai-optional). The Secret is stored; fix the cause and re-run `openai-setup` |
+| `404 Route not found` on a Function or Secret call | The client is older than the cluster's API. `uv sync` to lancedb 0.42 or later |
+| `Secret store integrity error: … unknown field 'kms_envelope'` | A Secret stored before a cluster redeploy. Drop it (`conn.drop_secret("openai_api_key", namespace_path=["fe_examples"])`), then `OPENAI_API_KEY=sk-... uv run openai-setup` |
 
 ## Bug-bash notes
 
-Things this repo is designed to surface; file them to the FE M1 Bug Bash project
-with the step name and the sophon release:
+Things this repo is designed to surface. File them to the Linear project
+**Functions: M3 Bug Bash** (team Enterprise) with the step name and repro steps;
+the cluster has no `/version` route, so cite the Rust source path from the
+error payload instead of a release:
 
 - **Function-name validation disagreed between client and server** — through
   0.41 the SDK's `_FUNCTION_NAME` admitted `.` and `-`, which the server
@@ -438,7 +471,8 @@ with the step name and the sophon release:
   markers silently disappear.
 - **`count_rows("\`col\` IS NULL")` on Function columns** and on `list<struct>`.
 - **Catalog env** — `functions describe` shows `env` including `HF_TOKEN` if
-  configured; secrets in the catalog are a known gap.
+  configured: `hf_token` still travels as a plaintext env var. The OpenAI key
+  does not; it is a Secret, and `describe` shows only the binding.
 
 ## Development
 
