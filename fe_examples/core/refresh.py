@@ -65,6 +65,10 @@ class RefreshOutcome:
     declared: bool = False  # False = columns existed; incremental refresh only
     cloned_from: str | None = None
     elapsed_s: float = 0.0
+    # Client-side phase timings (register_s, bind_s, refresh_s) and when the
+    # refresh was submitted, for run reports.
+    timings: dict[str, float] = field(default_factory=dict)
+    submitted_at_ms: int | None = None
 
     def summary(self) -> str:
         r = self.result
@@ -105,17 +109,30 @@ def _refresh(
     *,
     timeout: timedelta,
     poll_s: float,
+    options: dict[str, Any] | None = None,
+    progress_log: list[dict[str, Any]] | None = None,
 ) -> tuple[str | None, Any]:
-    """Kick off ``refresh_column_async`` and wait, logging failure detail on the way out."""
+    """Kick off ``refresh_column_async`` and wait, logging failure detail on the way out.
+
+    ``options`` are passed through to ``refresh_column_async`` (``batch_size``,
+    ``max_executor_processes_per_worker``…); ``progress_log`` collects the
+    job's progress snapshots (see :func:`fe_examples.core.jobs.sample_progress`).
+    """
     from lancedb.exceptions import JobFailedError
 
     table.checkout_latest()
-    job = table.refresh_column_async(column)
+    if options:
+        logger.info("refresh options for %s: %s", column, options)
+    job = table.refresh_column_async(column, **(options or {}))
     jid = getattr(job, "id", None)
     logger.info("refresh job %s for column %s", jid, column)
     try:
         result = jobs_mod.wait_for_job(
-            job, timeout=timeout, poll_s=poll_s, label=f"refresh {column}"
+            job,
+            timeout=timeout,
+            poll_s=poll_s,
+            label=f"refresh {column}",
+            progress_log=progress_log,
         )
     except JobFailedError:
         failure = jobs_mod.format_failure(getattr(job, "failure", None))
@@ -265,6 +282,9 @@ def add_function_column(
     reuse_function: bool = True,
     secrets: list[Any] | None = None,
     stale_remedy: str | None = None,
+    refresh_options: dict[str, Any] | None = None,
+    progress_log: list[dict[str, Any]] | None = None,
+    auto_refresh: bool | None = None,
     _cloned_from: str | None = None,
 ) -> RefreshOutcome:
     """Register ``udf_def``, bind it on ``table_name``, declare the column(s), refresh.
@@ -280,7 +300,13 @@ def add_function_column(
     ``EnvVarSecret`` bindings the Function is registered with (see
     ``fe_examples.core.secrets``). ``stale_remedy`` replaces the generic advice
     when a column is bound to an older version, for steps that offer a better
-    way out (``--reset``).
+    way out (``--reset``). ``refresh_options`` go to ``refresh_column_async``
+    for the Function column (not for ``computed_first``), and ``progress_log``
+    collects that job's progress snapshots. ``auto_refresh`` is the binding's
+    ``auto_refresh_enabled`` (``None`` = the server default, on). With it on, the
+    server starts its own refresh of the new column as soon as it is declared,
+    with default sizing, racing the one this function submits; pass ``False``
+    when the refresh options must apply.
     """
     register_timeout = register_timeout or timedelta(minutes=cfg.register_timeout_min)
     refresh_timeout = refresh_timeout or timedelta(minutes=cfg.refresh_timeout_min)
@@ -300,6 +326,7 @@ def add_function_column(
         table = conn.open_table(table_name)
         table.checkout_latest()
 
+    mark = time.perf_counter()
     fn = ensure_function(
         conn,
         udf_def,
@@ -308,6 +335,8 @@ def add_function_column(
         namespace_path=cfg.namespace_path,
         secrets=secrets,
     )
+    timings = {"register_s": time.perf_counter() - mark}
+    mark = time.perf_counter()
     transforms, columns = _bind(fn, inputs, output, udf_def, initialization)
 
     existing = set(table.schema.names)
@@ -328,7 +357,10 @@ def add_function_column(
             "binding %s@%s -> %s on %s", fn.name, fn.version, columns, table_name
         )
         try:
-            table.add_columns(transforms)
+            if auto_refresh is None:
+                table.add_columns(transforms)
+            else:
+                table.add_columns(transforms, auto_refresh_enabled=bool(auto_refresh))
             declared = True
         except Exception as exc:
             if not is_binding_conflict(exc):
@@ -383,11 +415,24 @@ def add_function_column(
                 reuse_function=reuse_function,
                 secrets=secrets,
                 stale_remedy=stale_remedy,
+                refresh_options=refresh_options,
+                progress_log=progress_log,
+                auto_refresh=auto_refresh,
                 _cloned_from=table_name,
             )
         table.checkout_latest()
+    timings["bind_s"] = time.perf_counter() - mark
 
-    jid, result = _refresh(table, columns[0], timeout=refresh_timeout, poll_s=poll_s)
+    mark = time.perf_counter()
+    submitted_at_ms = int(time.time() * 1000)
+    jid, result = _refresh(
+        table,
+        columns[0],
+        timeout=refresh_timeout,
+        poll_s=poll_s,
+        options=refresh_options,
+        progress_log=progress_log,
+    )
     null_counts = _null_counts(table, columns)
     # Bug-bash probe: a struct binding is refreshed through its first sibling.
     # If another sibling is still entirely NULL, try refreshing it by name too.
@@ -403,8 +448,15 @@ def add_function_column(
                 c,
                 columns[0],
             )
-            _refresh(table, c, timeout=refresh_timeout, poll_s=poll_s)
+            _refresh(
+                table,
+                c,
+                timeout=refresh_timeout,
+                poll_s=poll_s,
+                options=refresh_options,
+            )
             null_counts[c] = int(table.count_rows(f"`{c}` IS NULL"))
+    timings["refresh_s"] = time.perf_counter() - mark
 
     out = RefreshOutcome(
         table_name=table_name,
@@ -416,6 +468,8 @@ def add_function_column(
         declared=declared,
         cloned_from=_cloned_from,
         elapsed_s=time.perf_counter() - start,
+        timings=timings,
+        submitted_at_ms=submitted_at_ms,
     )
     logger.info(out.summary())
     return out

@@ -83,6 +83,7 @@ class FakeJob:
         transitions: list[str] | None = None,
         fail: bool = False,
         cancelled: bool = False,
+        progress: list[dict] | None = None,
     ):
         self.id = id
         self.job_type = job_type
@@ -98,6 +99,11 @@ class FakeJob:
         self.events_calls: list[dict] = []
         self.cancel_calls = 0
         self.wait_calls: list[timedelta | None] = []
+        # Successive ``progress()`` snapshots (the last one sticks); None = no
+        # ``progress`` support, like a job from an older SDK.
+        self._progress = list(progress) if progress is not None else None
+        if self._progress is None:
+            self.progress = None  # type: ignore[assignment]
 
     def refresh(self) -> None:
         if self._transitions:
@@ -120,6 +126,13 @@ class FakeJob:
             raise JobFailedError(message)
         self.state = "finished"
         return self.result
+
+    def progress(self) -> dict | None:
+        if not self._progress:
+            return None
+        return dict(
+            self._progress.pop(0) if len(self._progress) > 1 else self._progress[0]
+        )
 
     def cancel(self) -> None:
         self.cancel_calls += 1
@@ -282,6 +295,8 @@ class FakeTable:
         self.wheres: list[str] = []
         self.dropped_columns: list[list[str]] = []
         self.appended: list[Any] = []
+        self.refresh_options: list[dict[str, Any]] = []
+        self.add_options: list[dict[str, Any]] = []
         self._function_fields: dict[str, str] = {}  # column -> function name@version
         self._binding_groups: list[list[str]] = []  # sibling columns per binding
 
@@ -304,8 +319,13 @@ class FakeTable:
 
     # mutations ------------------------------------------------------------
     def add_columns(
-        self, transforms: Any = None, *, computed: dict[str, str] | None = None
+        self,
+        transforms: Any = None,
+        *,
+        computed: dict[str, str] | None = None,
+        **options: Any,
     ):
+        self.add_options.append(dict(options))
         if self.has_function_column():
             raise ValueError(CONFLICT_MESSAGE)
         if transforms is not None and computed is not None:
@@ -379,10 +399,11 @@ class FakeTable:
             raise ValueError(CONFLICT_MESSAGE)
         self.dropped_columns.append(list(columns))
 
-    def refresh_column_async(self, column: str) -> FakeJob:
+    def refresh_column_async(self, column: str, **options: Any) -> FakeJob:
         if column not in self.schema.names:
             raise ValueError(f"{column!r} is not a computed column")
         self.refreshed.append(column)
+        self.refresh_options.append(dict(options))
         if self._refresh_job is not None:
             return self._refresh_job
         group = next((g for g in self._binding_groups if column in g), [column])

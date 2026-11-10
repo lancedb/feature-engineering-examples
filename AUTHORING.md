@@ -205,7 +205,7 @@ class clip_image_embedding:
 ### 3c. Functions that call an external API
 
 The OpenAI Functions (`fe_examples/examples/openai_api/`) are class Functions
-whose `_load()` builds an API client instead of a model. Four rules on top of
+whose `_load()` builds an API client instead of a model. Five rules on top of
 §3b:
 
 - **Credentials are Secrets.** Register with `secrets=[openai_secret(cfg)]`
@@ -236,6 +236,19 @@ whose `_load()` builds an API client instead of a model. Four rules on top of
   rows (`common.ensure_snapshot`) and logs a cost estimate first.
   Concurrency within an instance is the `max_concurrency` initialization
   field; the platform decides how many instances run.
+- **Share a rate limit across instances.** Every executor process runs its
+  own instance of the Function, so a limiter inside one sees only its own
+  traffic. `openai_api/bulk_embedding.py` handles this in four parts:
+  - It splits the account's limit by a planned instance count, passed as an
+    initialization field.
+  - It pins one executor process per worker with
+    `refresh_column_async(max_executor_processes_per_worker=1)`.
+  - It learns the real limit from OpenAI's `x-ratelimit-*` headers, which are
+    org-wide.
+  - It turns the SDK's retries off and retries itself, so every retry shows up
+    in a diagnostic column.
+
+  `openai_api/bulk_plan.py` does the client-side sizing.
 
 Test the body with a stub client on `self._client` that returns the SDK's
 real response types and raises its real exception classes

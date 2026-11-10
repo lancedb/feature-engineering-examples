@@ -38,6 +38,8 @@ search = [
 # Only for `openai-embed --query-text`, which embeds the query on this machine.
 # The OpenAI Functions themselves get the SDK on the worker (package_specs.py).
 openai = ["openai>=3.46"]
+# Only for `openai-bulk-report`, which renders a run file to a one-page PDF.
+report = ["matplotlib>=3.11"]
 
 [project.scripts]
 # Per-step CLIs are generated from each example's spec (fe_examples/examples/
@@ -71,6 +73,9 @@ openai-moderate = "fe_examples.examples.cli:openai_moderate"
 openai-rate = "fe_examples.examples.cli:openai_rate"
 openai-embed = "fe_examples.examples.cli:openai_embed"
 openai-classify = "fe_examples.examples.cli:openai_classify"
+openai-bulk-ingest = "fe_examples.examples.cli:openai_bulk_ingest"
+openai-bulk-embed = "fe_examples.examples.cli:openai_bulk_embed"
+openai-bulk-report = "fe_examples.examples.cli:openai_bulk_report"
 jobs = "fe_examples.ops.jobs:app"
 functions = "fe_examples.ops.functions:app"
 stats = "fe_examples.ops.stats:app"
@@ -102,6 +107,8 @@ dev = [
     # Real exception classes for the OpenAI Function tests; the same pin the
     # workers get (core/package_specs.py). Not needed to run anything.
     "openai==3.46.0",
+    # Renders the bulk-report PDF in tests (the [report] extra at run time).
+    "matplotlib>=3.11",
     "pre-commit>=4.7.0",
     "pytest>=9.1.0",
     "pytest-cov>=7.1.0",

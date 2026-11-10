@@ -89,6 +89,20 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
                     for i in range(2)
                 ],
             ),
+            # What openai-bulk-ingest writes, for openai-bulk-embed.
+            f"{PREFIX}openai_bulk_text": FakeTable(
+                f"{PREFIX}openai_bulk_text",
+                [
+                    {
+                        "id": f"d{i}",
+                        "url": f"https://x/{i}",
+                        "text": f"Document {i}.",
+                        "language": "en",
+                        "source_token_count": 4,
+                    }
+                    for i in range(3)
+                ],
+            ),
             # The clips table frame-embed binds to. chunk-videos writes a
             # *different* view name (see STEP_ARGS) so it still issues the DDL.
             f"{PREFIX}video_clips": FakeTable(
@@ -148,6 +162,10 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     videos = tmp_path / "data" / "videos"
     videos.mkdir(parents=True)
     (videos / "sample.mp4").write_bytes(b"\x00\x00\x00 ftypmp42")
+    # openai-bulk-report renders the newest run file; an empty run still renders.
+    runs = tmp_path / "reports" / "openai_bulk"
+    runs.mkdir(parents=True)
+    (runs / f"{PREFIX}openai_bulk_text_20260101T000000Z.json").write_text("{}")
     return conn
 
 

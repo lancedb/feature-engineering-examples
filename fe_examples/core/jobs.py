@@ -410,6 +410,28 @@ def format_detail(
     return "\n".join(lines)
 
 
+def sample_progress(job: Any, progress_log: list[dict[str, Any]] | None) -> None:
+    """Append ``job.progress()`` to ``progress_log``, stamped with the client's clock.
+
+    The snapshot carries the scheduler's view (``phase``, ``active_workers``,
+    ``rows_computed``, ``worker_fleet``), which the job result only summarizes
+    once the job ends. A job without ``progress`` (or a failed read) adds
+    nothing: the log is diagnostic detail, never a reason to stop waiting.
+    """
+    if progress_log is None:
+        return
+    progress = getattr(job, "progress", None)
+    if not callable(progress):
+        return
+    try:
+        snapshot = progress()
+    except Exception as exc:  # noqa: BLE001 - progress is optional detail
+        logger.debug("progress() failed: %s", exc)
+        return
+    if isinstance(snapshot, dict):
+        progress_log.append({"client_ms": int(time.time() * 1000), **snapshot})
+
+
 def wait_for_job(
     job: Any,
     *,
@@ -417,18 +439,22 @@ def wait_for_job(
     poll_s: float = 5.0,
     on_progress: Callable[[str, str], None] | None = None,
     label: str = "job",
+    progress_log: list[dict[str, Any]] | None = None,
 ) -> Any:
     """Block until ``job`` is terminal, logging progress, then return ``job.wait()``.
 
     ``job.wait`` alone is silent for the whole run; refreshing the record and
     the ``claim_complete`` events every ``poll_s`` gives a heartbeat in the logs.
     Raises ``JobFailedError`` / ``JobCancelledError`` / ``TimeoutError`` from
-    ``wait`` itself so callers see the SDK's own error types.
+    ``wait`` itself so callers see the SDK's own error types. ``progress_log``
+    collects one :func:`sample_progress` snapshot per poll, and a last one at
+    the end.
     """
     deadline = time.monotonic() + timeout.total_seconds()
     last_line = None
     while True:
         status = refresh_status(job)
+        sample_progress(job, progress_log)
         if status in TERMINAL_STATUSES:
             break
         summary = progress_summary(
@@ -445,3 +471,180 @@ def wait_for_job(
         time.sleep(min(poll_s, max(0.0, deadline - time.monotonic())))
     remaining = max(1.0, deadline - time.monotonic())
     return job.wait(timeout=timedelta(seconds=remaining))
+
+
+# --- refresh-job diagnostics ------------------------------------------------
+#
+# A finished ``function_refresh`` job reports its own timeline in
+# ``result["summary"]`` (``*_at_millis`` marks, worker and split counts, a
+# batch-latency histogram), and its events carry one record per split. The
+# helpers below turn those into plain rows for a run report. Every one of them
+# tolerates a missing field: older servers omit some marks.
+
+# (mark, phase that ends at it), in order. A phase starts at the previous mark
+# that is present, or at the job's creation. ``queued_at_millis`` and
+# ``execution_started_at_millis`` come from the job's lifecycle events (see
+# :func:`lifecycle_marks`); the rest from the result summary.
+SCHEDULING_MARKS: tuple[tuple[str, str], ...] = (
+    ("queued_at_millis", "admission"),
+    ("execution_started_at_millis", "queue wait"),
+    ("supervisor_started_at_millis", "supervisor start"),
+    ("planned_at_millis", "planning"),
+    ("first_worker_launched_at_millis", "worker launch"),
+    ("first_worker_ready_at_millis", "worker cold start"),
+    ("first_split_started_at_millis", "dispatch"),
+    ("last_split_finished_at_millis", "execution"),
+    ("publications_done_at_millis", "publish"),
+    ("finished_at_millis", "finalize"),
+)
+
+
+def result_summary(result: Any) -> dict[str, Any]:
+    """``result["summary"]`` of a refresh job as a dict (empty when absent)."""
+    payload = result.model_dump() if hasattr(result, "model_dump") else result
+    if isinstance(payload, (bytes, str)):
+        try:
+            payload = json.loads(payload)
+        except (ValueError, TypeError):
+            return {}
+    summary = payload.get("summary") if isinstance(payload, dict) else None
+    return dict(summary) if isinstance(summary, dict) else {}
+
+
+def _payload(row: dict[str, Any]) -> dict[str, Any]:
+    value = row.get("payload")
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, (bytes, str)) and value:
+        try:
+            decoded = json.loads(value)
+        except (ValueError, TypeError):
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+    return {}
+
+
+def _ms(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value)
+
+
+def lifecycle_marks(events: Any) -> dict[str, int]:
+    """When the job was admitted to the queue and when execution started, from its events."""
+    marks: dict[str, int] = {}
+    for row in event_rows(events):
+        at = _ms(row.get("updated_at_millis"))
+        if at is None:
+            continue
+        state = str(row.get("state") or "").lower()
+        if state == "queued":
+            marks.setdefault("queued_at_millis", at)
+        elif _payload(row).get("phase") == "execution_started":
+            marks.setdefault("execution_started_at_millis", at)
+    return marks
+
+
+def scheduling_breakdown(
+    summary: dict[str, Any],
+    creation_ms: int | None,
+    marks: dict[str, int] | None = None,
+) -> list[dict[str, Any]]:
+    """The job's phases in order: ``{phase, start_ms, end_ms, seconds}``.
+
+    Missing marks are skipped, so their time folds into the next phase. A mark
+    earlier than the one before it (clock skew between services) counts as zero.
+    """
+    stamps = {
+        **{k: v for k, v in summary.items() if _ms(v) is not None},
+        **(marks or {}),
+    }
+    start = _ms(creation_ms)
+    phases: list[dict[str, Any]] = []
+    for key, label in SCHEDULING_MARKS:
+        end = _ms(stamps.get(key))
+        if end is None:
+            continue
+        if start is None:
+            start = end
+            continue
+        end = max(end, start)
+        phases.append(
+            {
+                "phase": label,
+                "start_ms": start,
+                "end_ms": end,
+                "seconds": (end - start) / 1000,
+            }
+        )
+        start = end
+    return phases
+
+
+def split_records(events: Any) -> list[dict[str, Any]]:
+    """One row per executed split, from the ``claim_complete`` events, oldest first.
+
+    Each split names its worker, its row range and timing (``slot_wait_ms`` is
+    time queued on the worker before an executor took it), and carries the
+    utilization of the claim that completed it.
+    """
+    out: list[dict[str, Any]] = []
+    for row in event_rows(events):
+        if str(row.get("state") or "").lower() != "claim_complete":
+            continue
+        payload = _payload(row)
+        completion = payload.get("function_worker_completion") or {}
+        utilization = completion.get("utilization") or {}
+        for rec in payload.get("function_refresh_split_records") or ():
+            latency = rec.get("batch_latency") or {}
+            out.append(
+                {
+                    "split_id": rec.get("split_id"),
+                    "worker_id": rec.get("worker_id") or completion.get("worker_id"),
+                    "fragment_id": rec.get("fragment_id"),
+                    "rows": rec.get("rows_assigned"),
+                    "batches": rec.get("batches"),
+                    "attempts": rec.get("attempts"),
+                    "started_ms": _ms(rec.get("started_at_millis")),
+                    "finished_ms": _ms(rec.get("finished_at_millis")),
+                    "execution_ms": rec.get("execution_millis"),
+                    "slot_wait_ms": rec.get("slot_wait_millis"),
+                    "upload_ms": rec.get("upload_millis"),
+                    "finalize_ms": rec.get("finalize_millis"),
+                    "batch_latency_max_ms": (latency.get("max_micros") or 0) / 1000,
+                    "cpu_utilization": utilization.get("cpu_utilization"),
+                    "peak_memory_bytes": utilization.get("peak_memory_bytes"),
+                    "memory_limit_bytes": utilization.get("memory_limit_bytes"),
+                    "resource_class": completion.get("resource_class"),
+                }
+            )
+    return sorted(out, key=lambda r: (r["started_ms"] is None, r["started_ms"] or 0))
+
+
+def executor_processes(events: Any) -> int | None:
+    """The most executor processes any worker reported when it claimed a split."""
+    seen = [
+        n
+        for row in event_rows(events)
+        if str(row.get("state") or "").lower() == "claim"
+        and (n := _ms(_payload(row).get("executor_processes"))) is not None
+    ]
+    return max(seen) if seen else None
+
+
+def resource_decisions(events: Any) -> list[dict[str, Any]]:
+    """The scheduler's worker-count decisions: ``{at_ms, action, worker_count, reason}``."""
+    out = []
+    for row in event_rows(events):
+        decision = _payload(row).get("function_refresh_resource_decision")
+        if not isinstance(decision, dict):
+            continue
+        out.append(
+            {
+                "at_ms": _ms(row.get("updated_at_millis")),
+                "action": decision.get("action"),
+                "worker_count": decision.get("worker_count"),
+                "reason": decision.get("reason"),
+            }
+        )
+    return sorted(out, key=lambda r: r["at_ms"] or 0)

@@ -87,7 +87,7 @@ fe_examples/
 │   └── jobs.py        Job/JobInfo formatting shared by the CLI, TUI and refresh flow
 ├── examples/     one subpackage per example; each exports EXAMPLE (spec) + step modules
 │   ├── fineweb/  images/  pdf/  text/  audio/  debugging/  video/
-│   ├── openai_api/   optional: openai-setup + Moderations, Embeddings and Decisions Functions
+│   ├── openai_api/   optional: openai-setup + Moderations, Embeddings, Decisions and bulk-embedding Functions
 │   └── _shared/  clip.py  blip.py  minilm.py  (model Functions used by >1 example)
 ├── ops/          jobs, functions, stats, cleanup, delete-table CLIs
 └── tui/          Textual runner: Tables · Jobs · Functions · Tools · Examples
@@ -131,7 +131,10 @@ uv sync --group dev --extra search
 
 `openai-embed --query-text` embeds its query with OpenAI on your machine instead,
 which needs the `openai` extra (`uv sync --group dev --extra openai`). No other
-OpenAI step needs anything installed locally.
+OpenAI step needs anything installed locally. `openai-bulk-report` draws its PDF
+with matplotlib, which the `report` extra adds (the dev group already has it).
+`uv sync` removes what the flags you pass leave out, so pass every extra you use
+in one command (`uv sync --group dev --all-extras` installs them all).
 
 ## Configure
 
@@ -329,6 +332,7 @@ uv run openai-classify      # Decisions: predicted_category, price_tier, p_outdo
 | `openai-embed` | Embeddings, `text-embedding-3-small` | 200 | under $0.001 |
 | `openai-classify` | Decisions, `gpt-6-luna` | 200 | about $0.01 |
 | `openai-rate` | Decisions, `gpt-6-luna` | 200 | about $0.03 |
+| `openai-bulk-embed` | Embeddings, `text-embedding-3-small` | 10,000 (up to 100,000) | about $0.14 |
 
 First full run on the demos cluster, 2026-11-10 (lancedb 0.42.0b9, openai
 3.46.0), all 200 rows `status=ok` in every step:
@@ -360,6 +364,134 @@ What each row gets when OpenAI does not answer (AUTHORING §3c):
 
 Neutral values are permanent: a refresh only fills NULL rows. Filter on
 `status = 'ok'` (`mod_status` for moderation) before using a column.
+
+#### Bulk embeddings (10k–100k rows)
+
+Embeds a whole table in one refresh at the speed the account's rate limit
+allows, and records enough about the run to report on it afterwards. It calls
+the synchronous Embeddings endpoint (`POST /v1/embeddings`) from the
+Function, not the Batch API, so every request is timed inside the job.
+
+```bash
+uv run openai-bulk-ingest            # once: 10,000 FineWeb-Edu docs -> openai_bulk_text (--rows up to 100,000)
+uv run openai-bulk-embed             # each run: fresh openai_bulk_embed, embedding + token_count + diagnostics -> reports/openai_bulk/<table>_<UTC>.json
+uv run openai-bulk-report            # the newest run file -> a one-page PDF beside it (offline)
+```
+
+The ingest step streams the documents (200–2,000 tokens each by FineWeb's count)
+into `openai_bulk_text`, a plain table that is never bound, and records its own
+timing next to the run files. Ingest once, or again to change `--rows`.
+
+**Every embed run starts from a fresh table.** It replaces `openai_bulk_embed`
+with a copy of `openai_bulk_text`'s plain columns, so each run binds an empty
+column and times a full refresh. Nothing is incremental, and a Function change
+never meets an old binding. The copy also caps what a refresh can send.
+
+**Automatic refresh is off.** By default, declaring a Function column makes the
+server start its own refresh with default sizing, racing the one the step
+submits. The step binds with `auto_refresh_enabled=False`, so its sized refresh
+is the only one. If an automatic job still appears on the table, the run file
+lists it under `refresh.automatic_jobs` and the step logs a warning. The run
+file always reports the job that did the work.
+
+`openai_bulk_embedding` tokenizes each row once on the worker with tiktoken
+(`cl100k_base`) and sends the token IDs, packing each request up to 2,048
+inputs and 300,000 tokens. Each row gets these columns:
+
+| Column | Meaning |
+|---|---|
+| `embedding` | 1536-d vector (`--dim` for less); zeros unless `embed_status` is `ok` or `truncated` |
+| `token_count` | the derived column: the row's full cl100k count (`truncated` rows sent their first 8,191) |
+| `embed_status` | `ok`, `truncated`, `empty` or `rejected` |
+| `batch_id`, `batch_started_ms`, `batch_ms` | the Function call that embedded the row (`host/pid/seq`), when it started and how long it took |
+| `batch_rows`, `batch_tokens`, `batch_requests` | its rows, the tokens it sent, and in how many requests |
+| `batch_api_ms`, `batch_wait_ms`, `batch_retries` | time in requests (summed over threads), time held by the rate limiter, retried requests |
+| `rl_limit_tpm`, `rl_min_remaining_tokens` | the account limit and the lowest org-wide remaining tokens OpenAI reported to that call |
+
+**Sizing to the cluster.** Before binding, the step reads the most recent
+refresh jobs and plans for the most workers any of them launched (`--instances`
+overrides). On demos that was 5 before the first bulk run, and 9 after it. It asks for one executor process per worker; the
+server's default is 4, and each process is a separate instance of the Function
+with its own limiter. It sets the maximum rows per Function call (`batch_size`) to give every
+instance at least two calls, between 256 and 2,048 rows. On the first run the
+server's own splits kept calls far smaller than that; see below. Each instance
+gets `85% / instances` of the account's tokens and requests per minute, and no
+request carries more than one instance-minute of tokens. The instances learn the real limits from
+OpenAI's `x-ratelimit-*` headers, which are org-wide; until then they assume
+1M TPM and 3,000 RPM. When the remaining tokens OpenAI reports would dip into
+the last 15%, they wait for the window to reset. A 429 or 5xx is retried up to
+8 times, honouring `retry-after`. `--tpm` / `--rpm` cap the limits to use less
+than the account allows. The sizing is fixed in the binding: re-ingest to
+re-plan.
+
+| Rows | Tokens (about) | Cost | Time at 1M TPM | at 5M TPM | at 10M TPM |
+|---|---|---|---|---|---|
+| 10,000 | 7M | $0.14 | ~8 min | ~1.7 min | ~50 s |
+| 100,000 | 70M | $1.40 | ~82 min | ~17 min | ~8 min |
+
+These are OpenAI-bound times. At 10M TPM the cluster's call size is the limit
+instead (see the first runs below). Tokens are cl100k counts measured at 10k
+rows (686 per document on average).
+
+The run file holds:
+- the plan and the cluster profile behind it;
+- the job's scheduling timeline from creation to finish (queue, planning, worker launch and cold start, dispatch, execution, publish);
+- a progress snapshot per poll;
+- every split, with its worker, timing and slot wait, plus CPU and memory use;
+- every batch;
+- the rate-limit state the instances saw;
+- the table's schema, token distribution, status counts, sampled vector norms, sample rows and row 0's nearest neighbours.
+
+The report draws headline numbers, the scheduling phases, every call per
+instance, tokens per minute against the limit, the token histogram and batch
+statistics on one page.
+
+First run on the demos cluster, 2026-11-10 (500 rows, lancedb 0.42.0b9, openai
+3.46.0, tiktoken 0.14.0): all 500 rows `ok`, every column filled, vector norms
+0.999–1.001. 349,022 tokens were sent (FineWeb's own count: 357,860), for
+about $0.007, with 0 retries.
+
+| Measure | Result |
+|---|---|
+| Register | 101 s (first bake of the openai + tiktoken environment) |
+| Job | 37.8 s |
+| Scheduling (creation → first split) | 7.5 s: admission 1.9, queue 0.4, supervisor 2.2, planning 0.6, worker launch 0.6, cold start 1.0, dispatch 0.8 |
+| First split → first Function call | 9.2 s, visible only from `batch_started_ms` |
+| Execution | 22.1 s |
+| Publish + finalize | 8.2 s |
+| Workers | 9 launched, 7 ran Function calls; 1 executor process each (as asked) |
+| Splits and calls | 25 splits of 20 rows, 64 calls of 2–12 rows (median 8) with `batch_size` 256. Each call was one request of about 5.7k tokens |
+| Call time | median 0.31 s; an instance's first call takes 1.7 s (tiktoken loads its encoding) |
+| Rate limit | the key's limit is 10M TPM; the run peaked at 1.6M TPM and never dropped below 9.97M remaining |
+
+At this size the server's call granularity limits throughput, not OpenAI.
+
+Second run, 10,000 rows, the same day: all 10,000 rows `ok`, 6,855,140 tokens
+(about $0.137), 0 retries, a 10M TPM limit never below 6.76M remaining.
+
+The run also found the automatic-refresh race. The bind started a server
+refresh 0.5 s before the step's own, and that automatic job did all the work
+with default sizing. The step's job (with `batch_size` 556 and one process per
+worker) queued for 58 s, then found nothing left. The run file had captured
+the empty job. Both are fixed: automatic refresh is now off, and the run file
+reports the job that did the work.
+
+The automatic job, by the server's defaults:
+
+| Measure | Result |
+|---|---|
+| Workers | 16 launched, 15 ready, 4 executor processes each |
+| Scheduling (creation → first split) | 7.1 s: admission 1.1, queue 0.4, supervisor 2.1, planning 0.9, worker launch 0.7, cold start 0.7, dispatch 1.2 |
+| Execution | 32.8 s |
+| Publish + finalize | 8.6 s |
+| Splits and calls | 100 splits of 100 rows, 3–7 calls each: 430 calls, about 23 rows per call |
+
+Splits grow with the table: 10 rows at 200, 20 at 500, 100 at 10k. Calls stay
+a few per split.
+
+The Function's per-batch ids collided in that run: every executor process is
+pid 1 in its sandbox, so 4 processes per worker shared ids. They now carry a
+random suffix. A 10k run with the step's own sizing is still to do.
 
 ## Inspecting state
 
@@ -464,6 +596,34 @@ error payload instead of a release:
   If the clone fallback fires, that is a bug to file. Confirmed for the OpenAI
   copies on 2026-11-10: moderation + Decisions on `openai_fineweb`, embeddings
   + Decisions on `openai_products_p1`, both appended without a clone.
+- **The bulk embedding run** (`openai-bulk-embed`, first run 2026-11-10 at
+  500 rows):
+  - A struct output with a fixed-size-list field **works**: all 14 sibling
+    columns filled, 0 NULLs.
+  - **`refresh_column_async(batch_size=...)` did not raise the rows per call.**
+    With `batch_size=256`, 500 rows ran as 25 splits of 20 rows and 64 calls
+    of 2–12 rows. That is under the split size too, so something else (a
+    byte budget?) splits further. `batch_size` is documented as a maximum, so
+    this is not a violation. But there is no setting that makes a call bigger,
+    which caps how many inputs one OpenAI request can carry. Does it change
+    at 10k rows?
+  - `max_executor_processes_per_worker=1` **is honoured** (`executor_processes`
+    1 in every claim).
+  - Workers **can reach** tiktoken's download host.
+  - 429s: none, but not exercised: the key allows 10M TPM and the run peaked
+    at 1.6M.
+  - About 9 s pass between the first split starting and the first Function
+    call. That is instance start-up, and the job summary does not show it.
+- **Binding races an automatic refresh.** `add_columns` defaults to
+  `auto_refresh_enabled=True`, so the server starts its own refresh of a new
+  Function column at bind time, with default sizing. It ran 0.5 s before the
+  step's own `refresh_column_async`. Whichever runs first computes every row,
+  and the other finds 0, so a step's `RefreshOutcome` can describe the empty
+  job. Only the bulk step turns it off (`add_function_column(auto_refresh=False)`);
+  every other step here still races. Worth confirming that
+  `auto_refresh_enabled=False` stops the bind-time job, not only later ones.
+- **Executor processes share pid 1.** Every executor process sees itself as
+  pid 1 in its sandbox, so `host/pid` does not identify an instance.
 - **Struct binding refresh** — `fineweb-text-stats` refreshes through
   `word_count`; are all four siblings filled? The step logs per-column NULL
   counts and refreshes a still-all-NULL sibling by name.
