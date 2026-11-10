@@ -1,6 +1,6 @@
 """Arrow schema builders for Function inputs and outputs.
 
-The ``@udf`` decorator infers simple types from annotations (``str``, ``int``,
+The ``@function`` decorator (``@udf`` before 0.42) infers simple types from annotations (``str``, ``int``,
 ``float``, ``bytes``, ``list[float]``…) but anything richer — a fixed-size
 vector, a struct that expands into sibling columns, a nullable input — needs an
 explicit ``input_schema`` + ``output_schema`` pair. These helpers build them
@@ -17,6 +17,7 @@ reader rather than materialized bytes, so the two live together.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from typing import Any
 
@@ -113,8 +114,45 @@ def list_of_struct(name: str, **fields: pa.DataType | pa.Field) -> pa.Field:
     return pa.field(name, pa.list_(_item(struct)), nullable=False)
 
 
+def decision_struct(questions_json: str) -> pa.Schema:
+    """The named-struct output of a Decisions Function, from its question set.
+
+    One field per answer value: a predicate becomes ``p_<name>`` (float64), a
+    choice ``<name>`` (string) and ``<name>_confidence`` (float64), a score
+    ``<name>`` and ``<name>_confidence`` (float64); ``status`` closes the struct.
+    The question set is the same JSON string the Function body parses, so the
+    schema and the body cannot drift (AUTHORING §3c).
+    """
+    fields: dict[str, pa.DataType] = {}
+
+    def add(name: str, dtype: pa.DataType) -> None:
+        if name in fields or name == "status":
+            raise ValueError(f"question set defines column {name!r} twice")
+        fields[name] = dtype
+
+    for question in json.loads(questions_json):
+        name, kind = question.get("name"), question.get("type")
+        if not name:
+            raise ValueError(
+                f"every question needs a name, which names its column: {question}"
+            )
+        if kind == "predicate":
+            add(f"p_{name}", pa.float64())
+        elif kind == "choice":
+            add(name, pa.string())
+            add(f"{name}_confidence", pa.float64())
+        elif kind == "score":
+            add(name, pa.float64())
+            add(f"{name}_confidence", pa.float64())
+        else:
+            raise ValueError(f"unknown question type {kind!r} for {name!r}")
+    if not fields:
+        raise ValueError("a question set needs at least one question")
+    return struct_out(**fields, status=pa.string())
+
+
 def output_kind(udf_def: Any) -> str:
-    """``"scalar"`` or ``"named_struct"`` from a ``UdfDefinition``."""
+    """``"scalar"`` or ``"named_struct"`` from a ``FunctionDefinition``."""
     return str(udf_def.registration_request.signature.output.kind)
 
 

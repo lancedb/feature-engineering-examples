@@ -39,7 +39,7 @@ Both are incremental and safe to re-run.
 
 ## 3. The Function recipe
 
-FEv2 ships a Function as **source text**. `lancedb.functions.udf` reads the
+FEv2 ships a Function as **source text**. `lancedb.function` (`udf` before 0.42) reads the
 function's source, re-emits imports of installed modules, inlines referenced
 module globals that are literals, and rejects everything else. That gives one
 shape every Function in this repo follows:
@@ -86,11 +86,11 @@ Rules (the packager raises at build time if you break them; `package_udf` adds
 friendlier messages for the common ones):
 
 1. **Module-level `def` or `class`.** No closures, lambdas, `functools.partial`,
-   decorators other than `@udf`, `*args`/`**kwargs`, or parameter defaults on the
+   decorators other than `@function`, `*args`/`**kwargs`, or parameter defaults on the
    callable. A nested class is rejected — it would capture its enclosing scope.
 2. **Everything inside the body.** Imports and helper functions live in the body.
    Modules from this package are not installed on the worker.
-   *(0.41's `udf(code=[module, ...])` ships real modules with the Function.
+   *(`function(code=[module, ...])`, new in 0.41, ships real modules with the Function.
    Unused here so far; see §7.)*
 3. **Module globals are literals or `None`.** `MODEL_ID = "..."`, `DIM = 384`.
    A dict, list, or loaded model at module scope is rejected. `globals_override`
@@ -201,6 +201,45 @@ class clip_image_embedding:
 - **Testing a batch body** needs no weights: construct the class, assign the
   stubbed checkpoint to its private attribute, and call it with a `pa.Array`.
   See `test_clip_batch_handles_nulls_and_undecodable_bytes`.
+
+### 3c. Functions that call an external API
+
+The OpenAI Functions (`fe_examples/examples/openai_api/`) are class Functions
+whose `_load()` builds an API client instead of a model. Four rules on top of
+§3b:
+
+- **Credentials are Secrets.** Register with `secrets=[openai_secret(cfg)]`
+  (§8); the client finds `OPENAI_API_KEY` itself. Check the Secret exists
+  before registering (`common.openai_secrets`), so a missing one says how to
+  create it.
+- **Decide per failure whether the row is answered.** A refresh only fills
+  NULL rows, so a neutral value is permanent:
+
+  | Situation | Body does | Row |
+  |---|---|---|
+  | NULL or blank input | neutral value, `status="empty"` | filled |
+  | The API rejects this row (400, 422) | neutral value, `status="rejected"` | filled |
+  | A 400 naming a request parameter, or two or more rows rejected with no success in between (counted across batches) | raise | NULL, computed again |
+  | One Decisions question refused | `NaN` for it, its name in `status` | filled |
+  | 429, 5xx, timeout after the SDK's retries | raise | NULL, computed again |
+  | 401, 403, unknown model, no quota | raise at once, naming `openai-setup` | NULL |
+
+  Never put the API's error text in a column or an exception message: an
+  authentication error echoes part of the key. Raise `from None`.
+- **The output schema is a module string.** A Decisions question set decides
+  the output columns, so it is a JSON string constant (`QUESTIONS_JSON`)
+  rebound with `globals_override` per Function, and
+  `core.types.decision_struct()` builds the Arrow schema from the same string.
+  One class therefore serves several question sets as several Functions.
+- **Bound what one refresh can send.** A refresh cannot be capped by row
+  count, so each step binds to its own `openai_*` copy of at most `--rows`
+  rows (`common.ensure_snapshot`) and logs a cost estimate first.
+  Concurrency within an instance is the `max_concurrency` initialization
+  field; the platform decides how many instances run.
+
+Test the body with a stub client on `self._client` that returns the SDK's
+real response types and raises its real exception classes
+(`tests/test_openai_features.py`).
 
 ### Struct outputs
 
@@ -341,15 +380,14 @@ unverified. Each would simplify code this repo currently works around:
 
 | Capability | What it replaces here |
 |---|---|
-| `udf(code=[module, ...])` | helpers copied into every Function body (rule 2) |
+| `function(code=[module, ...])` | helpers copied into every Function body (rule 2) |
 | `table.fetch_blobs` / `fetch_blob_files` | reading a Blob V2 column back on the *client* (the video example only streams it worker-side) |
-| Secrets (`db.create_secret` + `EnvVarSecret`) | `env=` in the catalog, which is plaintext |
 | `table.function_errors(...)` | reading `job.failure` after a whole job fails |
 | `add_columns(..., auto_refresh_enabled=)` | re-running a step to pick up new rows |
 
 Already adopted: class Functions, initialization fields and batch `__call__`
-(§3b), a Function in a view's `FROM` position (§6), and `BlobReader` inputs
-over a Blob V2 column (rule 6b).
+(§3b), a Function in a view's `FROM` position (§6), `BlobReader` inputs
+over a Blob V2 column (rule 6b), and Secrets (§8).
 
 ## 8. Config and credentials
 
@@ -358,6 +396,23 @@ over a Blob V2 column (rule 6b).
 environment variables go on the Function via `package_udf(env=...)`; they are
 stored in the catalog in plaintext, so `hf_token` is only forwarded when a
 builder passes `needs_hf_token=True`.
+
+A credential that must not be stored in plaintext is a **Secret**
+(`fe_examples/core/secrets.py`). Store it once with `ensure_secret`, then
+register the Function with the binding:
+
+```python
+add_function_column(..., secrets=[openai_secret(cfg)])  # an EnvVarSecret
+```
+
+The value arrives in the bound environment variable on the worker, and the
+body reads it as it would any other (`openai.OpenAI()` finds
+`OPENAI_API_KEY` itself). No API returns a stored value, so nothing in this
+repo can log one. The binding is part of the Function version: the same body
+registered without it is a different version, and `find_registered` never
+reuses it. Catch the typed errors lancedb 0.42 raises (`SecretNotFoundError`,
+`AlreadyExistsError`); on a cluster that runs Secret calls as SQL jobs they
+arrive as `JobFailedError` instead, and `core/secrets.py` handles both. `openai-setup` stores the OpenAI key; the OpenAI feature steps bind it (§3c).
 
 ## 9. Checklists
 

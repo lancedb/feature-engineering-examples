@@ -15,11 +15,21 @@ from fe_examples.examples.audio import EXAMPLE as AUDIO
 from fe_examples.examples.debugging import EXAMPLE as DEBUGGING
 from fe_examples.examples.fineweb import EXAMPLE as FINEWEB
 from fe_examples.examples.images import EXAMPLE as IMAGES
+from fe_examples.examples.openai_api import EXAMPLE as OPENAI
 from fe_examples.examples.pdf import EXAMPLE as PDF
 from fe_examples.examples.text import EXAMPLE as TEXT
 from fe_examples.examples.video import EXAMPLE as VIDEO
 
-EXAMPLES: tuple[Example, ...] = (FINEWEB, IMAGES, PDF, TEXT, AUDIO, DEBUGGING, VIDEO)
+EXAMPLES: tuple[Example, ...] = (
+    FINEWEB,
+    IMAGES,
+    PDF,
+    TEXT,
+    AUDIO,
+    DEBUGGING,
+    OPENAI,
+    VIDEO,
+)
 
 
 def all_examples() -> tuple[Example, ...]:

@@ -37,6 +37,7 @@ from fe_examples.core.tables import (
     bound_function,
     computed_columns,
     snapshot_table,
+    table_exists,
 )
 from fe_examples.core.types import output_columns
 
@@ -212,8 +213,17 @@ class StaleFunctionBinding(RuntimeError):
     """The column exists but is bound to a different Function version."""
 
 
+_DEFAULT_REMEDY = (
+    "Use a new --output-column, a fresh --table-name, or drop the table and re-ingest."
+)
+
+
 def _check_binding_is_current(
-    table: Any, columns: list[str], fn: Any, table_name: str
+    table: Any,
+    columns: list[str],
+    fn: Any,
+    table_name: str,
+    remedy: str = _DEFAULT_REMEDY,
 ) -> None:
     """Refuse to refresh a column bound to a Function version we did not build.
 
@@ -233,8 +243,7 @@ def _check_binding_is_current(
             f"{table_name}.{column} is bound to {bound}, but this step built "
             f"{current}. A Function column cannot be rebound and cannot be "
             f"dropped, so the refresh would re-run {bound} and your change "
-            f"would appear to do nothing. Use a new --output-column, a fresh "
-            f"--table-name, or drop the table and re-ingest."
+            f"would appear to do nothing. {remedy}"
         )
 
 
@@ -254,6 +263,8 @@ def add_function_column(
     on_conflict: str | None = None,
     clone_columns: list[str] | None = None,
     reuse_function: bool = True,
+    secrets: list[Any] | None = None,
+    stale_remedy: str | None = None,
     _cloned_from: str | None = None,
 ) -> RefreshOutcome:
     """Register ``udf_def``, bind it on ``table_name``, declare the column(s), refresh.
@@ -265,7 +276,11 @@ def add_function_column(
     output into sibling columns. ``computed_first``
     SQL columns are declared (and refreshed) before the binding, since nothing
     can be added after it. If the target columns already exist the binding is
-    skipped and only the incremental refresh runs.
+    skipped and only the incremental refresh runs. ``secrets`` are the
+    ``EnvVarSecret`` bindings the Function is registered with (see
+    ``fe_examples.core.secrets``). ``stale_remedy`` replaces the generic advice
+    when a column is bound to an older version, for steps that offer a better
+    way out (``--reset``).
     """
     register_timeout = register_timeout or timedelta(minutes=cfg.register_timeout_min)
     refresh_timeout = refresh_timeout or timedelta(minutes=cfg.refresh_timeout_min)
@@ -291,13 +306,16 @@ def add_function_column(
         timeout=register_timeout,
         reuse=reuse_function,
         namespace_path=cfg.namespace_path,
+        secrets=secrets,
     )
     transforms, columns = _bind(fn, inputs, output, udf_def, initialization)
 
     existing = set(table.schema.names)
     declared = False
     if all(c in existing for c in columns):
-        _check_binding_is_current(table, columns, fn, table_name)
+        _check_binding_is_current(
+            table, columns, fn, table_name, stale_remedy or _DEFAULT_REMEDY
+        )
         logger.info(
             "columns %s exist on %s; incremental refresh only", columns, table_name
         )
@@ -321,20 +339,35 @@ def add_function_column(
                     "Set on_binding_conflict: clone, or use a fresh --table-name."
                 ) from exc
             clone = f"{table_name}__{columns[0]}"
-            logger.warning(
-                "%s refused a second Function binding (%s); snapshotting base columns "
-                "into %s and binding there",
-                table_name,
-                exc,
-                clone,
-            )
-            snapshot_table(
-                conn,
-                table_name,
-                clone,
-                columns=clone_columns or base_columns(table.schema),
-                overwrite=True,
-            )
+            if table_exists(conn, clone) and set(columns) <= set(
+                conn.open_table(clone).schema.names
+            ):
+                # An earlier run already cloned and bound here. Snapshotting
+                # again would wipe its results and recompute every row (paid
+                # ones, for the OpenAI steps); refresh the clone incrementally.
+                logger.warning(
+                    "%s refused a second Function binding (%s); refreshing the "
+                    "existing clone %s (new rows in %s need a fresh clone)",
+                    table_name,
+                    exc,
+                    clone,
+                    table_name,
+                )
+            else:
+                logger.warning(
+                    "%s refused a second Function binding (%s); snapshotting base "
+                    "columns into %s and binding there",
+                    table_name,
+                    exc,
+                    clone,
+                )
+                snapshot_table(
+                    conn,
+                    table_name,
+                    clone,
+                    columns=clone_columns or base_columns(table.schema),
+                    overwrite=True,
+                )
             return add_function_column(
                 conn=conn,
                 cfg=cfg,
@@ -348,6 +381,8 @@ def add_function_column(
                 poll_s=poll_s,
                 on_conflict="fail",
                 reuse_function=reuse_function,
+                secrets=secrets,
+                stale_remedy=stale_remedy,
                 _cloned_from=table_name,
             )
         table.checkout_latest()
