@@ -1140,3 +1140,9 @@ def test_embed_step_warns_when_an_automatic_refresh_ran(
     assert run["refresh"]["automatic_jobs"] == ["auto"]
     assert run["job"]["ours"] is True  # ours did the work
     assert "turned automatic refresh off" in caplog.text
+
+
+def test_short_instance_keeps_pod_and_tag() -> None:
+    name = "function-worker-c9417953218f3133d3b876e2-9e7a6b7b51d0-3-h8xm2/1-ab12cd"
+    assert bulk_report.short_instance(name) == "h8xm2/ab12cd"
+    assert bulk_report.short_instance("pod-0/1") == "0/1"

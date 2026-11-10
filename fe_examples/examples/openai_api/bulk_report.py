@@ -448,6 +448,12 @@ def _phases(ax: Any, phases: list[dict[str, Any]]) -> None:
     _legend(ax, [Patch(color=COLORS[g], label=g) for g in present])
 
 
+def short_instance(name: str) -> str:
+    """``function-worker-…-3-h8xm2/1-ab12cd`` → ``h8xm2/ab12cd``: pod suffix and instance tag."""
+    host, _, process = str(name).partition("/")
+    return f"{host.rsplit('-', 1)[-1][-6:]}/{process.rsplit('-', 1)[-1][-6:]}"
+
+
 def _gantt(ax: Any, bars: list[dict[str, Any]], instances: list[str]) -> None:
     _style_axis(ax, "Function calls per instance (s)")
     if not bars:
@@ -476,7 +482,7 @@ def _gantt(ax: Any, bars: list[dict[str, Any]], instances: list[str]) -> None:
             edgecolor=COLORS["surface"],
             linewidth=0.8,
         )
-    short = [name.split("/")[0][-14:] + "/" + name.split("/")[-1] for name in instances]
+    short = [short_instance(name) for name in instances]
     if len(instances) <= 24:
         ax.set_yticks(range(len(instances)), short, fontsize=6, color=COLORS["ink2"])
     else:

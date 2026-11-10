@@ -491,7 +491,32 @@ a few per split.
 
 The Function's per-batch ids collided in that run: every executor process is
 pid 1 in its sandbox, so 4 processes per worker shared ids. They now carry a
-random suffix. A 10k run with the step's own sizing is still to do.
+random suffix.
+
+Third run, 10,000 rows on a fresh copy with automatic refresh off: all 10,000
+rows `ok`, $0.137, 0 retries. No automatic job ran, and the step's own refresh
+did the work with the plan's sizing:
+
+| Measure | Server defaults (second run) | The plan's sizing (third run) |
+|---|---|---|
+| `batch_size` · processes per worker | default · 4 | 313 · 1 (honoured) |
+| Workers | 16 | 25 (the plan assumed 16) |
+| Splits | 100 of 100 rows | 30 of 333 rows |
+| Function calls | 430, about 23 rows each | 264, median 32 rows (max 128), 1 request each |
+| Scheduling (creation → first split) | 7.1 s | 8.3 s |
+| Execution | 32.8 s | 95.9 s |
+| Job | 88.9 s | 112.2 s |
+
+A bigger `batch_size` made the splits bigger, and calls a little bigger. The
+server still made about 10 calls per split.
+
+**The rate limiter made this run slower.** Calls spent 478 s in total waiting
+on it, 75% of call time. Each instance holds to `85% / 16` of the account's
+10M TPM, so a 333-row split (about 228k tokens) needs at least 26 s, and
+splits took a median 22.9 s. Meanwhile OpenAI never reported less than 9.45M
+tokens remaining. The fixed share is too strict whenever fewer instances are
+busy than planned: workers start in waves, and in the last 45 s one instance
+ran alone at 1/16 of the limit.
 
 ## Inspecting state
 
@@ -600,13 +625,13 @@ error payload instead of a release:
   500 rows):
   - A struct output with a fixed-size-list field **works**: all 14 sibling
     columns filled, 0 NULLs.
-  - **`refresh_column_async(batch_size=...)` did not raise the rows per call.**
-    With `batch_size=256`, 500 rows ran as 25 splits of 20 rows and 64 calls
-    of 2–12 rows. That is under the split size too, so something else (a
-    byte budget?) splits further. `batch_size` is documented as a maximum, so
-    this is not a violation. But there is no setting that makes a call bigger,
-    which caps how many inputs one OpenAI request can carry. Does it change
-    at 10k rows?
+  - **`refresh_column_async(batch_size=...)` raises rows per call only a
+    little.** At 500 rows, `batch_size=256` gave 25 splits of 20 rows and 64
+    calls of 2–12 rows. At 10k, `batch_size=313` gave 30 splits of 333 rows
+    (100 rows by default) and calls of median 32 rows (max 128), about 10 per
+    split either way. `batch_size` is documented as a maximum, so this is not a
+    violation. But no setting makes a call bigger, which caps how many inputs
+    one OpenAI request can carry.
   - `max_executor_processes_per_worker=1` **is honoured** (`executor_processes`
     1 in every claim).
   - Workers **can reach** tiktoken's download host.
@@ -620,8 +645,8 @@ error payload instead of a release:
   step's own `refresh_column_async`. Whichever runs first computes every row,
   and the other finds 0, so a step's `RefreshOutcome` can describe the empty
   job. Only the bulk step turns it off (`add_function_column(auto_refresh=False)`);
-  every other step here still races. Worth confirming that
-  `auto_refresh_enabled=False` stops the bind-time job, not only later ones.
+  every other step here still races. `auto_refresh_enabled=False` stops the
+  bind-time job too: confirmed at 10k rows.
 - **Executor processes share pid 1.** Every executor process sees itself as
   pid 1 in its sandbox, so `host/pid` does not identify an instance.
 - **Struct binding refresh** — `fineweb-text-stats` refreshes through
