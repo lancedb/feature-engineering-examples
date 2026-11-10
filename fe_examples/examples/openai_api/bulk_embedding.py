@@ -12,14 +12,21 @@ OpenAI's rate limits:
   allows: at most 2048 inputs and 300,000 tokens each, and never more than
   this instance may send in one minute.
 * **Rate limits across instances.** Every worker instance runs its own
-  limiter, so the account's limit is shared: each instance gets
+  limiter. Until OpenAI answers, an instance holds to a fixed share,
   ``HEADROOM / instances`` of the account's tokens and requests per minute
   (``instances`` is planned by the client from the cluster's size). OpenAI's
-  ``x-ratelimit-*`` response headers are org-wide, so they replace the assumed
-  limits once seen, and a guard waits for the window to reset when the
-  org-wide remaining tokens would fall into the reserve. A 429 or 5xx is
-  retried here, honouring ``retry-after``; the SDK's own retries are off so
-  every retry is counted.
+  ``x-ratelimit-*`` response headers report the org's remaining tokens and
+  requests, so once one arrives the instance models OpenAI's bucket instead:
+  the reported remainder, refilled at the limit per minute since, less what
+  this instance has sent. It sends whenever a request takes at most
+  ``1 / instances`` of that headroom above the ``1 - HEADROOM`` reserve.
+  A lone instance can then use the whole limit, while ``instances`` busy ones
+  cannot all claim the same headroom at once. (A fixed share alone held a lone
+  instance to ``1 / instances`` of the limit: 75% of call time waiting on a
+  10k run.) With ``tpm`` set below the account's limit, the fixed share stays,
+  since OpenAI's count covers the whole org. A 429 or 5xx is retried here,
+  honouring ``retry-after``; the SDK's own retries are off so every retry is
+  counted.
 * **Per-batch diagnostics.** Each output row also carries its batch's
   identity, timing, token and request counts, retries and the rate-limit
   state seen, so a run can be reported after the fact with a ``GROUP BY
@@ -101,8 +108,10 @@ class openai_bulk_embedding:
         self._limit_tpm = 0  # learned from x-ratelimit-limit-*
         self._limit_rpm = 0
         self._remaining = -1  # last org-wide remaining tokens seen; -1 = none
-        self._reset_at = 0.0  # monotonic time that window resets
+        self._remaining_requests = -1
+        self._observed_at = 0.0  # monotonic time of that header
         self._sent_since = 0  # tokens this instance sent since that header
+        self._requests_since = 0
         self._seq = 0
         self._rejected_streak = 0
         self._stats: dict = {}
@@ -183,24 +192,63 @@ class openai_bulk_embedding:
         self._requests = min(cap_r, self._requests + elapsed * cap_r / 60.0)
         self._refilled_at = now
 
-    def _guard_wait(self, tokens: int, now: float) -> float:
-        """Seconds to wait so the org-wide remaining tokens stay above the reserve."""
-        if self._remaining < 0:
-            return 0.0
-        if now >= self._reset_at:
-            self._remaining = -1  # the window has reset; the header is stale
-            return 0.0
-        reserve = self._account_tpm() * (1.0 - HEADROOM)
-        if self._remaining - self._sent_since - tokens >= reserve:
-            return 0.0
-        return self._reset_at - now
+    def _follows_headers(self) -> bool:
+        """Model OpenAI's bucket once a header arrived, unless ``tpm`` caps below it."""
+        if self._remaining < 0 or self._limit_tpm <= 0:
+            return False
+        return not (self.tpm and self.tpm < self._limit_tpm)
+
+    @staticmethod
+    def _bucket_wait(limit, remaining, since, used, claim, elapsed) -> float:
+        """Seconds until ``claim`` fits in OpenAI's bucket of ``limit`` per minute.
+
+        The bucket held ``remaining`` ``elapsed`` seconds ago and refills at
+        ``limit`` per minute; ``used`` is what this instance took since. A
+        claim fits while what is left stays above the ``1 - HEADROOM`` reserve.
+        """
+        rate = limit / 60.0
+        # Drained by what this instance sent, refilled since, never above full.
+        level = min(float(limit), remaining - since + elapsed * rate)
+        reserve = limit * (1.0 - HEADROOM)
+        # A claim larger than the whole headroom waits for a full bucket only;
+        # the tolerance stops float rounding from leaving a need no refill
+        # can meet, since the level is capped at the limit.
+        need = min(claim, limit - reserve) - (level - reserve)
+        return need / rate if need > limit * 1e-9 else 0.0
+
+    def _org_wait(self, tokens: int, now: float) -> float:
+        """Seconds until ``tokens`` is at most ``1 / instances`` of OpenAI's headroom."""
+        elapsed = max(now - self._observed_at, 0.0)
+        wait = self._bucket_wait(
+            self._limit_tpm,
+            self._remaining,
+            self._sent_since,
+            tokens,
+            tokens * self.instances,
+            elapsed,
+        )
+        if self._remaining_requests >= 0 and self._limit_rpm > 0:
+            wait = max(
+                wait,
+                self._bucket_wait(
+                    self._limit_rpm,
+                    self._remaining_requests,
+                    self._requests_since,
+                    1,
+                    self.instances,
+                    elapsed,
+                ),
+            )
+        return wait
 
     def _acquire(self, tokens: int) -> float:
         """Block until this instance may send ``tokens``; return the seconds waited.
 
-        A request packed before a lower limit was learned can exceed the new
-        bucket size; it goes out once the bucket is full and leaves it in
-        debt, rather than waiting forever.
+        Follows OpenAI's org-wide headroom once a header has arrived (see the
+        module docstring), else the fixed per-instance share. A request packed
+        before a lower limit was learned can exceed the share's bucket; it goes
+        out once the bucket is full and leaves it in debt, rather than waiting
+        forever.
         """
         import time
 
@@ -209,14 +257,18 @@ class openai_bulk_embedding:
             with self._lock:
                 now = time.monotonic()
                 self._refill(now)
-                cap_t, cap_r = self._capacity_tokens(), self._capacity_requests()
-                need_t = (min(tokens, cap_t) - self._tokens) * 60.0 / cap_t
-                need_r = (1.0 - self._requests) * 60.0 / cap_r
-                delay = max(need_t, need_r, self._guard_wait(tokens, now))
+                if self._follows_headers():
+                    delay = self._org_wait(tokens, now)
+                else:
+                    cap_t, cap_r = self._capacity_tokens(), self._capacity_requests()
+                    need_t = (min(tokens, cap_t) - self._tokens) * 60.0 / cap_t
+                    need_r = (1.0 - self._requests) * 60.0 / cap_r
+                    delay = max(need_t, need_r)
                 if delay <= 0:
                     self._tokens -= tokens
                     self._requests -= 1.0
                     self._sent_since += tokens
+                    self._requests_since += 1
                     return waited
             delay = min(max(delay, 0.05), MAX_WAIT_S)
             time.sleep(delay)
@@ -243,7 +295,7 @@ class openai_bulk_embedding:
         limit_t = self._header_int(headers, "x-ratelimit-limit-tokens")
         limit_r = self._header_int(headers, "x-ratelimit-limit-requests")
         remaining = self._header_int(headers, "x-ratelimit-remaining-tokens")
-        reset = self._duration_s(headers.get("x-ratelimit-reset-tokens") or "")
+        remaining_r = self._header_int(headers, "x-ratelimit-remaining-requests")
         with self._lock:
             if limit_t > 0:
                 self._limit_tpm = limit_t
@@ -252,8 +304,10 @@ class openai_bulk_embedding:
                 self._limit_rpm = limit_r
             if remaining >= 0:
                 self._remaining = remaining
-                self._reset_at = time.monotonic() + reset
+                self._remaining_requests = remaining_r
+                self._observed_at = time.monotonic()
                 self._sent_since = 0
+                self._requests_since = 0
                 low = self._stats.get("min_remaining", -1)
                 self._stats["min_remaining"] = (
                     remaining if low < 0 else min(low, remaining)

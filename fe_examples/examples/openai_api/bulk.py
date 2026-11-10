@@ -74,6 +74,8 @@ BULK_SCHEMA = pa.schema(
 )
 EMBED_TABLE = "openai_bulk_embed"
 NORM_SAMPLE = 100
+READ_PAGE = 10_000  # rows per read-back query
+COPY_PAGE = 5_000  # rows per query when copying the source
 SAMPLE_ROWS = 3
 
 
@@ -210,13 +212,23 @@ def _pending_tokens(table: Any, output_column: str) -> tuple[int, int]:
     if SOURCE_TOKENS not in names:
         logger.warning("%s has no %s; no token estimate", table.name, SOURCE_TOKENS)
         return int(table.count_rows(where) if where else table.count_rows()), 0
-    query = (
-        table.search().select([SOURCE_TOKENS]).limit(max(int(table.count_rows()), 1))
-    )
-    if where:
-        query = query.where(where)
-    pending = query.to_list()
+    pending = _read_all(table, [SOURCE_TOKENS], where=where)
     return len(pending), sum(bulk_plan.as_int(r.get(SOURCE_TOKENS)) for r in pending)
+
+
+def _read_all(
+    table: Any, columns: list[str], *, where: str | None = None, page: int = READ_PAGE
+) -> list[dict[str, Any]]:
+    """Every row's ``columns``, ``page`` rows per query (one query of 100k rows is a lot)."""
+    rows: list[dict[str, Any]] = []
+    while True:
+        query = table.search().select(columns)
+        if where:
+            query = query.where(where)
+        chunk = query.limit(page).offset(len(rows)).to_list()
+        rows.extend(chunk)
+        if len(chunk) < page:
+            return rows
 
 
 def _versions() -> dict[str, str]:
@@ -242,7 +254,9 @@ def _fresh_copy(conn: Any, source: str, target: str, input_column: str) -> Any:
         raise ValueError(f"{source} has no plain column {input_column!r} to embed")
     keep = [c for c in dict.fromkeys((*BULK_SCHEMA.names, input_column)) if c in plain]
     logger.info("replacing %s with a fresh copy of %s", target, source)
-    return snapshot_table(conn, source, target, columns=keep, overwrite=True)
+    return snapshot_table(
+        conn, source, target, columns=keep, overwrite=True, page_size=COPY_PAGE
+    )
 
 
 def embed_run(
@@ -447,12 +461,7 @@ def _table_contents(
     count = int(table.count_rows())
     names = table.schema.names
     wanted = ["token_count", "embed_status", SOURCE_TOKENS, *bulk_plan.BATCH_COLUMNS]
-    rows = (
-        table.search()
-        .select([c for c in wanted if c in names])
-        .limit(max(count, 1))
-        .to_list()
-    )
+    rows = _read_all(table, [c for c in wanted if c in names])
     batches = bulk_plan.batch_records(rows)
     counts = [bulk_plan.as_int(r.get("token_count")) for r in rows]
     statuses = dict(sorted(Counter(str(r.get("embed_status")) for r in rows).items()))

@@ -415,16 +415,55 @@ def test_bulk_learns_the_account_limit_from_headers(monkeypatch) -> None:
     assert capped._account_tpm() == 1_000_000
 
 
-def test_bulk_guard_waits_for_the_window_when_the_org_is_near_its_limit(clock) -> None:
-    fn = bulk_embedding.openai_bulk_embedding(instances=1)
+def _headers(limit=10_000_000, remaining=10_000_000, rpm=10_000, remaining_r=10_000):
+    return {
+        "x-ratelimit-limit-tokens": str(limit),
+        "x-ratelimit-remaining-tokens": str(remaining),
+        "x-ratelimit-limit-requests": str(rpm),
+        "x-ratelimit-remaining-requests": str(remaining_r),
+    }
+
+
+def test_bulk_lone_instance_uses_the_headroom_openai_reports(clock) -> None:
+    fn = bulk_embedding.openai_bulk_embedding(instances=16)
     fn._setup()
-    assert fn._guard_wait(10, clock.now) == 0.0  # no header yet
-    fn._remaining = 100_000  # under the 15% reserve of 1M TPM
-    fn._reset_at = clock.now + 5
-    assert fn._guard_wait(10, clock.now) == 5
-    waited = fn._acquire(10)
-    assert waited == pytest.approx(5.0)
-    assert fn._remaining == -1  # the window reset, so the header no longer applies
+    fn._observe(_headers())
+    # Each 300k request needs 1.5M reserve + 16 x 300k free: 13 fit before the
+    # level (10M - 13 x 300k = 6.1M) drops under 6.3M. The fixed share
+    # (10M x 85% / 16 per minute) would hold it to about 1.8 requests a minute.
+    assert [fn._acquire(300_000) for _ in range(13)] == [0.0] * 13
+    assert fn._acquire(300_000) > 0  # the 14th waits for OpenAI's bucket to refill
+
+
+def test_bulk_waits_for_openai_to_refill_near_the_reserve(clock) -> None:
+    fn = bulk_embedding.openai_bulk_embedding(instances=16)
+    fn._setup()
+    fn._observe(_headers(remaining=2_000_000))
+    # Needs 1.5M reserve + 16 x 100k claim = 3.1M; has 2M; refills 166,667/s.
+    assert fn._acquire(100_000) == pytest.approx(6.6, abs=0.05)
+    fn._observe(_headers(remaining_r=10))
+    # Requests: 1,500 reserve + 16 claimed > 10 left; refills 166.7/s.
+    # (The limiter sleeps at least 50 ms a step, so allow one extra step.)
+    assert fn._acquire(1) == pytest.approx((1_500 + 16 - 10) / (10_000 / 60), abs=0.1)
+
+
+def test_bulk_tiny_limits_still_send_once_openai_is_full(clock) -> None:
+    fn = bulk_embedding.openai_bulk_embedding(instances=1000)
+    fn._setup()
+    fn._observe(_headers(limit=100_000, remaining=100_000))
+    assert fn._acquire(8_191) == 0.0  # the claim is capped at the 85% headroom
+
+
+def test_bulk_tpm_below_the_account_keeps_the_fixed_share(clock) -> None:
+    fn = bulk_embedding.openai_bulk_embedding(instances=1, tpm=60_000)
+    fn._setup()
+    fn._observe(_headers())
+    assert not fn._follows_headers()
+    fn._tokens = 0.0
+    # The fixed share: 51k per minute, so 8,500 tokens take 10 s to refill.
+    assert fn._acquire(8_500) == pytest.approx(10.0, abs=0.1)
+    plain = bulk_embedding.openai_bulk_embedding()
+    assert not plain._follows_headers()  # no header yet
 
 
 def test_bulk_acquire_waits_for_the_bucket_to_refill(clock) -> None:
@@ -1146,3 +1185,11 @@ def test_short_instance_keeps_pod_and_tag() -> None:
     name = "function-worker-c9417953218f3133d3b876e2-9e7a6b7b51d0-3-h8xm2/1-ab12cd"
     assert bulk_report.short_instance(name) == "h8xm2/ab12cd"
     assert bulk_report.short_instance("pod-0/1") == "0/1"
+
+
+def test_read_all_pages_through_the_table() -> None:
+    table = FakeTable("t", [{"n": i, "e": None if i % 2 else 1} for i in range(25)])
+    assert [r["n"] for r in bulk._read_all(table, ["n"], page=10)] == list(range(25))
+    odd = bulk._read_all(table, ["n"], where="`e` IS NULL", page=4)
+    assert [r["n"] for r in odd] == list(range(1, 25, 2))
+    assert bulk._read_all(FakeTable("empty", []), ["n"]) == []
