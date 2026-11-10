@@ -330,6 +330,17 @@ uv run openai-classify      # Decisions: predicted_category, price_tier, p_outdo
 | `openai-classify` | Decisions, `gpt-6-luna` | 200 | about $0.01 |
 | `openai-rate` | Decisions, `gpt-6-luna` | 200 | about $0.03 |
 
+First full run on the demos cluster, 2026-11-10 (lancedb 0.42.0b9, openai
+3.46.0), all 200 rows `status=ok` in every step:
+
+| Step | Result |
+|---|---|
+| `openai-setup` | `ok: key delivered; 98 models listed` |
+| `openai-moderate` | 6 of 200 flagged (3.0%): violence 4, self-harm 2 |
+| `openai-rate` | Spearman 0.345 against FineWeb-Edu's `score`; mean `edu_score` 2.15 against the dataset's 3.08. The sample's scores only span 2.5–4.6, which keeps the correlation low |
+| `openai-embed` | a merino wool jacket's nearest neighbours are all apparel |
+| `openai-classify` | category accuracy 100%, 193 rows at confidence ≥ 0.9 (the synthetic catalog's categories are easy to tell apart) |
+
 Prices were read on 2026-10-29 and count input tokens only (Decisions and
 Embeddings bill no output). `--model` changes the model per binding;
 `openai-embed --dim` changes the width, which is a new Function version.
@@ -426,12 +437,16 @@ error payload instead of a release:
   would keep running the old environment, so `find_registered` reuses only a
   version that reports a comparable runtime, which no 0.41+ catalog does:
   every run registers, and the server hands back the existing version.
+  Confirmed 2026-11-10: the openai 3.46 pin registered `openai_probe@2` with
+  an unchanged source digest, and re-registering an unchanged Function
+  returned the existing version (`openai_moderation@2`, 0 rows recomputed).
 - **A batch Function returning a struct** — the Decisions and Moderations
-  Functions return a `pa.StructArray` from a batch `__call__`; no other
-  Function here does, and the cluster has not run one yet.
+  Functions return a `pa.StructArray` from a batch `__call__`. Works on the
+  cluster (2026-11-10): every sibling column filled, 0 NULLs.
 - **`NaN` and neutral values survive the write** — a refused Decisions answer
   is `NaN` so it is never recomputed. Check that the column reads back `NaN`,
-  not NULL, and that the next refresh skips the row.
+  not NULL, and that the next refresh skips the row. Not yet exercised: the
+  first run (400 Decisions rows) had no refused answers.
 - **Partial results of a failed job** — a 429 that outlasts the SDK's retries
   fails the job. Are rows from batches that succeeded before it kept?
 - **Does a Secret binding change the Function version?** — the SDK folds the
@@ -446,7 +461,9 @@ error payload instead of a release:
 - **Second Function column on one table** — the server appends bindings
   (`phalanx/src/rest/table/function_columns.rs`, `bindings.push`), so
   `image-info` → `embed` → `caption` should all land on `fe_examples_images`.
-  If the clone fallback fires, that is a bug to file.
+  If the clone fallback fires, that is a bug to file. Confirmed for the OpenAI
+  copies on 2026-11-10: moderation + Decisions on `openai_fineweb`, embeddings
+  + Decisions on `openai_products_p1`, both appended without a clone.
 - **Struct binding refresh** — `fineweb-text-stats` refreshes through
   `word_count`; are all four siblings filled? The step logs per-column NULL
   counts and refreshes a still-all-NULL sibling by name.
