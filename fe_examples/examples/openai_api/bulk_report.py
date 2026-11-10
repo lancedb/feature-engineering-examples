@@ -219,7 +219,12 @@ def summarize_run(run: dict[str, Any]) -> dict[str, Any]:
         f"{n} {s}" for s, n in statuses.items() if s not in ("ok", "truncated") and n
     )
     batch_ms = [int(b.get("batch_ms") or 0) for b in batches]
-    wait_ms = sum(int(b.get("batch_wait_ms") or 0) for b in batches)
+    # A call's wait is summed over its request threads, so it can exceed the
+    # call's own duration: cap it there, as the Gantt bars do.
+    wait_ms = sum(
+        min(int(b.get("batch_wait_ms") or 0), int(b.get("batch_ms") or 0))
+        for b in batches
+    )
     estimate = run.get("estimate") or {}
     est_cost = estimate.get("cost_usd")
 
@@ -276,7 +281,7 @@ def summarize_run(run: dict[str, Any]) -> dict[str, Any]:
             f"{fmt_int(pct(requests_per, 0.5))} / {fmt_int(rate.get('requests'))}",
         ),
         (
-            "Call time p50/p95/max",
+            "Call p50/p95/max",
             " / ".join(
                 fmt_duration(v / 1000 if v is not None else None)
                 for v in (
@@ -287,11 +292,11 @@ def summarize_run(run: dict[str, Any]) -> dict[str, Any]:
             ).replace(" ", ""),
         ),
         (
-            "Server latency p50/p95",
+            "Server p50/p95",
             "/".join(
                 fmt_duration(summary[k] / 1000 if summary.get(k) is not None else None)
                 for k in ("batch_latency_p50_millis", "batch_latency_p95_millis")
-            ),
+            ).replace(" ", ""),
         ),
         (
             "Splits · workers · procs",

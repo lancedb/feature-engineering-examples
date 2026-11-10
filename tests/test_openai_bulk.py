@@ -1193,3 +1193,11 @@ def test_read_all_pages_through_the_table() -> None:
     odd = bulk._read_all(table, ["n"], where="`e` IS NULL", page=4)
     assert [r["n"] for r in odd] == list(range(1, 25, 2))
     assert bulk._read_all(FakeTable("empty", []), ["n"]) == []
+
+
+def test_throttled_share_never_exceeds_call_time() -> None:
+    run = _run()
+    for b in run["batches"]:
+        b["batch_wait_ms"] = b["batch_ms"] * 4  # four threads all waiting
+    kpis = {label: note for label, _, note in bulk_report.summarize_run(run)["kpis"]}
+    assert kpis["Retries"] == "throttled 100% of batch time"

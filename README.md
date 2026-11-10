@@ -410,28 +410,32 @@ inputs and 300,000 tokens. Each row gets these columns:
 
 **Sizing to the cluster.** Before binding, the step reads the most recent
 refresh jobs and plans for the most workers any of them launched (`--instances`
-overrides). On demos that was 5 before the first bulk run, and 9 after it. It asks for one executor process per worker; the
-server's default is 4, and each process is a separate instance of the Function
-with its own limiter. It sets the maximum rows per Function call (`batch_size`) to give every
-instance at least two calls, between 256 and 2,048 rows. On the first run the
-server's own splits kept calls far smaller than that; see below. Each instance
-gets `85% / instances` of the account's tokens and requests per minute, and no
-request carries more than one instance-minute of tokens. The instances learn the real limits from
-OpenAI's `x-ratelimit-*` headers, which are org-wide; until then they assume
-1M TPM and 3,000 RPM. When the remaining tokens OpenAI reports would dip into
-the last 15%, they wait for the window to reset. A 429 or 5xx is retried up to
-8 times, honouring `retry-after`. `--tpm` / `--rpm` cap the limits to use less
-than the account allows. The sizing is fixed in the binding: re-ingest to
-re-plan.
+overrides; 5 on demos before the first bulk run, 25 by the last). It asks for
+one executor process per worker. The server's default is 4, and each process is
+a separate instance of the Function with its own limiter. It sets the maximum
+rows per Function call (`batch_size`) to give every instance at least two
+calls, between 256 and 2,048 rows. The executor ramps up to that maximum (see
+the fourth run below).
+
+**Rate limits.** Until OpenAI answers, each instance holds to a fixed share:
+`85% / instances` of the account's tokens and requests per minute (1M TPM and
+3,000 RPM are assumed unless `--tpm` / `--rpm` say otherwise). OpenAI's
+`x-ratelimit-*` headers report the org's remaining tokens and requests. Once
+one arrives, the instance models OpenAI's bucket: the reported remainder, less
+what it has sent since, refilled at the limit per minute. A request goes out
+when it takes at most `1 / instances` of the headroom above a 15% reserve. A
+lone instance can therefore use the whole limit, while many busy instances
+cannot all claim the same headroom. A 429 or 5xx is retried up to 8 times,
+honouring `retry-after`. `--tpm` below the account's limit keeps the fixed share
+throughout, so the job uses less than the account allows.
 
 | Rows | Tokens (about) | Cost | Time at 1M TPM | at 5M TPM | at 10M TPM |
 |---|---|---|---|---|---|
-| 10,000 | 7M | $0.14 | ~8 min | ~1.7 min | ~50 s |
-| 100,000 | 70M | $1.40 | ~82 min | ~17 min | ~8 min |
+| 10,000 | 7M | $0.14 | ~7 min | ~1.5 min | ~1 min |
+| 100,000 | 70M | $1.41 | ~70 min | ~14 min | 7.3 min (measured) |
 
-These are OpenAI-bound times. At 10M TPM the cluster's call size is the limit
-instead (see the first runs below). Tokens are cl100k counts measured at 10k
-rows (686 per document on average).
+Times are what the token limit allows, plus about 15 s of scheduling and
+commit. Tokens are cl100k counts (about 700 per document).
 
 The run file holds:
 - the plan and the cluster profile behind it;
@@ -516,7 +520,32 @@ on it, 75% of call time. Each instance holds to `85% / 16` of the account's
 splits took a median 22.9 s. Meanwhile OpenAI never reported less than 9.45M
 tokens remaining. The fixed share is too strict whenever fewer instances are
 busy than planned: workers start in waves, and in the last 45 s one instance
-ran alone at 1/16 of the limit.
+ran alone at 1/16 of the limit. The limiter now follows OpenAI's headroom
+instead (see Rate limits above).
+
+Fourth run, 100,000 rows, with that limiter and `--tpm 10000000`: all 100,000
+rows `ok`, 70,337,921 tokens (about $1.41), 0 retries, every column filled.
+
+| Measure | Result |
+|---|---|
+| Plan | 25 instances, `batch_size` 2,000, 1 process per worker (honoured) |
+| Workers · splits | 25, 40 splits of 2,500 rows |
+| Scheduling (creation → first split) | 7.0 s |
+| Execution | 419.6 s. 70.3M tokens at exactly 10M TPM would take 422 s |
+| Publish + finalize | 12.9 s |
+| Job | 439.5 s (plan predicted 520 s at 85% of the limit) |
+| Throughput | 10.26M TPM averaged over the calls (above 10M because OpenAI's bucket starts full); the lowest remaining OpenAI reported was 1.45M, at the 15% reserve |
+| Calls | 677 calls, 787 requests, median 32 rows (max 2,000) |
+| Around the job | copying the source 94 s, registering 112 s, reading back 24 s |
+
+The run was bound by the account's token limit, not the cluster: calls spent
+most of their time waiting for OpenAI's bucket to refill.
+
+Rows per call follow a ramp inside each chunk of a split: 8, 32, 88, 128, then
+the rest of the chunk (670–1,583 rows here, capped at `batch_size`). The next
+chunk starts the ramp again. That is why small tables never reach
+`batch_size`: 20-row splits stop at 8 rows per call, and 333-row splits at a
+median of 32.
 
 ## Inspecting state
 
@@ -625,13 +654,13 @@ error payload instead of a release:
   500 rows):
   - A struct output with a fixed-size-list field **works**: all 14 sibling
     columns filled, 0 NULLs.
-  - **`refresh_column_async(batch_size=...)` raises rows per call only a
-    little.** At 500 rows, `batch_size=256` gave 25 splits of 20 rows and 64
-    calls of 2–12 rows. At 10k, `batch_size=313` gave 30 splits of 333 rows
-    (100 rows by default) and calls of median 32 rows (max 128), about 10 per
-    split either way. `batch_size` is documented as a maximum, so this is not a
-    violation. But no setting makes a call bigger, which caps how many inputs
-    one OpenAI request can carry.
+  - **`refresh_column_async(batch_size=...)` caps only the last call of each
+    ramp.** Inside a chunk of a split the executor calls with 8, 32, 88 and
+    128 rows, then the rest up to `batch_size`, and starts again for the next
+    chunk. At 500 rows (20-row splits) calls never passed 12 rows; at 10k
+    (333-row splits) the median was 32; at 100k (2,500-row splits) calls
+    reached 670–2,000 rows after each ramp. No setting skips the ramp, so
+    small tables send many small requests. That costs requests, not tokens.
   - `max_executor_processes_per_worker=1` **is honoured** (`executor_processes`
     1 in every claim).
   - Workers **can reach** tiktoken's download host.
