@@ -53,7 +53,7 @@ def test_cli_module_exposes_every_step() -> None:
 def test_registry_import_is_cheap() -> None:
     code = (
         "import sys, fe_examples.examples, fe_examples.examples.cli; "
-        "heavy = {m for m in ('torch','transformers','sentence_transformers','open_clip','datasets','openai') if m in sys.modules}; "
+        "heavy = {m for m in ('torch','transformers','sentence_transformers','open_clip','datasets','openai','matplotlib','tiktoken') if m in sys.modules}; "
         "print(sorted(heavy))"
     )
     out = subprocess.run(  # noqa: S603 - our own interpreter, our own code

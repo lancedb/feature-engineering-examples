@@ -32,6 +32,9 @@ _DEFAULT_PINS: dict[str, str] = {
     "av": "av==19.0.2",
     # Includes `client.decisions`, which the Decisions Functions call.
     "openai": "openai==3.46.0",
+    # cl100k_base token counts for the bulk embedding Function. The encoding
+    # file is downloaded on first use (cached under TIKTOKEN_CACHE_DIR).
+    "tiktoken": "tiktoken==0.14.0",
 }
 
 
@@ -94,3 +97,8 @@ def video_pip() -> list[str]:
 def openai_pip() -> list[str]:
     """OpenAI Functions: the SDK alone, no torch, so the bake takes seconds."""
     return pip_list("openai")
+
+
+def openai_bulk_pip() -> list[str]:
+    """The bulk embedding Function: the SDK plus tiktoken for exact token counts."""
+    return pip_list("openai", "tiktoken")
