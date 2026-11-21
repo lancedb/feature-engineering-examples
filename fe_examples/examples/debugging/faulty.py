@@ -49,5 +49,6 @@ def build_faulty_udf(cfg: Any, *, fail_every: int | None = None):
         name="faulty_score",
         input_schema=input_schema(nullable_input("value", pa.int64())),
         output_schema=pa.field("score", pa.float64(), nullable=False),
+        gpu=False,  # CPU work: never takes the config's GPU marker
         globals_override=overrides,
     )

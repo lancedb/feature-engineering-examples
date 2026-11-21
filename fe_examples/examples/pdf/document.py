@@ -101,5 +101,6 @@ def build_pdf_chunks_udf(cfg: Any, *, chunk_size: int = 0, chunk_overlap: int = 
             ),
         ),
         pip=pdf_pip(),
+        gpu=False,  # CPU work: never takes the config's GPU marker
         globals_override=overrides,
     )

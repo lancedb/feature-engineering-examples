@@ -211,6 +211,10 @@ def describe_udf(udf_def: Any) -> str:
 # (``registration_request.artifact.digest``) is no longer a field of its own.
 _SOURCE_DIGEST_KEYS = ("artifact_digest", "source_digest", "digest")
 
+# Registration inputs that ``FunctionVersion`` reports back and that change how
+# a version runs without touching its source or runtime (lancedb 0.42.0b20).
+_EXECUTION_CONTROLS = ("batch_size", "max_concurrency", "row_timeout_seconds")
+
 
 def function_source_digest(fv: Any) -> str | None:
     """The packaged-source digest of a catalog version, or ``None``.
@@ -242,21 +246,26 @@ def find_registered(
     namespace_path: list[str] | None = None,
     secrets: Sequence[Any] | None = None,
 ) -> Any | None:
-    """The catalog version whose name + source digest + runtime + Secrets match.
+    """The catalog version registered from the same inputs as ``udf_def``.
 
-    A match needs the digest of the *packaged source* and the *runtime* (pip or
-    conda packages, env, Python, GPU), because either one changes what runs.
-    lancedb 0.42 returns ``source_digest`` (see :func:`function_source_digest`)
-    but nothing about the runtime: its ``image`` digest covers the built
-    environment and cannot be recomputed here. Matching on the source alone
-    would keep running an old environment after a pin bump, so a version that
-    reports no runtime is never reused, and this returns ``None``. That costs a
-    registration per run, which is correct: the server is content-addressed
-    and returns the existing version for identical content.
+    lancedb 0.42.0b20 documents the rule on ``FunctionVersion``: equal source
+    digests alone do not make a version reusable. The *packaged source*, the
+    declared *runtime* (pip or conda packages, env, Python, GPU), the
+    *signature*, the *execution controls* and the *Secret bindings* must all
+    match, because each one changes what runs. Matching on the source alone
+    would keep running an old environment after a pin bump.
 
-    The Secret bindings are compared too. They are not part of the source, so
-    the same body registered without its Secret has the same digest — and
-    reusing that version would fail on its first row, with no key.
+    The runtime is compared by ``runtime_digest`` against
+    ``registration_request.runtime.digest`` (package order ignored). A version
+    without one is never reused — "a missing digest cannot establish a match" —
+    and that is every version registered before the server exposed runtime
+    identity (all of them on the demos cluster as of 2026-11-20). Skipping
+    reuse costs one registration, which is correct: the server is
+    content-addressed and returns the existing version for identical content.
+
+    The Secret bindings are not part of the source either, so the same body
+    registered without its Secret has the same digest — and reusing that
+    version would fail on its first row, with no key.
     """
     rr = udf_def.registration_request
     bindings = tuple(udf_def.bind_secrets(secrets).secret_bindings) if secrets else ()
@@ -265,14 +274,21 @@ def find_registered(
     # namespace or an unreachable catalog raises from the loop. (In 0.39 this
     # returned a plain list and guarding the call was enough.)
     try:
+        runtime_digest = rr.runtime.digest
         for fv in conn.list_functions(namespace_path=namespace_path or None):
             if getattr(fv, "name", None) != rr.name:
                 continue
             if function_source_digest(fv) != rr.artifact.digest:
                 continue
-            runtime = getattr(fv, "runtime", None)
-            if runtime is None or runtime != rr.runtime:
-                continue  # an unverifiable environment is not a match
+            if getattr(fv, "runtime_digest", None) != runtime_digest:
+                continue  # None (an unverifiable environment) never matches
+            if getattr(fv, "signature", None) != rr.signature:
+                continue
+            if any(
+                getattr(fv, key, None) != getattr(rr, key, None)
+                for key in _EXECUTION_CONTROLS
+            ):
+                continue
             if tuple(getattr(fv, "secret_bindings", None) or ()) != bindings:
                 continue
             return fv

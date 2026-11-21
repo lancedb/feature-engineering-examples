@@ -54,6 +54,34 @@ def test_gpu_marker_from_config_and_override() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("module", "builder"),
+    [
+        ("debugging.faulty", "build_faulty_udf"),
+        ("debugging.ffmpeg_probe", "build_ffmpeg_udf"),
+        ("fineweb.text_stats", "build_text_stats_udf"),
+        ("images.imageinfo", "build_image_info_udf"),
+        ("pdf.document", "build_pdf_chunks_udf"),
+        ("video.clips", "build_video_clips_udf"),
+    ],
+)
+def test_cpu_functions_ignore_the_config_gpu_marker(module, builder) -> None:
+    """A GPU config still gets CPU Functions for the non-model steps.
+
+    Inheriting ``gpu: true`` would hold a GPU for scalar work, and lancedb
+    0.42.0b20 warns on every build of a scalar GPU Function (#4966).
+    """
+    import importlib
+    import warnings
+
+    build = getattr(importlib.import_module(f"fe_examples.examples.{module}"), builder)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # the scalar-GPU UserWarning fails the test
+        rr = build(fake_config(gpu=True)).registration_request
+    assert rr.runtime.kind == "python"
+    assert rr.runtime.gpu is None
+
+
 def test_globals_override_is_inlined_then_restored(cfg) -> None:
     # `dim` still travels by override: it sets the output schema, which is part
     # of the Function's identity. The checkpoint does not — it is an
@@ -257,8 +285,9 @@ def test_find_registered_never_reuses_an_unverifiable_environment(
 ) -> None:
     """A pin bump keeps the source digest; reusing on it would run the old env.
 
-    lancedb 0.42 returns ``source_digest`` but no runtime, so a matching digest
-    alone is not enough.
+    A version registered before the server exposed runtime identity reports
+    ``source_digest`` but no ``runtime_digest``, so a matching digest alone is
+    not enough.
     """
     from fe_examples.examples.openai_api.probe import build_openai_probe_udf
 
@@ -279,3 +308,27 @@ def test_find_registered_never_reuses_an_unverifiable_environment(
     conn.list_functions = lambda **_: [entry_with_runtime(old)]
     assert find_registered(conn, old) is not None
     assert find_registered(conn, new) is None  # same source, other packages
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("runtime_digest", None),  # reports `runtime` but no comparable digest
+        ("signature", None),
+        ("batch_size", 64),
+        ("max_concurrency", 2),
+        ("row_timeout_seconds", 30.0),
+    ],
+)
+def test_find_registered_needs_every_registration_input_to_match(
+    cfg, field, value
+) -> None:
+    """lancedb 0.42.0b20's reuse rule: source, runtime digest, signature,
+    execution controls and Secrets all match, or the version is not reused."""
+    d = ts.build_text_stats_udf(cfg)
+    entry = entry_with_runtime(d)
+    conn = FakeConn()
+    conn.list_functions = lambda **_: [entry]
+    assert find_registered(conn, d) is entry
+    setattr(entry, field, value)
+    assert find_registered(conn, d) is None
