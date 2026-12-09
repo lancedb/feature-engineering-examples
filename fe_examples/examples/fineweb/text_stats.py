@@ -60,6 +60,7 @@ def build_text_stats_udf(cfg: Any):
             avg_word_len=pa.float64(),
             type_token_ratio=pa.float64(),
         ),
+        gpu=False,  # CPU work: never takes the config's GPU marker
     )
 
 

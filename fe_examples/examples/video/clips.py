@@ -163,7 +163,7 @@ def video_clips(video: BlobReader) -> list:
 def build_video_clips_udf(
     cfg: Any,
     *,
-    gpu: bool | None = None,
+    gpu: bool = False,
     clip_seconds: float = 0.0,
     max_clips: int = 0,
 ):
@@ -171,7 +171,8 @@ def build_video_clips_udf(
 
     ``clip_seconds`` / ``max_clips`` are baked in as literals (a new
     content-addressed version per combination), the same ``globals_override``
-    idiom the other builders use.
+    idiom the other builders use. Decoding is CPU work, so ``gpu`` defaults to
+    ``False`` rather than the config's GPU marker.
     """
     overrides: dict[str, Any] = {}
     if clip_seconds:
