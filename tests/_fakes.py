@@ -664,7 +664,7 @@ class FakeConn:
         return len(self.functions) != before
 
     # jobs
-    def list_jobs(self) -> list[FakeJobInfo]:
+    def list_jobs(self, **_: Any) -> list[FakeJobInfo]:
         return [
             FakeJobInfo(
                 job_id=j.id or "-",

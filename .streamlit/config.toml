@@ -1,0 +1,45 @@
+# The Streamlit app's theme (`uv run app`, from the repository root): the same
+# lancedb.com theme as the Reverie enterprise demos. Every colour is one of the
+# site's own CSS custom properties; the variable it comes from is noted beside it.
+
+[theme]
+base = "dark"
+primaryColor = "#FF734A"              # --orange--400: call-to-action buttons
+backgroundColor = "#171513"           # --dark--800: page background
+secondaryBackgroundColor = "#1E1B19"  # --dark--700: nav bar, cards, inputs
+textColor = "#F4EBE8"                 # --offwhite: headings
+linkColor = "#FF8967"                 # --orange--300
+linkUnderline = false
+borderColor = "#4C443F"               # --dark--500: strokes
+dataframeBorderColor = "#302A25"      # --dark--600
+dataframeHeaderBackgroundColor = "#1E1B19"
+codeBackgroundColor = "#1E1B19"
+showWidgetBorder = true
+baseRadius = "0.25rem"                # the site's 4px buttons and square cards
+buttonRadius = "0.25rem"
+# lancedb.com sets Aeonik Pro (body) and Aeonik Fono (headings), which are
+# commercially licensed. Inter and Space Grotesk are the closest free faces;
+# JetBrains Mono is the site's own code font.
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap, Arial, sans-serif"
+headingFont = "Space Grotesk:https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500&display=swap, Arial, sans-serif"
+codeFont = "JetBrains Mono:https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap, monospace"
+# The site's headings are light (400), not bold.
+headingFontWeights = [400, 400, 500, 500, 500, 500]
+# Orange, lavender (--lavende--400), then the site's warm greys.
+chartCategoricalColors = ["#FF734A", "#E7D2F6", "#AD9E95", "#FF8967", "#998A84", "#F56136", "#E5DAD4", "#847770"]
+# Dark to orange to off-white, for continuous scales.
+chartSequentialColors = ["#302A25", "#4C443F", "#6B4A3B", "#8C4F36", "#AE5531", "#D05B2D", "#F56136", "#FF734A", "#FFA98F", "#F4EBE8"]
+orangeColor = "#FF734A"
+violetColor = "#E7D2F6"
+
+[theme.sidebar]
+backgroundColor = "#1E1B19"           # --dark--700
+secondaryBackgroundColor = "#302A25"  # --dark--600
+
+[client]
+# "viewer" hides the developer options, including the Deploy button. Pass
+# `uv run app --client.toolbarMode=developer` to get them back while editing.
+toolbarMode = "viewer"
+
+[browser]
+gatherUsageStats = false

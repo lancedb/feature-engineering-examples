@@ -40,12 +40,15 @@ search = [
 openai = ["openai>=3.46"]
 # Only for `openai-bulk-report`, which renders a run file to a one-page PDF.
 report = ["matplotlib>=3.11"]
+# Only for `uv run app`, the Streamlit counterpart of the TUI.
+app = ["streamlit>=1.68"]
 
 [project.scripts]
 # Per-step CLIs are generated from each example's spec (fe_examples/examples/
 # cli.py) — one source of truth shared with the TUI. `uv run tui` launches the
 # interactive runner.
 tui = "fe_examples.tui.app:main"
+app = "fe_examples.app.launch:main"
 fineweb-sample = "fe_examples.examples.cli:fineweb_sample"
 fineweb-sql-features = "fe_examples.examples.cli:fineweb_sql_features"
 fineweb-text-stats = "fe_examples.examples.cli:fineweb_text_stats"
@@ -109,6 +112,8 @@ dev = [
     "openai==3.46.0",
     # Renders the bulk-report PDF in tests (the [report] extra at run time).
     "matplotlib>=3.11",
+    # Drives the Streamlit pages headless in tests (the [app] extra at run time).
+    "streamlit>=1.68",
     "pre-commit>=4.7.0",
     "pytest>=9.1.0",
     "pytest-cov>=7.1.0",
