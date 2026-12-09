@@ -1,7 +1,7 @@
-"""Tools: Stats and Cleanup (the ops CLIs, run like a step) and Delete table.
+"""Tools: Cleanup (the ops CLI, run like a step) and Delete table.
 
-The TUI's Tools section, one page each. Stats is read-only. Cleanup drops every
-example table, so it lists its targets and asks first, then runs
+The TUI's Tools section, one page each (Stats has its own module). Cleanup
+drops every example table, so it lists its targets and asks first, then runs
 ``cleanup --yes``. Delete table drops one table, checked against a fresh read
 of the database (never the listing on screen) and confirmed in a dialog.
 """
@@ -19,7 +19,7 @@ from fe_examples.core.tables import is_protected
 _NONCE = "delete.nonce"
 
 
-def _start_tool(name: str, extra: list[str]) -> None:
+def start_tool(name: str, extra: list[str]) -> None:
     t = data.target()
     argv = [*extra, *common_argv(t.config, t.db_uri, t.log_level)]
     data.registry().start(
@@ -27,45 +27,9 @@ def _start_tool(name: str, extra: list[str]) -> None:
     )
 
 
-def _busy(name: str) -> bool:
+def tool_busy(name: str) -> bool:
     run = data.registry().latest(tool_run_key(name))
     return run is not None and not run.done
-
-
-# --- stats -------------------------------------------------------------------
-
-
-def stats() -> None:
-    require_config()
-    st.title("Stats")
-    st.markdown(
-        "Summarize every example table: rows, version, schema with `ƒ` markers on "
-        "computed columns, how many rows each has filled, and a few samples. "
-        "Read-only — runs `uv run stats`."
-    )
-    with st.form("stats.form"):
-        cols = st.columns(2)
-        sample = cols[0].number_input(
-            "sample",
-            value=5,
-            min_value=0,
-            step=1,
-            help="Rows to sample per table (0 to skip).",
-        )
-        all_tables = cols[1].checkbox(
-            "all tables", help="Also summarize the shared tables (fineweb_edu)."
-        )
-        busy = _busy("stats")
-        go = st.form_submit_button(
-            "Run", icon=":material/play_arrow:", type="primary", disabled=busy
-        )
-    if go and not busy:
-        _start_tool(
-            "stats",
-            ["--sample", str(int(sample))] + (["--all-tables"] if all_tables else []),
-        )
-        st.rerun()
-    run_panel(tool_run_key("stats"))
 
 
 # --- cleanup -------------------------------------------------------------------
@@ -88,12 +52,12 @@ def cleanup() -> None:
         f"`{'.'.join(cfg.namespace_path) or '(root)'}`.",
     )
     extra = ["--functions"] if functions else []
-    busy = _busy("cleanup")
+    busy = tool_busy("cleanup")
     cols = st.columns([1, 1, 4])
     if cols[0].button(
         "Dry run", icon=":material/list:", disabled=busy, width="stretch"
     ):
-        _start_tool("cleanup", ["--dry-run", *extra])
+        start_tool("cleanup", ["--dry-run", *extra])
         st.rerun()
     if cols[1].button(
         "Cleanup",
@@ -116,7 +80,7 @@ def cleanup() -> None:
                 + (" Also every example Function version." if functions else "")
                 + " This cannot be undone.",
                 "Cleanup",
-                lambda: _start_tool("cleanup", ["--yes", *extra]),
+                lambda: start_tool("cleanup", ["--yes", *extra]),
                 key="cleanup.confirm",
             )
     run_panel(tool_run_key("cleanup"))

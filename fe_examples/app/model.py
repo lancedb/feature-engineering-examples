@@ -302,6 +302,47 @@ def group_label(columns: Sequence[str], limit: int = 3) -> str:
     return f"{shown} +{more} more" if more > 0 else shown
 
 
+# --- stats --------------------------------------------------------------------
+
+
+def fill_fraction(rows: int, groups: Sequence[Any]) -> float | None:
+    """Share of computed cells filled across ``groups`` (``.filled`` each).
+
+    ``None`` when there is nothing to fill: no computed columns, no rows, or no
+    group could be counted.
+    """
+    counted = [g.filled for g in groups if g.filled is not None]
+    if not rows or not counted:
+        return None
+    return sum(counted) / (rows * len(counted))
+
+
+def fill_state(rows: int, groups: Sequence[Any]) -> str:
+    """``empty`` / ``no ƒ columns`` / ``filled`` / ``filling`` / ``unknown``."""
+    if not rows:
+        return "empty"
+    if not groups:
+        return "no ƒ columns"
+    fraction = fill_fraction(rows, groups)
+    if fraction is None:
+        return "unknown"
+    return "filled" if fraction >= 1.0 else "filling"
+
+
+def vector_norms(rows: Sequence[Mapping[str, Any]], column: str) -> dict[str, Any]:
+    """Dimension and L2 norms of the filled ``column`` values in ``rows``."""
+    vectors = [r[column] for r in rows if r.get(column) is not None]
+    norms = [math.sqrt(sum(float(x) * float(x) for x in v)) for v in vectors]
+    return {
+        "column": column,
+        "dim": len(vectors[0]) if vectors else None,
+        "sampled": len(norms),
+        "‖v‖ min": min(norms) if norms else None,
+        "‖v‖ avg": sum(norms) / len(norms) if norms else None,
+        "‖v‖ max": max(norms) if norms else None,
+    }
+
+
 # --- navigation --------------------------------------------------------------
 
 
@@ -327,11 +368,10 @@ EXAMPLE_NAV: dict[str, NavEntry] = {
     "pdf": NavEntry("Media", "PDFs", "pdfs", ":material/picture_as_pdf:"),
     "audio": NavEntry("Media", "Audio", "audio", ":material/graphic_eq:"),
     "video": NavEntry("Media", "Video", "video", ":material/movie:"),
-    "debugging": NavEntry(
-        "Platform", "Debugging", "debugging", ":material/bug_report:"
-    ),
 }
-SECTIONS = ("Text", "Media", "Platform")
+SECTIONS = ("Text", "Media")
+# Registered examples the app leaves out. They keep their CLIs and TUI forms.
+HIDDEN_EXAMPLES = frozenset({"debugging"})
 # Where an example missing from EXAMPLE_NAV lands, under its registry title.
 OTHER_SECTION = "More"
 
@@ -345,10 +385,15 @@ def nav_entry(example: Example) -> NavEntry:
 def example_sections(
     examples: Iterable[Example],
 ) -> list[tuple[str, list[tuple[Example, NavEntry]]]]:
-    """Examples grouped by nav section, sections and members in menu order."""
+    """Examples grouped by nav section, sections and members in menu order.
+
+    ``HIDDEN_EXAMPLES`` are left out.
+    """
     order = {name: i for i, name in enumerate(EXAMPLE_NAV)}
     groups: dict[str, list[tuple[Example, NavEntry]]] = {}
     for ex in sorted(examples, key=lambda e: order.get(e.name, len(order))):
+        if ex.name in HIDDEN_EXAMPLES:
+            continue
         entry = nav_entry(ex)
         groups.setdefault(entry.section, []).append((ex, entry))
     named = [s for s in SECTIONS if s in groups]

@@ -15,7 +15,7 @@ from fe_examples.examples import all_examples
 def render(example_pages: Mapping[str, st.Page]) -> None:
     t, cfg = require_config()
     head = st.columns([6, 1], vertical_alignment="bottom")
-    head[0].title("Feature Engineering V2 examples")
+    head[0].title("LanceDB Functions")
     with head[1]:
         refresh_button(key="overview.refresh")
     st.markdown(

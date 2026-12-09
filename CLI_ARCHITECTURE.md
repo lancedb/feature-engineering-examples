@@ -74,7 +74,7 @@ a step behaves identically in all three.
 |---|---|
 | a parameter to an existing step | the `run()` signature (+ a `help` entry) — nothing else |
 | a step | the step module, the example's `__init__.py`, one line in `pyproject.toml` |
-| an example | a new subpackage exporting `EXAMPLE`; one import + tuple entry in `fe_examples/examples/__init__.py`; an `EXAMPLE_NAV` entry in `fe_examples/app/model.py` (its section and short name in the app) |
+| an example | a new subpackage exporting `EXAMPLE`; one import + tuple entry in `fe_examples/examples/__init__.py`; an `EXAMPLE_NAV` entry in `fe_examples/app/model.py` (its section and short name in the app), or `HIDDEN_EXAMPLES` to leave it out |
 | an ops tool | `fe_examples/ops/<tool>.py` (typer app going through `ops/_common.py::open_connection`), one line in `pyproject.toml`, a Tools leaf in the TUI, a Tools page in the app (`fe_examples/app/views/tools.py` + `main.py`) |
 
 Removed relative to `geneva-examples`: `--mode` (remote only), and the

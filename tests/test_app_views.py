@@ -27,6 +27,7 @@ from tests._fakes import (
     FakeTable,
     fake_config,
     fake_function_version,
+    function_version_from,
 )
 from tests.conftest import make_png
 
@@ -300,7 +301,7 @@ def test_jobs_page_shows_a_record_and_cancels_after_confirming(env):
     assert env.conn.cancelled == []
     at.button(key="jobs.confirm.job-run.yes").click().run()
     assert env.conn.cancelled == ["job-run"]
-    assert env.conn.jobs["job-run"].state == "cancelled"
+    assert env.conn.jobs["job-run"].state() == "cancelled"
 
 
 def test_jobs_keep_running_cancels_nothing(env):
@@ -324,7 +325,7 @@ def test_jobs_finished_job_has_no_cancel_and_failure_is_shown(env):
 
 def test_jobs_none_on_example_tables(env):
     for job in env.conn.jobs.values():
-        env.conn.job_tables.pop(job.id, None)
+        env.conn.job_tables.pop(job.id(), None)
     at = _run("fe_examples.app.views.jobs:render")
     assert "None of the newest 3 jobs is on an example table" in _text(at)
 
@@ -353,12 +354,60 @@ def test_functions_page_lists_and_drops_after_confirming(env):
         "fe_examples.app.views.functions:render",
         **_select("functions.grid.0.(all)", 0),
     )
-    assert "name:      image_info" in at.code[0].value
+    meta = dict(
+        zip(at.table[0].value["Field"], at.table[0].value["Value"], strict=True)
+    )
+    assert meta["Name"] == "image_info"
+    assert meta["Version"] == "1"
+    assert list(at.table[1].value["Role"]) == ["input", "output"]
+    # A hand-built version has no source digest: the source shows, unjudged.
+    assert "no source digest to compare" in _text(at)
+    assert at.code[0].language == "python"
+    assert "def image_info(image: bytes) -> dict:" in at.code[0].value
     at.button(key="functions.drop.image_info.1").click().run()
     assert "Drop Function image_info@1?" in _text(at)
     at.button(key="functions.confirm.image_info.1.yes").click().run()
     assert env.conn.dropped_functions == [("image_info", "1")]
     assert list(at.dataframe[0].value["name"]) == ["text_stats", "text_stats"]
+
+
+def test_functions_source_matches_a_version_registered_from_this_repo(env):
+    from fe_examples.examples.images.imageinfo import build_image_info_udf
+
+    udf = build_image_info_udf(fake_config(db_uri="db://test"))
+    env.conn.functions = [
+        function_version_from(udf, version="2", namespace_path=("fe_examples",))
+    ]
+    at = _run(
+        "fe_examples.app.views.functions:render",
+        **_select("functions.grid.0.(all)", 0),
+    )
+    assert not at.exception
+    text = _text(at)
+    assert "matches this version" in text
+    assert "`fe_examples/examples/images/imageinfo.py`" in text
+    assert "def image_info(image: bytes) -> dict:" in at.code[0].value
+
+
+def test_functions_source_differs_or_is_missing(env):
+    from fe_examples.examples.images.imageinfo import build_image_info_udf
+
+    udf = build_image_info_udf(fake_config(db_uri="db://test"))
+    old = function_version_from(udf, version="1", namespace_path=("fe_examples",))
+    old = old.model_copy(update={"source_digest": "sha256:" + "0" * 64})
+    env.conn.functions = [old, fake_function_version("mystery", "1")]
+    at = _run(
+        "fe_examples.app.views.functions:render",
+        **_select("functions.grid.0.(all)", 0),
+    )
+    assert "differs from this version" in _text(at)
+    assert "registered from other code" in _text(at)
+    at = _run(
+        "fe_examples.app.views.functions:render",
+        **_select("functions.grid.0.(all)", 1),
+    )
+    assert "This repo has no Function named `mystery`" in _text(at)
+    assert not at.code
 
 
 def test_functions_filter_by_name(env):
@@ -452,8 +501,58 @@ def test_every_example_page_renders(env):
 # --- tools and runs ------------------------------------------------------------------
 
 
+def test_stats_summarizes_every_example_table(env):
+    at = _run("fe_examples.app.views.stats:render")
+    assert not at.exception
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics["Tables"] == "2"
+    assert metrics["Rows"] == "3"
+    assert metrics["Computed columns"] == "1"
+    assert metrics["Filled"] == "50%"  # images.width: 1 of 2 rows
+    grid = at.dataframe[0].value
+    assert list(grid["table"]) == ["images", "products"]
+    assert list(grid["state"]) == ["filling", "no ƒ columns"]
+    assert next(iter(grid["filled"])) == 0.5
+    assert "Select a table" in _text(at)
+
+
+def test_stats_shared_tables_join_on_request(env):
+    at = _run("fe_examples.app.views.stats:render", **{"stats.shared": True})
+    assert list(at.dataframe[0].value["table"]) == [
+        "images",
+        "products",
+        "fineweb_edu (shared)",
+    ]
+
+
+def test_stats_table_detail(env):
+    at = _run(
+        "fe_examples.app.views.stats:render",
+        **_select("stats.grid.0.False", 0),
+    )
+    assert not at.exception
+    assert at.subheader[0].value == f"{PREFIX}images"
+    assert any(
+        "ƒ width" in p.proto.text and "1/2" in p.proto.text for p in at.get("progress")
+    )
+    schema = at.table[0].value
+    assert "ƒ width" in list(schema["column"])
+    vectors = at.table[1].value
+    assert list(vectors["column"]) == ["embedding"]
+    assert list(vectors["dim"]) == [2]
+    sample = at.dataframe[1].value
+    assert list(sample["image_id"]) == ["cat_1", "dog_2"]
+    assert "Blob columns not read" not in _text(at)
+
+
+def test_stats_with_no_example_tables(env):
+    env.conn.tables = {"someone_else": FakeTable("someone_else", [{"x": 1}])}
+    at = _run("fe_examples.app.views.stats:render")
+    assert "No example tables (prefix `fe_examples_`)" in _text(at)
+
+
 def test_stats_runs_the_ops_cli(env):
-    at = _run("fe_examples.app.views.tools:stats")
+    at = _run("fe_examples.app.views.stats:render")
     at.checkbox[0].check()
     next(b for b in at.button if b.proto.form_id == "stats.form").click().run()
     command = FakePopen.calls[0]
@@ -519,12 +618,13 @@ def test_runs_page_lists_runs_and_clears_finished(env):
 def test_main_renders_the_overview_and_sidebar(env):
     at = AppTest.from_file("../fe_examples/app/main.py", default_timeout=_TIMEOUT).run()
     assert not at.exception
-    assert at.title[0].value == "Feature Engineering V2 examples"
+    assert at.title[0].value == "LanceDB Functions"
     text = _text(at)
     assert "Target `db://test`" in text
     assert "1/1 tables created" in text  # images
     # Examples are grouped into sections, under their short names.
-    assert [h.value for h in at.main.subheader] == ["Text", "Media", "Platform"]
+    assert [h.value for h in at.main.subheader] == ["Text", "Media"]
+    assert "Debugging" not in text
     assert "#### Product search" in text
     assert at.sidebar.text_input(key=data.CONFIG_KEY) is not None
     at.sidebar.button[0].click().run()  # Reconnect

@@ -30,10 +30,12 @@ from typing import Any
 import pyarrow as pa
 import streamlit as st
 
+from fe_examples.app import catalog
 from fe_examples.app.model import default_columns, fill_groups
 from fe_examples.app.runner import RunRegistry
 from fe_examples.core.common import connect
 from fe_examples.core.config import Config, load_config
+from fe_examples.core.functions import function_source_digest
 from fe_examples.core.jobs import (
     TERMINAL_STATUSES,
     age,
@@ -57,7 +59,6 @@ from fe_examples.core.tables import (
     schema_lines,
 )
 from fe_examples.ops.functions import (
-    format_function_detail,
     function_created,
     function_image,
     function_name,
@@ -250,6 +251,12 @@ class TableStatus:
     rows: int
     n_columns: int
     groups: list[FillGroup]
+    version: int | None = None
+    n_versions: int | None = None
+
+    @property
+    def n_computed(self) -> int:
+        return sum(len(g.columns) for g in self.groups)
 
 
 @st.cache_data(ttl=_READ_TTL_S, show_spinner=False)
@@ -266,7 +273,13 @@ def table_status(key: tuple[str, str, float], name: str) -> TableStatus:
         except Exception:  # noqa: BLE001 - a backend quirk; show "?"
             filled = None
         groups.append(FillGroup(columns, cc.describe(), filled))
-    return TableStatus(name, total, len(schema.names), groups)
+    version = n_versions = None
+    try:
+        version = table.version
+        n_versions = len(table.list_versions())
+    except Exception:  # noqa: BLE001 - versions are decoration
+        pass
+    return TableStatus(name, total, len(schema.names), groups, version, n_versions)
 
 
 def similar_rows(
@@ -389,7 +402,9 @@ class FunctionRow:
     state: str
     image: str
     created: str
-    detail: str
+    source_digest: str | None
+    metadata: list[dict[str, str]]
+    signature: list[dict[str, str]]
 
 
 @st.cache_data(ttl=_READ_TTL_S, show_spinner="Listing Functions…")
@@ -411,10 +426,23 @@ def list_functions(
             state=function_state(fv),
             image=function_image(fv),
             created=function_created(fv),
-            detail=format_function_detail(fv),
+            source_digest=function_source_digest(fv),
+            metadata=catalog.function_metadata(fv),
+            signature=catalog.function_signature(fv),
         )
         for fv in versions
     ]
+
+
+@st.cache_data(show_spinner="Packaging this repo's Functions…")
+def local_functions(key: tuple[str, str, float]) -> dict[str, catalog.LocalFunction]:
+    """This repo's Functions by catalog name, packaged with the target's config.
+
+    Keyed by the target, whose config mtime changes when the config does; the
+    source itself only changes with the code, which restarts the server.
+    """
+    config_path, db_uri, _stamp = key
+    return catalog.local_functions(_load(config_path, db_uri))
 
 
 def drop_function(

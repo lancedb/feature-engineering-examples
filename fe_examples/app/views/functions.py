@@ -58,12 +58,12 @@ def render() -> None:
     )
     rows = list(getattr(getattr(event, "selection", None), "rows", []) or [])
     if not rows:
-        st.caption("Select a version to see its signature, image and secrets.")
+        st.caption("Select a version to see its metadata, signature and source.")
         return
     fv = shown[rows[0]]
     with st.container(border=True):
         head = st.columns([6, 2], vertical_alignment="center")
-        head[0].markdown(f"**{fv.name}@{fv.version}**")
+        head[0].subheader(f"{fv.name}@{fv.version}", anchor=False)
         if head[1].button(
             "Drop version",
             icon=":material/delete:",
@@ -80,7 +80,61 @@ def render() -> None:
                 lambda: _drop(fv.name, fv.version, namespace),
                 key=f"functions.confirm.{fv.name}.{fv.version}",
             )
-        st.code(fv.detail, language=None)
+        _detail(fv, t)
+
+
+def _detail(fv: data.FunctionRow, t: data.Target) -> None:
+    """Metadata and signature tables, then the source this repo ships for it."""
+    left, right = st.columns(2, gap="medium")
+    with left:
+        st.markdown("**Metadata**")
+        st.table(fv.metadata, hide_index=True, border="horizontal")
+    with right:
+        st.markdown("**Signature**")
+        if fv.signature:
+            st.table(fv.signature, hide_index=True, border="horizontal")
+        else:
+            st.caption("The catalog reports no signature for this version.")
+
+    st.markdown("**Source**")
+    local = data.local_functions(t.key).get(fv.name)
+    if local is None:
+        st.info(
+            f"This repo has no Function named `{fv.name}`, and the catalog keeps "
+            "only the source's digest, not the source."
+        )
+        return
+    if fv.source_digest and fv.source_digest == local.digest:
+        verdict = ":green-badge[:material/check: matches this version]"
+    elif fv.source_digest:
+        verdict = ":orange-badge[:material/difference: differs from this version]"
+    else:
+        verdict = ":gray-badge[no source digest to compare]"
+    st.markdown(
+        f"{verdict} `{local.path}` · `{local.builder.split(':')[1]}` · "
+        f"digest `{local.digest[:19]}…`"
+    )
+    if fv.source_digest and fv.source_digest != local.digest:
+        st.caption(
+            "This version was registered from other code, or with step options "
+            "that are inlined into the source (a chunk size, a model id). The "
+            "catalog keeps only the digest, so below is this repo's source with "
+            "default settings."
+        )
+    else:
+        st.caption(
+            "What the worker runs: the source this repo ships, with module "
+            "constants inlined and imports re-emitted."
+        )
+    if local.packages:
+        st.caption("pip: " + " · ".join(f"`{p}`" for p in local.packages))
+    lines = local.source.count("\n") + 1
+    st.code(
+        local.source,
+        language="python",
+        line_numbers=True,
+        height=640 if lines > 36 else "content",
+    )
 
 
 def _drop(name: str, version: str, namespace: tuple[str, ...]) -> None:

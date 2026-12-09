@@ -92,7 +92,7 @@ fe_examples/
 │   ├── openai_api/   optional: openai-setup + Moderations, Embeddings, Decisions and bulk-embedding Functions
 │   └── _shared/  clip.py  blip.py  minilm.py  (model Functions used by >1 example)
 ├── ops/          jobs, functions, stats, cleanup, delete-table CLIs
-├── app/          Streamlit app (make run): Overview · Text · Media · Platform · Browse · Tools
+├── app/          Streamlit app (make run): Overview · Text · Media · Browse · Tools
 └── tui/          Textual runner: Tables · Jobs · Functions · Tools · Examples
 tests/            offline: real lancedb packaging + in-memory fakes for the connection
 .streamlit/       the app's theme (lancedb.com, as in the Reverie demos)
@@ -118,8 +118,10 @@ behaviour. That chunker does not exist here; chunking is a Function in a view's
 
 Requires Python 3.12 (the worker `python_version` this repo pins) and
 [`uv`](https://docs.astral.sh/uv/). `lancedb` resolves from the LanceDB Gemfury
-index (betas ship there first). The demos cluster needs lancedb 0.42 or later:
-an older client gets `404 Route not found` on every Function and Secret call.
+index (betas ship there first). The demos cluster needs lancedb 0.43.0b8 or
+later: before 0.42 every Function and Secret call gets `404 Route not found`, and
+0.42 fails on `get_function` and `describe_secret` ("SQL result is missing string
+column ..."), so registering a Function or checking a Secret breaks.
 
 ```bash
 uv sync --group dev
@@ -209,7 +211,9 @@ the same console scripts). Keys: `r` run, `t`/`j`/`u` refresh a pane, `q` quit.
 make run          # or: uv run app — then open http://localhost:8501
 ```
 
-The TUI in a browser, themed like lancedb.com (the theme the Reverie demos use).
+**LanceDB Functions**: the TUI in a browser, themed like lancedb.com (the theme
+the Reverie demos use) in a dark and a light mode. It follows the system; the
+⋮ menu switches between System, Light and Dark.
 Run it from the repository root: Streamlit reads the theme from
 `.streamlit/config.toml` in the current directory. Arguments go to
 `streamlit run`: `uv run app --server.port 8502`, or
@@ -217,9 +221,9 @@ Run it from the repository root: Streamlit reads the theme from
 
 - **Overview**: the target (database, region, prefix, namespace, GPU default)
   and a card per example with its step chain and which of its tables exist.
-- **Text · Media · Platform**: a page per example (FineWeb-Edu, Product search,
-  OpenAI; Images, PDFs, Audio, Video; Debugging). Each shows the pipeline's
-  status (rows, and how much of each computed column is filled), a tab per step
+- **Text · Media**: a page per example (FineWeb-Edu, Product search, OpenAI;
+  Images, PDFs, Audio, Video; the Debugging demos stay CLI and TUI only). Each
+  shows the pipeline's status (rows, and how much of each computed column is filled), a tab per step
   with a form generated from the same `Param` spec as the CLI, and the example's
   tables. **Run** launches the step's console script with the sidebar's
   settings, shows the exact `uv run …` line, and streams its output.
@@ -227,10 +231,16 @@ Run it from the repository root: Streamlit reads the theme from
   columns, row detail with images, audio and the 5 nearest neighbours by a
   vector column, an image gallery), **Jobs** (the newest 100 to 1,000 jobs,
   filtered by status and table, example tables only by default; follow, cancel),
-  **Functions** (catalog versions, drop) and **Runs** (every command the app has
-  started, with its full output to download).
-- **Tools**: Stats, Cleanup (dry run first, then confirm) and Delete table
-  (type the name; refuses `fineweb_edu` and anything without the prefix).
+  **Functions** (catalog versions; for each, a metadata table, its signature,
+  and the source this repo ships for it, highlighted and marked as matching the
+  version's source digest or not, since the catalog keeps only the digest; drop)
+  and **Runs** (every command the app has started, with its full output to
+  download).
+- **Tools**: **Stats** (every example table's rows, versions and how full its
+  computed columns are; select one for fill progress per column, its schema,
+  vector norms and sample rows; the `uv run stats` report is in an expander),
+  **Cleanup** (dry run first, then confirm) and **Delete table** (type the name;
+  refuses `fineweb_edu` and anything without the prefix).
 
 The sidebar holds the target: the config path, a `db_uri` override and the log
 level; **Reconnect** drops the cached reads. Runs belong to the server process,
@@ -311,6 +321,8 @@ Not yet run against the cluster — see
 for what still needs confirming.
 
 ### Debugging
+
+Not in the Streamlit app; run these from the CLI or the TUI.
 
 ```bash
 uv run demo-errors                           # Function raises on value % 7 == 0 → job FAILS by design; prints failure, events, open_job round trip

@@ -23,6 +23,7 @@ from fe_examples.app.views import (
     jobs,
     overview,
     runs,
+    stats,
     tables,
     tools,
 )
@@ -87,7 +88,7 @@ def _sidebar() -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="FEv2 examples",
+        page_title="LanceDB Functions",
         page_icon=str(ASSETS / "lancedb-icon.svg"),
         layout="wide",
     )
@@ -150,7 +151,7 @@ def main() -> None:
         ],
         "Tools": [
             st.Page(
-                tools.stats,
+                stats.render,
                 title="Stats",
                 icon=":material/query_stats:",
                 url_path="stats",

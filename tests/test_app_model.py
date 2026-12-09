@@ -7,6 +7,7 @@ import pyarrow as pa
 from fe_examples.app import launch
 from fe_examples.app.model import (
     EXAMPLE_NAV,
+    HIDDEN_EXAMPLES,
     OTHER_SECTION,
     SECTIONS,
     audio_columns,
@@ -262,7 +263,9 @@ def test_every_registered_example_has_a_nav_entry():
     from fe_examples.examples import all_examples
 
     names = {ex.name for ex in all_examples()}
-    assert names == set(EXAMPLE_NAV)
+    # Each registered example is either in the menu or deliberately hidden.
+    assert names == set(EXAMPLE_NAV) | HIDDEN_EXAMPLES
+    assert not set(EXAMPLE_NAV) & HIDDEN_EXAMPLES
     assert {e.section for e in EXAMPLE_NAV.values()} == set(SECTIONS)
     urls = [e.url for e in EXAMPLE_NAV.values()]
     assert len(urls) == len(set(urls))
@@ -277,7 +280,6 @@ def test_example_sections_group_in_menu_order():
     assert [(s, [e.label for _, e in m]) for s, m in sections] == [
         ("Text", ["FineWeb-Edu", "Product search", "OpenAI"]),
         ("Media", ["Images", "PDFs", "Audio", "Video"]),
-        ("Platform", ["Debugging"]),
     ]
 
 
@@ -296,3 +298,29 @@ def test_an_unlisted_example_still_gets_a_page():
 def test_step_tab_label_is_the_cli_name():
     ex = get_example("openai")
     assert step_tab_label(1, ex.steps[0]) == "1 · openai-setup"
+
+
+def test_fill_fraction_and_state():
+    from types import SimpleNamespace as G
+
+    from fe_examples.app.model import fill_fraction, fill_state, vector_norms
+
+    assert fill_fraction(10, [G(filled=10), G(filled=5)]) == 0.75
+    assert fill_fraction(10, [G(filled=None)]) is None
+    assert fill_fraction(0, [G(filled=0)]) is None
+    assert fill_state(0, []) == "empty"
+    assert fill_state(3, []) == "no ƒ columns"
+    assert fill_state(3, [G(filled=3)]) == "filled"
+    assert fill_state(3, [G(filled=1)]) == "filling"
+    assert fill_state(3, [G(filled=None)]) == "unknown"
+
+    norms = vector_norms([{"v": [3.0, 4.0]}, {"v": None}, {"v": [0.0, 1.0]}], "v")
+    assert norms == {
+        "column": "v",
+        "dim": 2,
+        "sampled": 2,
+        "‖v‖ min": 1.0,
+        "‖v‖ avg": 3.0,
+        "‖v‖ max": 5.0,
+    }
+    assert vector_norms([{"v": None}], "v")["dim"] is None

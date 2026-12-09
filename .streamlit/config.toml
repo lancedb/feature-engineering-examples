@@ -1,19 +1,11 @@
-# The Streamlit app's theme (`uv run app`, from the repository root): the same
-# lancedb.com theme as the Reverie enterprise demos. Every colour is one of the
-# site's own CSS custom properties; the variable it comes from is noted beside it.
+# The Streamlit app's theme (`uv run app`, from the repository root): the
+# lancedb.com theme of the Reverie enterprise demos, in a dark and a light mode.
+# Pick one under ⋮ → Settings (Light, Dark, or follow the system). Colours are
+# the site's own CSS custom properties, with the variable noted beside each;
+# "derived" marks the few light-mode values that are not.
 
 [theme]
-base = "dark"
-primaryColor = "#FF734A"              # --orange--400: call-to-action buttons
-backgroundColor = "#171513"           # --dark--800: page background
-secondaryBackgroundColor = "#1E1B19"  # --dark--700: nav bar, cards, inputs
-textColor = "#F4EBE8"                 # --offwhite: headings
-linkColor = "#FF8967"                 # --orange--300
-linkUnderline = false
-borderColor = "#4C443F"               # --dark--500: strokes
-dataframeBorderColor = "#302A25"      # --dark--600
-dataframeHeaderBackgroundColor = "#1E1B19"
-codeBackgroundColor = "#1E1B19"
+# What both modes share. Colours live in [theme.dark] and [theme.light].
 showWidgetBorder = true
 baseRadius = "0.25rem"                # the site's 4px buttons and square cards
 buttonRadius = "0.25rem"
@@ -25,6 +17,19 @@ headingFont = "Space Grotesk:https://fonts.googleapis.com/css2?family=Space+Grot
 codeFont = "JetBrains Mono:https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap, monospace"
 # The site's headings are light (400), not bold.
 headingFontWeights = [400, 400, 500, 500, 500, 500]
+
+[theme.dark]
+# The Reverie demos' theme, unchanged.
+primaryColor = "#FF734A"              # --orange--400: call-to-action buttons
+backgroundColor = "#171513"           # --dark--800: page background
+secondaryBackgroundColor = "#1E1B19"  # --dark--700: nav bar, cards, inputs
+textColor = "#F4EBE8"                 # --offwhite: headings
+linkColor = "#FF8967"                 # --orange--300
+linkUnderline = false
+borderColor = "#4C443F"               # --dark--500: strokes
+dataframeBorderColor = "#302A25"      # --dark--600
+dataframeHeaderBackgroundColor = "#1E1B19"
+codeBackgroundColor = "#1E1B19"
 # Orange, lavender (--lavende--400), then the site's warm greys.
 chartCategoricalColors = ["#FF734A", "#E7D2F6", "#AD9E95", "#FF8967", "#998A84", "#F56136", "#E5DAD4", "#847770"]
 # Dark to orange to off-white, for continuous scales.
@@ -32,9 +37,32 @@ chartSequentialColors = ["#302A25", "#4C443F", "#6B4A3B", "#8C4F36", "#AE5531", 
 orangeColor = "#FF734A"
 violetColor = "#E7D2F6"
 
-[theme.sidebar]
+[theme.dark.sidebar]
 backgroundColor = "#1E1B19"           # --dark--700
 secondaryBackgroundColor = "#302A25"  # --dark--600
+
+[theme.light]
+# The same palette on a warm white. The site's orange (#FF734A) is too pale on
+# white (2.6:1), so buttons and links use the deeper oranges of its scale.
+primaryColor = "#D05B2D"              # orange scale: white text on it is 4.0:1
+backgroundColor = "#FBF8F6"           # derived: a lighter --offwhite
+secondaryBackgroundColor = "#F4EBE8"  # --offwhite: cards, inputs
+textColor = "#171513"                 # --dark--800
+linkColor = "#AE5531"                 # orange scale: 4.8:1 on the background
+linkUnderline = false
+borderColor = "#D8CCC5"               # derived: between the site's two light greys
+dataframeBorderColor = "#E5DAD4"
+dataframeHeaderBackgroundColor = "#F4EBE8"
+codeBackgroundColor = "#F4EBE8"
+# The dark mode's series, reordered so the first ones read on white.
+chartCategoricalColors = ["#D05B2D", "#847770", "#FF734A", "#4C443F", "#AE5531", "#AD9E95", "#8C4F36", "#302A25"]
+# Off-white to orange to dark, for continuous scales.
+chartSequentialColors = ["#F4EBE8", "#E5DAD4", "#FFA98F", "#FF734A", "#F56136", "#D05B2D", "#AE5531", "#8C4F36", "#6B4A3B", "#4C443F"]
+orangeColor = "#D05B2D"
+
+[theme.light.sidebar]
+backgroundColor = "#F4EBE8"           # --offwhite
+secondaryBackgroundColor = "#FBF8F6"  # derived: the page background
 
 [client]
 # "viewer" hides the developer options, including the Deploy button. Pass
