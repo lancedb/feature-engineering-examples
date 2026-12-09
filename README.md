@@ -18,6 +18,8 @@ with the key delivered as a LanceDB Secret.
 - New to the CLIs? Read [`CLI_ARCHITECTURE.md`](CLI_ARCHITECTURE.md).
 - Adding a step or a Function? Read [`AUTHORING.md`](AUTHORING.md).
 - Chunking one row into many (video): [`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md).
+- Rather use a browser? `make run` serves the [Streamlit app](#web-app-streamlit),
+  the TUI's counterpart.
 
 ## How it works
 
@@ -27,11 +29,11 @@ flowchart LR
   PDFS[("./data/pdfs")]
   FW[("Hugging Face<br/>fineweb-edu")]
 
-  subgraph driver["Your machine (CLIs / TUI)"]
+  subgraph driver["Your machine (CLIs / TUI / app)"]
     ING["fineweb-sample / ingest-*"]
     SQL["fineweb-sql-features"]
     FN["fineweb-text-stats / image-info / chunk-pdfs<br/>embed / caption / embed-products<br/>synthesize-audio / transcribe-audio<br/>openai-* (optional)"]
-    OPS["jobs / functions / stats / cleanup / tui"]
+    OPS["jobs / functions / stats / cleanup / tui / app"]
   end
 
   subgraph cloud["LanceDB Enterprise (FEv2)"]
@@ -90,8 +92,10 @@ fe_examples/
 │   ├── openai_api/   optional: openai-setup + Moderations, Embeddings, Decisions and bulk-embedding Functions
 │   └── _shared/  clip.py  blip.py  minilm.py  (model Functions used by >1 example)
 ├── ops/          jobs, functions, stats, cleanup, delete-table CLIs
+├── app/          Streamlit app (make run): Overview · Text · Media · Platform · Browse · Tools
 └── tui/          Textual runner: Tables · Jobs · Functions · Tools · Examples
 tests/            offline: real lancedb packaging + in-memory fakes for the connection
+.streamlit/       the app's theme (lancedb.com, as in the Reverie demos)
 ```
 
 ### Not ported from `geneva-examples`
@@ -133,6 +137,8 @@ uv sync --group dev --extra search
 which needs the `openai` extra (`uv sync --group dev --extra openai`). No other
 OpenAI step needs anything installed locally. `openai-bulk-report` draws its PDF
 with matplotlib, which the `report` extra adds (the dev group already has it).
+The [Streamlit app](#web-app-streamlit) needs the `app` extra; the dev group
+already has Streamlit, and `make run` adds the extra itself.
 `uv sync` removes what the flags you pass leave out, so pass every extra you use
 in one command (`uv sync --group dev --all-extras` installs them all).
 
@@ -196,6 +202,40 @@ unfilled rows), **Jobs**
 `x` cancels), **Functions** (catalog versions, drop), **Tools** (Stats, Cleanup,
 Delete Table — prefixed tables only) and **Examples** (spec-driven forms that run
 the same console scripts). Keys: `r` run, `t`/`j`/`u` refresh a pane, `q` quit.
+
+## Web app (Streamlit)
+
+```bash
+make run          # or: uv run app — then open http://localhost:8501
+```
+
+The TUI in a browser, themed like lancedb.com (the theme the Reverie demos use).
+Run it from the repository root: Streamlit reads the theme from
+`.streamlit/config.toml` in the current directory. Arguments go to
+`streamlit run`: `uv run app --server.port 8502`, or
+`make run ARGS="--server.port 8502"`.
+
+- **Overview**: the target (database, region, prefix, namespace, GPU default)
+  and a card per example with its step chain and which of its tables exist.
+- **Text · Media · Platform**: a page per example (FineWeb-Edu, Product search,
+  OpenAI; Images, PDFs, Audio, Video; Debugging). Each shows the pipeline's
+  status (rows, and how much of each computed column is filled), a tab per step
+  with a form generated from the same `Param` spec as the CLI, and the example's
+  tables. **Run** launches the step's console script with the sidebar's
+  settings, shows the exact `uv run …` line, and streams its output.
+- **Browse**: **Tables** (a SQL `where` filter, schema with `ƒ` on computed
+  columns, row detail with images, audio and the 5 nearest neighbours by a
+  vector column, an image gallery), **Jobs** (the newest 100 to 1,000 jobs,
+  filtered by status and table, example tables only by default; follow, cancel),
+  **Functions** (catalog versions, drop) and **Runs** (every command the app has
+  started, with its full output to download).
+- **Tools**: Stats, Cleanup (dry run first, then confirm) and Delete table
+  (type the name; refuses `fineweb_edu` and anything without the prefix).
+
+The sidebar holds the target: the config path, a `db_uri` override and the log
+level; **Reconnect** drops the cached reads. Runs belong to the server process,
+so they keep going when you change page. **Stop** ends the local command, not a
+job it already started on the cluster: cancel that under Jobs.
 
 ## Runbooks
 
@@ -703,6 +743,7 @@ error payload instead of a release:
 
 ```bash
 make check        # ruff lint + format check + pytest (90% coverage gate)
+make run          # the Streamlit app (uv run app)
 make typecheck    # ty (preview, informational)
 ```
 

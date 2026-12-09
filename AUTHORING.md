@@ -8,7 +8,7 @@ to you.
 
 ```
 Example  (one modality, e.g. images)
- └── Step  (one CLI + one TUI form: key, title, description, run, params, gpu, requires)
+ └── Step  (one CLI + one TUI/app form: key, title, description, run, params, gpu, requires)
       └── Param  (name, type, default, help → --kebab-case option / form field)
 ```
 
@@ -335,7 +335,9 @@ def run(
 A **new example** is a new subpackage exporting `EXAMPLE`, imported and appended
 to `EXAMPLES` in `fe_examples/examples/__init__.py` (keep `VIDEO` last). Keep
 the subpackage import-cheap: no torch/transformers at import time (a test
-enforces this).
+enforces this). Give it an entry in `EXAMPLE_NAV` (`fe_examples/app/model.py`):
+its section and short name in the Streamlit app's menu. A test fails until it
+has one.
 
 ## 6. One row in, many rows out
 

@@ -1,7 +1,7 @@
 # How the CLIs hang together (start here)
 
-Every `uv run <step>` command and every form in the TUI is generated from the
-same declarative spec. This page explains the path from a spec to a running
+Every `uv run <step>` command and every form in the TUI and the Streamlit app
+is generated from the same declarative spec. This page explains the path from a spec to a running
 command so the generated options stop feeling like magic.
 
 ## The one big idea
@@ -26,7 +26,9 @@ and produces one `Param` per keyword argument (name, type, default, help). Both
 consumers render from that:
 
 - `fe_examples/core/spec.py::build_command` turns it into a `click.Command`;
-- the TUI (`fe_examples/tui/forms.py`) turns it into form fields.
+- the TUI (`fe_examples/tui/forms.py`) turns it into form fields;
+- the Streamlit app (`fe_examples/app/views/example.py`) turns it into a form
+  per step tab.
 
 ## What happens when you run a command
 
@@ -51,7 +53,9 @@ uv run image-info --table-name pets --gpu
 
 The TUI runs the very same console script in a subprocess (`_build_argv`
 produces `--config/--db-uri/--log-level/--gpu` plus the form values) and streams
-its stdout into the log pane, so a step behaves identically in both.
+its stdout into the log pane. The Streamlit app does the same
+(`fe_examples/app/model.py::build_argv`, run by `fe_examples/app/runner.py`), so
+a step behaves identically in all three.
 
 ## Why the options "just appear"
 
@@ -61,7 +65,7 @@ its stdout into the log pane, so a step behaves identically in both.
 | `overwrite: bool = True` | `--overwrite/--no-overwrite` and a checkbox |
 | `where: str = "token_count > 200"` | `--where TEXT` |
 | `bounds={"rows": (1, None)}` in `params_from_signature` | `click.IntRange(1, None)` |
-| `Step(gpu=True)` | `--gpu/--no-gpu` (overrides `gpu:` in config) and a GPU hint in the TUI |
+| `Step(gpu=True)` | `--gpu/--no-gpu` (overrides `gpu:` in config), a GPU hint in the TUI and a GPU/CPU choice in the app |
 | `help={"rows": "..."}` (usually `COMMON_HELP \| {...}`) | the option's help text |
 
 ## The files you actually touch
@@ -70,8 +74,8 @@ its stdout into the log pane, so a step behaves identically in both.
 |---|---|
 | a parameter to an existing step | the `run()` signature (+ a `help` entry) — nothing else |
 | a step | the step module, the example's `__init__.py`, one line in `pyproject.toml` |
-| an example | a new subpackage exporting `EXAMPLE`; one import + tuple entry in `fe_examples/examples/__init__.py` |
-| an ops tool | `fe_examples/ops/<tool>.py` (typer app going through `ops/_common.py::open_connection`), one line in `pyproject.toml`, a Tools leaf in the TUI |
+| an example | a new subpackage exporting `EXAMPLE`; one import + tuple entry in `fe_examples/examples/__init__.py`; an `EXAMPLE_NAV` entry in `fe_examples/app/model.py` (its section and short name in the app) |
+| an ops tool | `fe_examples/ops/<tool>.py` (typer app going through `ops/_common.py::open_connection`), one line in `pyproject.toml`, a Tools leaf in the TUI, a Tools page in the app (`fe_examples/app/views/tools.py` + `main.py`) |
 
 Removed relative to `geneva-examples`: `--mode` (remote only), and the
 `num_cpus/num_gpus/memory/checkpoint_size/task_size/concurrency` knobs (FEv2
