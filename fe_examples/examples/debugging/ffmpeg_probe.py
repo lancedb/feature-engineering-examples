@@ -59,4 +59,5 @@ def build_ffmpeg_udf(cfg: Any):
         output_schema=pa.field("ffmpeg_version", pa.string(), nullable=False),
         conda=["ffmpeg"],
         conda_channels=["conda-forge"],
+        gpu=False,  # CPU work: never takes the config's GPU marker
     )

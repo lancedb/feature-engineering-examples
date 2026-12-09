@@ -62,4 +62,5 @@ def build_image_info_udf(cfg: Any):
             mode=pa.string(),
         ),
         pip=imageinfo_pip(),
+        gpu=False,  # CPU work: never takes the config's GPU marker
     )

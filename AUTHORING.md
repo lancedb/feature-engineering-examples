@@ -66,7 +66,7 @@ def text_shape(text: str) -> dict:
     return {"words": len(words), "longest": max((len(w) for w in words), default=0)}
 
 
-def build_text_shape_udf(cfg, *, gpu=None):
+def build_text_shape_udf(cfg):
     return package_udf(
         text_shape,
         cfg=cfg,
@@ -74,13 +74,17 @@ def build_text_shape_udf(cfg, *, gpu=None):
         input_schema=input_schema(nullable_input("text", pa.string())),
         output_schema=struct_out(words=pa.int64(), longest=pa.int64()),
         pip=(),
-        gpu=gpu,  # None → cfg.gpu
+        gpu=False,  # CPU work: never takes the config's GPU marker
     )
 ```
 
 That is the shape for a **cheap, stateless** Function (`fineweb/text_stats.py`,
 `images/imageinfo.py`, `pdf/document.py`, `video/clips.py`). A Function that
-loads a **model** is a class instead — see §3b.
+loads a **model** is a class instead — see §3b. Only model builders take
+`gpu=None` (→ the config's `gpu`, or the step's `--gpu/--no-gpu`). A CPU
+Function pins `gpu=False`: with `gpu: true` in the config it would otherwise
+hold a GPU for scalar work, and lancedb 0.42.0b20 warns about exactly that
+("GPU Function … uses a scalar callable") every time it is built.
 
 Rules (the packager raises at build time if you break them; `package_udf` adds
 friendlier messages for the common ones):
@@ -433,7 +437,8 @@ arrive as `JobFailedError` instead, and `core/secrets.py` handles both. `openai-
 - [ ] module-level plain `def`, imports/helpers inside, literal constants, `_X = None` cache
 - [ ] NULL input handled; never returns `None`; never raises for bad rows
 - [ ] `input_schema` + `output_schema` when the hint grammar does not cover the types
-- [ ] `build_*_udf(cfg, *, gpu=None, ...)` with `pip=pip_list(...)` or `conda=`
+- [ ] `build_*_udf(cfg, ...)` with `pip=pip_list(...)` or `conda=`; `gpu=None` for a
+      model Function, `gpu=False` pinned for CPU work
 - [ ] tests: body with real data, packaging signature, artifact `exec` (pure Functions)
 
 **New step**

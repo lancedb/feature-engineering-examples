@@ -694,20 +694,28 @@ class FakeConn:
 def entry_with_runtime(
     udf_def: Any, *, runtime: Any = None, secrets: Any = None, version: str = "1"
 ) -> Any:
-    """A catalog entry that reports its runtime, which no 0.41+ server does.
+    """A catalog entry that reports its runtime identity (lancedb 0.42.0b12+).
 
-    The only shape ``find_registered`` can match: source digest, runtime and
-    Secret bindings all comparable. ``runtime`` defaults to the definition's own.
+    The only shape ``find_registered`` can match: source digest, runtime digest,
+    signature, execution controls and Secret bindings all comparable. No version
+    on the demos cluster reports a runtime digest yet (2026-11-20).
+    ``runtime`` defaults to the definition's own.
     """
     from types import SimpleNamespace
 
     rr = udf_def.registration_request
+    runtime = rr.runtime if runtime is None else runtime
     return SimpleNamespace(
         name=rr.name,
         version=version,
         namespace_path=(),
         source_digest=rr.artifact.digest,
-        runtime=rr.runtime if runtime is None else runtime,
+        runtime=runtime,
+        runtime_digest=runtime.digest,
+        signature=rr.signature,
+        batch_size=rr.batch_size,
+        max_concurrency=rr.max_concurrency,
+        row_timeout_seconds=rr.row_timeout_seconds,
         secret_bindings=tuple(udf_def.bind_secrets(secrets).secret_bindings)
         if secrets
         else (),

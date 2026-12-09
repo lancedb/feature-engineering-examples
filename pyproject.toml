@@ -9,7 +9,7 @@ dependencies = [
     # 0.41 adds class Functions with initialization fields, `code=` module
     # bundles, Secrets, auto-refresh, table.function_errors(), and a Function in
     # a view's FROM position (1 row -> N rows).
-    "lancedb>=0.42.0b9",
+    "lancedb>=0.42.0b20",
     "pyarrow>=25",
     "numpy",
     "click>=8.1",
