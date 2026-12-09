@@ -76,10 +76,14 @@ def write_table(
     retries: int = 5,
     sleep_s: float = 2.0,
 ) -> Any:
-    """Create ``name`` from the first batch and append the rest, retrying writes.
+    """Create ``name`` from the batches' schema and append every batch, retrying writes.
 
-    With ``overwrite`` the table is dropped first (never a protected one). Without
-    it an existing table receives every batch as an append.
+    The table is created empty and each batch goes through ``table.add``: a
+    remote ``create_table`` with data is a single request the client caps at
+    256 MiB (one 600 MB video is enough to hit it), while ``add`` uploads large
+    data in parts. With ``overwrite`` the table is dropped first (never a
+    protected one). Without it an existing table receives every batch as an
+    append.
     """
     if is_protected(name):
         raise PermissionError(f"refusing to write shared table {name!r}")
@@ -92,16 +96,15 @@ def write_table(
         exists = False
     if exists:
         table = conn.open_table(name)
-        rest = list(batches)
     else:
-        first, *rest = batches
+        schema = batches[0].schema
         table = retry_io(
             f"create {name}",
-            lambda: conn.create_table(name, data=first),
+            lambda: conn.create_table(name, schema=schema),
             retries,
             sleep_s,
         )
-    for i, batch in enumerate(rest, start=1):
+    for i, batch in enumerate(batches, start=1):
         retry_io(
             f"add {name} batch {i}", lambda b=batch: table.add(b), retries, sleep_s
         )

@@ -195,6 +195,23 @@ def test_snapshot_table_refuses_same_name_protected_target_and_empty_result():
         tables.snapshot_table(empty, "src", "dst")
 
 
+def test_write_table_creates_from_the_schema_and_adds_every_batch():
+    # A remote create_table with data is one request, capped at 256 MiB by the
+    # client; add uploads in parts. So no data may ride on the create.
+    calls: list[dict] = []
+
+    class Recording(FakeConn):
+        def create_table(self, name, data=None, **kwargs):
+            calls.append({"data": data, **kwargs})
+            return super().create_table(name, data=data, **kwargs)
+
+    batches = [pa.RecordBatch.from_pylist([{"a": i}]) for i in range(3)]
+    conn = Recording({})
+    tables.write_table(conn, "t", batches, sleep_s=0)
+    assert calls == [{"data": None, "schema": batches[0].schema}]
+    assert [r["a"] for r in conn.tables["t"].rows] == [0, 1, 2]
+
+
 def test_write_table_overwrite_vs_append_and_protected_guard():
     batch = pa.RecordBatch.from_pylist([{"a": 1}])
     conn = FakeConn({"t": FakeTable("t", [{"a": 0}])})
