@@ -6,7 +6,7 @@ role of corrupt input rows); every other row scores ``value / 10``.
 Feature Engineering V2 has no skip-on-error policy in the SDK: a raising row
 fails the whole refresh job (after the server's retries). That is the point of
 this demo — the ``demo-errors`` step expects the failure and shows what a user
-can inspect afterwards (``job.failure``, ``job.events()``, ``open_job``).
+can inspect afterwards (``job.failure()``, ``job.events()``, ``open_job``).
 :func:`build_faulty_udf` inlines a different :data:`FAIL_EVERY` via
 ``globals_override``; ``0`` disables the failure so the job succeeds.
 """

@@ -22,6 +22,7 @@ from typing import Any
 import pyarrow as pa
 
 from fe_examples.core.config import Config
+from fe_examples.core.jobs import job_field
 from fe_examples.core.secrets import secret_label
 
 logger = logging.getLogger(__name__)
@@ -345,7 +346,7 @@ def ensure_function(
         secrets=list(secrets or ()) or None,
         namespace_path=namespace_path or None,
     )
-    logger.info("create_function job %s", getattr(job, "id", None))
+    logger.info("create_function job %s", job_field(job, "id"))
     created = job.wait(timeout=timeout)
     created_namespace = list(getattr(created, "namespace_path", ()) or ())
     fn = conn.get_function(

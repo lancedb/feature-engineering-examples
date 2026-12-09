@@ -1,14 +1,15 @@
 """Shared read/format helpers for server-side jobs.
 
 Two surfaces expose a job: ``db.list_jobs()`` returns lightweight ``JobInfo``
-rows (``job_id, table, job_type, state, created_at_millis``) and
-``db.open_job(id)`` returns a ``Job`` handle (``id, state, job_type,
-creation_ms, spec, result, failure, events()``). The ``jobs`` CLI, the refresh
-helper, and the TUI all read them through the accessors here so every view
-shows the same fields the same way.
+rows whose fields are properties (``job_id, table, job_type, state,
+created_at_millis``), and ``db.open_job(id)`` returns a ``Job`` handle whose
+fields are methods since lancedb 0.43 (``id(), job_id(), state(), job_type(),
+creation_ms(), spec(), result(), failure(), events()``). The ``jobs`` CLI, the
+refresh helper, and the TUI all read them through the accessors here so every
+view shows the same fields the same way.
 
-Every accessor goes through ``getattr`` with a fallback on purpose: a field
-that disappears should degrade to ``-`` rather than raise mid-render.
+Every accessor goes through :func:`job_field` with a fallback on purpose: a
+field that disappears should degrade to ``-`` rather than raise mid-render.
 """
 
 from __future__ import annotations
@@ -79,9 +80,27 @@ def normalize_status(raw: object) -> str:
     return _STATUS_ALIASES.get(text, text)
 
 
+def job_field(obj: object, name: str) -> Any:
+    """``obj.<name>`` from a ``JobInfo`` property or a ``Job`` method, else ``None``.
+
+    lancedb 0.43 made ``Job`` data method-only (``job.state()``, ``job.result()``,
+    ``job.id()``…; no property aliases remain), while ``JobInfo`` rows keep
+    properties. A bare ``getattr`` on a ``Job`` now returns the bound method, so
+    every read goes through here. A method that raises reads as ``None``.
+    """
+    value = getattr(obj, name, None)
+    if callable(value):
+        try:
+            return value()
+        except Exception as exc:  # noqa: BLE001 - a missing field degrades, never raises
+            logger.debug("%s() failed: %s", name, exc)
+            return None
+    return value
+
+
 def job_status(obj: object) -> str:
-    """Normalized status from a ``JobInfo`` (``state``) or a ``Job`` (``state`` / ``status()``)."""
-    state = getattr(obj, "state", None)
+    """Normalized status from a ``JobInfo`` (``state``) or a ``Job`` (``state()`` / ``status()``)."""
+    state = job_field(obj, "state")
     if state is None:
         status = getattr(obj, "status", None)
         if callable(status):
@@ -100,7 +119,7 @@ def is_terminal(obj: object) -> bool:
 def refresh_status(job: object) -> str:
     """Re-read a ``Job`` from the server, then return its normalized status.
 
-    ``Job.state`` is the *last observed* state: it never changes on its own, so
+    ``Job.state()`` is the *last observed* state: it never changes on its own, so
     a poll loop that reads it without ``refresh()`` sees the same value forever.
     A job with no ``refresh`` (or one that fails) falls back to ``job_status``.
     """
@@ -114,23 +133,24 @@ def refresh_status(job: object) -> str:
 
 
 def job_id(obj: object) -> str:
-    return str(getattr(obj, "job_id", None) or getattr(obj, "id", None) or "-")
+    """``JobInfo.job_id``, or a ``Job``'s selected attempt (``job_id()``, else ``id()``)."""
+    return str(job_field(obj, "job_id") or job_field(obj, "id") or "-")
 
 
 def job_type(obj: object) -> str:
-    return str(getattr(obj, "job_type", None) or "-")
+    return str(job_field(obj, "job_type") or "-")
 
 
 def job_table(obj: object, table: str | None = None) -> str:
     """The table a job targets: ``JobInfo.table``; a ``Job`` has none, so callers pass it."""
-    return str(getattr(obj, "table", None) or table or "-")
+    return str(job_field(obj, "table") or table or "-")
 
 
 def job_spec(obj: object) -> dict[str, Any]:
-    """The job spec as a dict (``Job.spec`` may already be decoded, or JSON text)."""
-    spec = getattr(obj, "spec", None)
+    """The job spec as a dict (``Job.spec()`` may already be decoded, or JSON text)."""
+    spec = job_field(obj, "spec")
     if spec is None:
-        spec = getattr(obj, "spec_json", None)
+        spec = job_field(obj, "spec_json")
     if isinstance(spec, (bytes, str)):
         try:
             spec = json.loads(spec)
@@ -158,7 +178,7 @@ def job_target(obj: object, table: str | None = None) -> str:
 
 def created_ms(obj: object) -> int | None:
     for attr in ("created_at_millis", "creation_ms"):
-        value = getattr(obj, attr, None)
+        value = job_field(obj, attr)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return int(value)
     return None
@@ -295,7 +315,7 @@ def rows_processed(events: Any) -> tuple[int, int]:
 
 def progress_summary(job: object, events: Any = None) -> str:
     """A one-line progress read: the terminal result if present, else event counts."""
-    result = getattr(job, "result", None)
+    result = job_field(job, "result")
     if result is not None:
         payload = result.model_dump() if hasattr(result, "model_dump") else result
         if isinstance(payload, dict):
@@ -391,11 +411,11 @@ def format_detail(
     if spec:
         lines.append("spec:")
         lines += [f"    {line}" for line in spec.splitlines()]
-    result = format_payload(getattr(job, "result", None))
+    result = format_payload(job_field(job, "result"))
     if result:
         lines.append("result:")
         lines += [f"    {line}" for line in result.splitlines()]
-    failure = format_failure(getattr(job, "failure", None))
+    failure = format_failure(job_field(job, "failure"))
     if failure:
         lines.append(f"failure:  {failure}")
     if events is not None:

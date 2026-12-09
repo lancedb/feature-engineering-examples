@@ -3,7 +3,7 @@
 ``demo-errors`` refreshes a deliberately faulty Function. Feature Engineering V2
 has no skip-on-error policy in the SDK, so the expected outcome is a **failed
 job**, and the step walks through what a user can inspect afterwards
-(``job.failure``, ``job.events()``, ``open_job``, NULL counts).
+(``job.failure()``, ``job.events()``, ``open_job``, NULL counts).
 ``demo-ffmpeg`` proves the conda environment backend by shelling out to
 ``ffmpeg`` on the worker.
 """
@@ -26,7 +26,7 @@ DEMO_ERRORS = Step(
         "Function that raises on every value divisible by N. There is no "
         "skip-on-error policy, so the EXPECTED result is a failed job (after the "
         "server's 3 attempts, so it can take a while); the step then prints the "
-        "job id, `job.failure`, the `job.events()` tail, an `open_job` round trip "
+        "job id, `job.failure()`, the `job.events()` tail, an `open_job` round trip "
         "and the NULL count. `--fail-every 0` shows the success path."
     ),
     run=seed_errors.run,
@@ -57,7 +57,7 @@ EXAMPLE = Example(
     title="Debugging demos",
     description=(
         "Two small Functions for exploring the job surface: one that fails on "
-        "purpose (inspect `job.failure` and `job.events()` after the expected "
+        "purpose (inspect `job.failure()` and `job.events()` after the expected "
         "failed refresh) and one that proves the conda environment backend by "
         "running `ffmpeg -version` on the worker."
     ),

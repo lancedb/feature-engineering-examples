@@ -5,7 +5,7 @@ Seeds a small ``(id, value)`` table and refreshes a ``score`` column with
 every value divisible by ``fail_every``. Feature Engineering V2 has no
 skip-on-error policy in the SDK, so with ``fail_every > 0`` the **expected
 outcome is a failed refresh job** — and the step then shows what a user can
-inspect: the job id, ``job.failure``, the ``job.events()`` tail, an
+inspect: the job id, ``job.failure()``, the ``job.events()`` tail, an
 ``open_job`` round trip, and the NULL count left in ``score``.
 
 A failing job can take a while: the server retries the refresh (3 attempts)
@@ -60,11 +60,11 @@ def inspect_failure(conn, table, job, *, table_name: str) -> None:
         "What you can inspect:",
         jid,
     )
-    logger.info("job.id:      %s", jid)
-    logger.info("job.state:   %s", jobs.job_status(job))
+    logger.info("job.id():      %s", jid)
+    logger.info("job.state():   %s", jobs.job_status(job))
     logger.info(
-        "job.failure: %s",
-        jobs.format_failure(getattr(job, "failure", None)) or "(no failure detail)",
+        "job.failure(): %s",
+        jobs.format_failure(jobs.job_field(job, "failure")) or "(no failure detail)",
     )
     events = jobs.fetch_events(job, limit=50)
     lines = jobs.format_events(events, 50)
