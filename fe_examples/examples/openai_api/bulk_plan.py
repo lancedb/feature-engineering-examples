@@ -122,7 +122,7 @@ def cluster_profile(
     for info in jobs_mod.sort_newest_first(refreshes)[:open_limit]:
         try:
             summary = jobs_mod.result_summary(
-                conn.open_job(jobs_mod.job_id(info)).result
+                jobs_mod.job_field(conn.open_job(jobs_mod.job_id(info)), "result")
             )
         except Exception as exc:  # noqa: BLE001 - one unreadable job is not fatal
             logger.debug("open_job(%s) failed: %s", jobs_mod.job_id(info), exc)
@@ -355,7 +355,7 @@ def job_diagnostics(
     job: Any, events: Any, progress_log: list[dict[str, Any]] | None = None
 ) -> dict[str, Any]:
     """Everything the report needs about one refresh job, from its record and events."""
-    result = getattr(job, "result", None)
+    result = jobs_mod.job_field(job, "result")
     payload = result.model_dump() if hasattr(result, "model_dump") else result
     summary = jobs_mod.result_summary(result)
     creation = jobs_mod.created_ms(job)
@@ -382,7 +382,7 @@ CLOCK_SLACK_MS = 5_000
 
 
 def _rows_assigned(job: Any) -> int:
-    result = getattr(job, "result", None)
+    result = jobs_mod.job_field(job, "result")
     payload = result.model_dump() if hasattr(result, "model_dump") else result
     if isinstance(payload, dict):
         return as_int(payload.get("rows_assigned"))
@@ -421,7 +421,7 @@ def refresh_jobs(
         except Exception as exc:  # noqa: BLE001 - one unreadable job is not fatal
             logger.debug("open_job(%s) failed: %s", job_id, exc)
             continue
-        summary = jobs_mod.result_summary(getattr(job, "result", None))
+        summary = jobs_mod.result_summary(jobs_mod.job_field(job, "result"))
         opened.append(
             (
                 job,

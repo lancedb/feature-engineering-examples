@@ -64,6 +64,10 @@ class FakeJobInfo:
 class FakeJob:
     """A ``lancedb.job.Job`` look-alike.
 
+    Data access is method-only, as in lancedb 0.43 (``id()``, ``state()``,
+    ``result()``…): a caller that reads ``job.state`` gets a bound method here
+    exactly as it would from the real handle.
+
     ``transitions`` lists the states successive ``refresh()``/``status()`` calls
     walk through (the last one sticks), so polling code can be driven to a
     terminal state. ``fail`` makes ``wait`` raise ``JobFailedError``.
@@ -85,15 +89,15 @@ class FakeJob:
         cancelled: bool = False,
         progress: list[dict] | None = None,
     ):
-        self.id = id
-        self.job_type = job_type
-        self.creation_ms = creation_ms
-        self.spec = spec
-        self.result = result
-        self.failure = failure
+        self._id = id
+        self._job_type = job_type
+        self._creation_ms = creation_ms
+        self._spec = spec
+        self._result = result
+        self._failure = failure
         self._events = events_rows or []
         self._transitions = list(transitions or [])
-        self.state = self._transitions.pop(0) if self._transitions else state
+        self._state = self._transitions.pop(0) if self._transitions else state
         self._fail = fail or state == "failed"
         self._cancelled = cancelled or state == "cancelled"
         self.events_calls: list[dict] = []
@@ -105,27 +109,54 @@ class FakeJob:
         if self._progress is None:
             self.progress = None  # type: ignore[assignment]
 
+    def id(self) -> str | None:
+        return self._id
+
+    def job_id(self) -> str | None:
+        return self._id
+
+    def state(self) -> str:
+        return self._state
+
+    def job_type(self) -> str:
+        return self._job_type
+
+    def creation_ms(self) -> int:
+        return self._creation_ms
+
+    def spec(self) -> dict | None:
+        return self._spec
+
+    def result(self) -> Any:
+        return self._result
+
+    def failure(self) -> FakeFailure | None:
+        return self._failure
+
     def refresh(self) -> None:
         if self._transitions:
-            self.state = self._transitions.pop(0)
+            self._state = self._transitions.pop(0)
+
+    def checkout_latest(self) -> None:
+        self.refresh()
 
     def status(self) -> str:
         self.refresh()
-        return self.state
+        return self._state
 
     def wait(self, timeout: timedelta | None = None):
         self.wait_calls.append(timeout)
         while self._transitions:
             self.refresh()
-        if self._cancelled or self.state == "cancelled":
-            self.state = "cancelled"
-            raise JobCancelledError(f"job {self.id} cancelled")
-        if self._fail or self.state == "failed":
-            self.state = "failed"
-            message = (self.failure.message if self.failure else None) or "job failed"
+        if self._cancelled or self._state == "cancelled":
+            self._state = "cancelled"
+            raise JobCancelledError(f"job {self._id} cancelled")
+        if self._fail or self._state == "failed":
+            self._state = "failed"
+            message = (self._failure.message if self._failure else None) or "job failed"
             raise JobFailedError(message)
-        self.state = "finished"
-        return self.result
+        self._state = "finished"
+        return self._result
 
     def progress(self) -> dict | None:
         if not self._progress:
@@ -136,7 +167,7 @@ class FakeJob:
 
     def cancel(self) -> None:
         self.cancel_calls += 1
-        self.state = "cancelled"
+        self._state = "cancelled"
         self._cancelled = True
 
     def events(
@@ -475,7 +506,7 @@ class FakeConn:
         sql_error: Exception | None = None,
     ):
         self.tables: dict[str, FakeTable] = dict(tables or {})
-        self.jobs: dict[str, FakeJob] = {j.id: j for j in (jobs or []) if j.id}
+        self.jobs: dict[str, FakeJob] = {j.id(): j for j in (jobs or []) if j.id()}
         self.functions: list[FunctionVersion] = list(functions or [])
         self.job_tables = dict(job_tables or {})
         self._register_job = register_job
@@ -667,11 +698,11 @@ class FakeConn:
     def list_jobs(self, **_: Any) -> list[FakeJobInfo]:
         return [
             FakeJobInfo(
-                job_id=j.id or "-",
-                table=self.job_tables.get(j.id or "", "-"),
-                job_type=j.job_type,
-                state=j.state,
-                created_at_millis=j.creation_ms,
+                job_id=j.id() or "-",
+                table=self.job_tables.get(j.id() or "", "-"),
+                job_type=j.job_type(),
+                state=j.state(),
+                created_at_millis=j.creation_ms(),
             )
             for j in self.jobs.values()
         ]

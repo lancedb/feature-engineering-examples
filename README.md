@@ -724,7 +724,7 @@ error payload instead of a release:
 - **Environment bake time** — first `fineweb-embed`/`embed` registration
   (torch + sentence-transformers / open_clip) vs the 30-min tool timeout.
 - **`rows_failed` semantics** — `demo-errors`: does the job fail after 3 attempts,
-  how long does that take, does `job.failure` carry the Python exception text?
+  how long does that take, does `job.failure()` carry the Python exception text?
 - **Raw job states** — the SDK normalizes to running/finished/failed/cancelled;
   `uv run jobs --all` shows anything that leaks through (`created`, `claim`…).
 - **Worker model-cache persistence** — the caches sit under `/run/lance/work`, the
