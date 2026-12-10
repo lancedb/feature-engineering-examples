@@ -79,7 +79,19 @@ def pdf_chunks(pdf_bytes: bytes) -> dict:
 
 
 def build_pdf_chunks_udf(cfg: Any, *, chunk_size: int = 0, chunk_overlap: int = 0):
-    """Package :func:`pdf_chunks` (binary in, named struct with two list<struct> out)."""
+    """Package :func:`pdf_chunks` (binary in, named struct with two list<struct> out).
+
+    The overlap must be under the chunk size: the splitter refuses otherwise, on
+    every row, which would fail the whole job after the column is bound.
+    """
+    size = int(chunk_size) or CHUNK_SIZE
+    overlap = int(chunk_overlap) or CHUNK_OVERLAP
+    if overlap >= size:
+        raise ValueError(
+            f"chunk overlap {overlap} must be smaller than the chunk size {size} "
+            f"(0 means the default, {CHUNK_SIZE} and {CHUNK_OVERLAP}): lower "
+            "--chunk-overlap"
+        )
     overrides: dict[str, object] = {}
     if chunk_size:
         overrides["CHUNK_SIZE"] = int(chunk_size)

@@ -205,7 +205,8 @@ def test_example_spec_steps_and_gpu_flags():
     assert EXAMPLE.step("snapshot-audio").gpu is False
     transcribe = EXAMPLE.step("transcribe-audio")
     names = {p.name: p for p in transcribe.params}
-    assert names["table_name"].default == "audio_wav"
+    assert set(names) == {"model_id", "snapshot"}
+    assert transcribe.tables == ("audio", "audio_wav")
     assert names["snapshot"].type is bool and names["snapshot"].default is True
     export = EXAMPLE.step("export-audio")
     limit = next(p for p in export.params if p.name == "limit")

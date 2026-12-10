@@ -197,12 +197,12 @@ def test_tui_renders_the_fineweb_example_steps(monkeypatch):
             await app._select(example, example.step("fineweb-sample"))
             await pilot.pause()
             assert app._fields["rows"][1].value == "2000"
-            assert isinstance(app._fields["overwrite"][1], Switch)
+            assert list(app._fields) == ["rows"]
 
             await app._select(example, example.step("fineweb-embed"))
             await pilot.pause()
-            for name in ("table_name", "model_id", "dim", "poll_s"):
-                assert name in app._fields
+            assert list(app._fields) == ["model_id", "dim", "search_demo", "query_text"]
+            assert isinstance(app._fields["search_demo"][1], Switch)
             desc = described[-1]
             assert "MiniLM" in desc
             assert "Model Function" in desc  # gpu=True hint
@@ -373,7 +373,7 @@ def test_tui_run_builds_argv_and_dispatches(monkeypatch):
             await pilot.pause()
             example = app._current[0]
             app.query_one("#main", ContentSwitcher).current = "run-pane"
-            app.query_one("#param-table-name", Input).value = "mytable"
+            app.query_one("#param-rows", Input).value = "50"
             app.query_one("#db_uri", Input).value = "db://prod"
             app._run_step = lambda step, argv: captured.update(step=step, argv=argv)
             app.action_run()
@@ -383,8 +383,7 @@ def test_tui_run_builds_argv_and_dispatches(monkeypatch):
             assert "--mode" not in argv
             assert argv[argv.index("--db-uri") + 1] == "db://prod"
             assert argv[argv.index("--log-level") + 1] == "INFO"
-            assert argv[argv.index("--table-name") + 1] == "mytable"
-            assert "--overwrite" in argv
+            assert argv[argv.index("--rows") + 1] == "50"
             assert "--gpu" not in argv and "--no-gpu" not in argv
 
             # a model step gets the gpu control: unset omits, gpu/no-gpu map to flags

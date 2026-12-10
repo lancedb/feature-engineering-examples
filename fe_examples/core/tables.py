@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -67,10 +70,20 @@ def table_exists(conn: Any, name: str) -> bool:
         return True
 
 
+def clone_names(conn: Any, name: str) -> list[str]:
+    """The tables the clone fallback made from ``name`` (``<name>__<column>``)."""
+    prefix = f"{name}__"
+    try:
+        names = conn.table_names()
+    except Exception:  # noqa: BLE001 - no listing, no clones to find
+        return []
+    return sorted(n for n in names if n.startswith(prefix) and not is_protected(n))
+
+
 def write_table(
     conn: Any,
     name: str,
-    batches: list[pa.RecordBatch] | list[pa.Table],
+    batches: Iterable[pa.RecordBatch] | Iterable[pa.Table],
     *,
     overwrite: bool = True,
     retries: int = 5,
@@ -78,37 +91,53 @@ def write_table(
 ) -> Any:
     """Create ``name`` from the batches' schema and append every batch, retrying writes.
 
+    ``batches`` may be a generator: it is read one batch at a time, so a large
+    input (a folder of videos) never has to sit in memory whole.
+
     The table is created empty and each batch goes through ``table.add``: a
     remote ``create_table`` with data is a single request the client caps at
     256 MiB (one 600 MB video is enough to hit it), while ``add`` uploads large
     data in parts. With ``overwrite`` the table is dropped first (never a
-    protected one). Without it an existing table receives every batch as an
-    append.
+    protected one), and so are its clones (see :func:`clone_names`): copies of
+    the old rows, which a re-run would otherwise keep refreshing. Without it an
+    existing table receives every batch as an append.
+
+    Each ``add`` gets lancedb's own ``retries`` rather than a retry around it:
+    an add that committed but whose answer was lost would be sent again by a
+    blind retry, duplicating the batch, and lancedb never replays such an
+    ambiguous commit.
     """
     if is_protected(name):
         raise PermissionError(f"refusing to write shared table {name!r}")
-    if not batches:
+    pending = iter(batches)
+    batch = next(pending, None)
+    if batch is None:
         raise ValueError("write_table needs at least one batch")
     exists = table_exists(conn, name)
     if exists and overwrite:
         logger.info("dropping existing table %s", name)
         retry_io(f"drop {name}", lambda: conn.drop_table(name), retries, sleep_s)
         exists = False
+    for clone in clone_names(conn, name) if overwrite else []:
+        logger.warning("dropping %s, a clone of the replaced %s", clone, name)
+        retry_io(f"drop {clone}", lambda c=clone: conn.drop_table(c), retries, sleep_s)
     if exists:
         table = conn.open_table(name)
     else:
-        schema = batches[0].schema
+        schema = batch.schema
         table = retry_io(
             f"create {name}",
             lambda: conn.create_table(name, schema=schema),
             retries,
             sleep_s,
         )
-    for i, batch in enumerate(batches, start=1):
-        retry_io(
-            f"add {name} batch {i}", lambda b=batch: table.add(b), retries, sleep_s
-        )
-    logger.info("wrote %s (%d batches)", name, len(batches))
+    written = 0
+    while batch is not None:
+        table.add(batch, retries=retries)
+        written += 1
+        batch = None  # let it go before the next one is read
+        batch = next(pending, None)
+    logger.info("wrote %s (%d batches)", name, written)
     return table
 
 
@@ -138,6 +167,10 @@ def snapshot_table(
         raise PermissionError(f"refusing to overwrite shared table {dst_name!r}")
     src = conn.open_table(src_name)
     cols = columns or list(src.schema.names)
+    missing = [c for c in cols if c not in src.schema.names]
+    if missing:
+        raise ValueError(f"{src_name!r} has no column {', '.join(missing)}")
+    schema = pa.schema([plain_field(src.schema.field(c)) for c in cols])
     batches: list[pa.RecordBatch] = []
     offset = 0
     total = 0
@@ -151,7 +184,10 @@ def snapshot_table(
         rows = q.limit(want).offset(offset).to_list()
         if not rows:
             break
-        batches.append(pa.RecordBatch.from_pylist(rows))
+        # The source's own types: re-inferred, list<float32> comes back as
+        # list<double> and an all-NULL page as null, which a Function bound to
+        # the copy would refuse.
+        batches.append(pa.RecordBatch.from_pylist(rows, schema=schema))
         total += len(rows)
         offset += len(rows)
         if len(rows) < want:
@@ -169,6 +205,19 @@ def snapshot_table(
 
 
 # --- computed-column metadata -----------------------------------------------
+
+
+def plain_field(field: pa.Field) -> pa.Field:
+    """``field`` without the metadata that marks it a computed column.
+
+    A snapshot copies values, not bindings: the copy's columns are plain.
+    """
+    meta = {
+        k: v
+        for k, v in (field.metadata or {}).items()
+        if not k.startswith(META_COMPUTED)
+    }
+    return field.with_metadata(meta) if meta else field.remove_metadata()
 
 
 @dataclass(frozen=True)
@@ -216,14 +265,8 @@ def _binding_refs(schema: pa.Schema) -> dict[str, str]:
     return refs
 
 
-def bound_function(schema: pa.Schema, column: str) -> str | None:
-    """``name@version`` of the Function bound to ``column``, or ``None``.
-
-    Reads the schema-level bindings metadata, which records the exact version
-    each output column was bound to. Best effort: an unreadable or absent
-    binding returns ``None`` rather than raising, since every caller treats
-    this as a diagnostic.
-    """
+def _binding_entry(schema: pa.Schema, column: str) -> dict[str, Any] | None:
+    """The schema-level bindings entry whose outputs include ``column``, or ``None``."""
     meta = schema.metadata or {}
     raw = meta.get(SCHEMA_META_BINDINGS)
     if not raw:
@@ -242,14 +285,48 @@ def bound_function(schema: pa.Schema, column: str) -> str | None:
             for o in outputs
             if isinstance(o, dict) and o.get("output_name")
         }
-        if column not in names:
-            continue
-        fn = entry.get("function") or {}
-        name = fn.get("name") if isinstance(fn, dict) else None
-        version = fn.get("version") if isinstance(fn, dict) else None
-        if name:
-            return f"{name}@{version}" if version is not None else str(name)
+        if column in names:
+            return entry
     return None
+
+
+def bound_function(schema: pa.Schema, column: str) -> str | None:
+    """``name@version`` of the Function bound to ``column``, or ``None``.
+
+    Reads the schema-level bindings metadata, which records the exact version
+    each output column was bound to. Best effort: an unreadable or absent
+    binding returns ``None`` rather than raising, since every caller treats
+    this as a diagnostic.
+    """
+    entry = _binding_entry(schema, column)
+    fn = (entry or {}).get("function") or {}
+    name = fn.get("name") if isinstance(fn, dict) else None
+    version = fn.get("version") if isinstance(fn, dict) else None
+    if name:
+        return f"{name}@{version}" if version is not None else str(name)
+    return None
+
+
+def bound_initialization(schema: pa.Schema, column: str) -> dict[str, Any] | None:
+    """The initialization values set on the binding that fills ``column``.
+
+    Only the values that were set: an omitted one is stored as NULL and the
+    Function's own default applies. ``{}`` for a binding made with none;
+    ``None`` when ``column`` has no readable binding (best effort, like
+    :func:`bound_function`).
+    """
+    entry = _binding_entry(schema, column)
+    if entry is None:
+        return None
+    raw = entry.get("initialization")
+    if not raw:
+        return {}
+    try:
+        reader = pa.ipc.open_stream(base64.b64decode(raw))
+        rows = reader.read_all().to_pylist()
+    except (binascii.Error, ValueError, pa.ArrowException):
+        return None
+    return {k: v for k, v in (rows[0] if rows else {}).items() if v is not None}
 
 
 def computed_columns(schema: pa.Schema) -> dict[str, ComputedColumn]:

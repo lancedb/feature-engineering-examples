@@ -15,6 +15,7 @@ import logging
 import sys
 import time
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx2
@@ -193,6 +194,14 @@ class Clock:
     def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
         self.now += seconds
+
+
+@pytest.fixture
+def report_dir(monkeypatch, tmp_path) -> Path:
+    """Run files and reports go to ``tmp_path`` rather than ./reports."""
+    monkeypatch.setattr(bulk, "REPORT_DIR", str(tmp_path))
+    monkeypatch.setattr(bulk_plan, "REPORT_DIR_DEFAULT", str(tmp_path))
+    return tmp_path
 
 
 @pytest.fixture
@@ -464,6 +473,21 @@ def test_bulk_tpm_below_the_account_keeps_the_fixed_share(clock) -> None:
     assert fn._acquire(8_500) == pytest.approx(10.0, abs=0.1)
     plain = bulk_embedding.openai_bulk_embedding()
     assert not plain._follows_headers()  # no header yet
+
+
+def test_bulk_rpm_below_the_account_keeps_the_fixed_share(clock) -> None:
+    fn = bulk_embedding.openai_bulk_embedding(instances=1, rpm=60)
+    fn._setup()
+    fn._observe(_headers(rpm=3000, remaining_r=3000))
+    assert not fn._follows_headers()
+    # 60 x 85% = 51 requests a minute: the bucket starts full, then they wait.
+    waits = [fn._acquire(10) for _ in range(53)]
+    assert waits[:51] == [0.0] * 51 and waits[52] > 0
+    # Without a cap of its own it follows OpenAI's headroom.
+    free = bulk_embedding.openai_bulk_embedding(instances=1)
+    free._setup()
+    free._observe(_headers(rpm=3000, remaining_r=3000))
+    assert free._follows_headers()
 
 
 def test_bulk_acquire_waits_for_the_bucket_to_refill(clock) -> None:
@@ -760,13 +784,16 @@ def _source_rows(n: int) -> list[dict]:
     ]
 
 
-def test_ingest_writes_the_table_and_its_sidecar(monkeypatch, cfg, tmp_path) -> None:
+def test_ingest_writes_the_table_and_its_sidecar(
+    monkeypatch, cfg, tmp_path, report_dir
+) -> None:
     conn = FakeConn()
     monkeypatch.setattr(bulk, "connect", lambda _cfg: conn)
     monkeypatch.setattr(
         bulk.fineweb_sample, "stream_rows", lambda *_a: iter(_source_rows(5))
     )
-    bulk.ingest_run(cfg, rows=4, batch_size=3, report_dir=str(tmp_path))
+    monkeypatch.setattr(bulk, "INGEST_BATCH", 3)
+    bulk.ingest_run(cfg, rows=4)
     table = conn.tables["fe_examples_openai_bulk_text"]
     assert table.count_rows() == 4
     assert set(table.rows[0]) == {"id", "url", "text", "language", "source_token_count"}
@@ -777,7 +804,7 @@ def test_ingest_writes_the_table_and_its_sidecar(monkeypatch, cfg, tmp_path) -> 
         bulk.ingest_run(cfg, rows=100_001)
     monkeypatch.setattr(bulk.fineweb_sample, "stream_rows", lambda *_a: iter([]))
     with pytest.raises(RuntimeError, match="no rows"):
-        bulk.ingest_run(cfg, rows=2, report_dir=str(tmp_path))
+        bulk.ingest_run(cfg, rows=2)
 
 
 class _BulkTable(FakeTable):
@@ -847,7 +874,7 @@ def _bulk_conn(rows: int = 4) -> FakeConn:
 
 
 def test_embed_step_plans_refreshes_and_writes_a_run_file(
-    monkeypatch, cfg, tmp_path, caplog
+    monkeypatch, cfg, tmp_path, caplog, report_dir
 ) -> None:
     caplog.set_level(logging.INFO, logger="fe_examples")
     conn = _bulk_conn()
@@ -855,7 +882,7 @@ def test_embed_step_plans_refreshes_and_writes_a_run_file(
     bulk_plan.write_json(
         bulk_plan.ingest_path(tmp_path, "fe_examples_openai_bulk_text"), {"rows": 4}
     )
-    bulk.embed_run(cfg, report_dir=str(tmp_path), instances=3, poll_s=0)
+    bulk.embed_run(cfg, instances=3)
     table = conn.tables["fe_examples_openai_bulk_embed"]
     source = conn.tables["fe_examples_openai_bulk_text"]
     assert source.added_columns == []  # the source is never bound
@@ -888,14 +915,14 @@ def test_embed_step_plans_refreshes_and_writes_a_run_file(
     assert len(PdfReader(path.with_suffix(".pdf")).pages) == 1
 
 
-def test_embed_step_needs_the_ingested_table(monkeypatch, cfg) -> None:
+def test_embed_step_needs_the_ingested_table(monkeypatch, cfg, report_dir) -> None:
     monkeypatch.setattr(bulk, "connect", lambda _cfg: FakeConn())
     with pytest.raises(ValueError, match="openai-bulk-ingest"):
         bulk.embed_run(cfg)
 
 
 def test_embed_step_writes_a_run_file_when_the_job_is_gone(
-    monkeypatch, cfg, tmp_path, caplog
+    monkeypatch, cfg, tmp_path, caplog, report_dir
 ) -> None:
     conn = _bulk_conn()
     conn.jobs.clear()
@@ -905,7 +932,7 @@ def test_embed_step_writes_a_run_file_when_the_job_is_gone(
         raise RuntimeError("search down")
 
     monkeypatch.setattr(bulk, "similarity_demo", failing)
-    bulk.embed_run(cfg, report_dir=str(tmp_path), poll_s=0)
+    bulk.embed_run(cfg)
     run = bulk_plan.read_json(bulk_plan.latest_run(tmp_path))
     assert run["job"] == {"job_id": "job-embedding", "progress": [], "ours": False}
     assert run["related_jobs"] == []
@@ -1047,14 +1074,15 @@ def test_long_run_uses_a_sliding_minute_for_the_peak(tmp_path) -> None:
     )
 
 
-def test_report_run_needs_a_run_file(cfg, tmp_path) -> None:
+def test_report_run_needs_a_run_file(cfg, tmp_path, report_dir) -> None:
     with pytest.raises(FileNotFoundError, match="openai-bulk-embed"):
-        bulk_report.report_run(cfg, report_dir=str(tmp_path))
+        bulk_report.report_run(cfg)
     path = bulk_plan.write_json(tmp_path / "r.json", _run())
-    bulk_report.report_run(
-        cfg, report_dir=str(tmp_path), out_pdf=str(tmp_path / "x.pdf")
-    )
-    assert (tmp_path / "x.pdf").exists() and path.exists()
+    bulk_report.report_run(cfg)  # the newest run, rendered beside it
+    assert (tmp_path / "r.pdf").exists() and path.exists()
+    other = bulk_plan.write_json(tmp_path / "sub" / "o.json", _run())
+    bulk_report.report_run(cfg, run_json=str(other))
+    assert (tmp_path / "sub" / "o.pdf").exists()
 
 
 def test_pending_tokens_without_the_source_count() -> None:
@@ -1135,12 +1163,14 @@ def test_add_function_column_passes_auto_refresh_to_the_binding(cfg) -> None:
     assert table.add_options == [{"auto_refresh_enabled": False}]
 
 
-def test_every_embed_run_starts_from_a_fresh_copy(monkeypatch, cfg, tmp_path) -> None:
+def test_every_embed_run_starts_from_a_fresh_copy(
+    monkeypatch, cfg, tmp_path, report_dir
+) -> None:
     conn = _bulk_conn()
     monkeypatch.setattr(bulk, "connect", lambda _cfg: conn)
-    bulk.embed_run(cfg, report_dir=str(tmp_path), poll_s=0, search_demo=False)
+    bulk.embed_run(cfg, search_demo=False)
     first = conn.tables["fe_examples_openai_bulk_embed"]
-    bulk.embed_run(cfg, report_dir=str(tmp_path), poll_s=0, search_demo=False)
+    bulk.embed_run(cfg, search_demo=False)
     second = conn.tables["fe_examples_openai_bulk_embed"]
     assert second is not first  # replaced, not refreshed incrementally
     assert conn.created.count("fe_examples_openai_bulk_embed") == 2
@@ -1154,16 +1184,19 @@ def test_every_embed_run_starts_from_a_fresh_copy(monkeypatch, cfg, tmp_path) ->
     assert run["client_timings"]["copy_s"] >= 0
 
 
-def test_embed_step_refuses_to_replace_its_source(monkeypatch, cfg) -> None:
-    monkeypatch.setattr(bulk, "connect", lambda _cfg: _bulk_conn())
-    with pytest.raises(ValueError, match="must differ"):
-        bulk.embed_run(cfg, table_name="openai_bulk_text")
+def test_fresh_copy_needs_a_plain_text_column() -> None:
+    conn = _bulk_conn()
     with pytest.raises(ValueError, match="no plain column 'body'"):
-        bulk.embed_run(cfg, input_column="body")
+        bulk._fresh_copy(
+            conn,
+            "fe_examples_openai_bulk_text",
+            "fe_examples_openai_bulk_embed",
+            "body",
+        )
 
 
 def test_embed_step_warns_when_an_automatic_refresh_ran(
-    monkeypatch, cfg, tmp_path, caplog
+    monkeypatch, cfg, tmp_path, caplog, report_dir
 ) -> None:
     conn = _bulk_conn()
     conn.jobs["auto"] = FakeJob(
@@ -1174,7 +1207,7 @@ def test_embed_step_warns_when_an_automatic_refresh_ran(
     )
     conn.job_tables["auto"] = "fe_examples_openai_bulk_embed"
     monkeypatch.setattr(bulk, "connect", lambda _cfg: conn)
-    bulk.embed_run(cfg, report_dir=str(tmp_path), poll_s=0, search_demo=False)
+    bulk.embed_run(cfg, search_demo=False)
     run = bulk_plan.read_json(bulk_plan.latest_run(tmp_path))
     assert run["refresh"]["automatic_jobs"] == ["auto"]
     assert run["job"]["ours"] is True  # ours did the work

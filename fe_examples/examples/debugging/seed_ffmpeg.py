@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from datetime import timedelta
 
 import pyarrow as pa
 
@@ -21,26 +20,18 @@ from fe_examples.examples.debugging.ffmpeg_probe import build_ffmpeg_udf
 
 logger = logging.getLogger(__name__)
 
+TABLE = "ffmpeg_probe_demo"
 OUTPUT_COLUMN = "ffmpeg_version"
 
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "ffmpeg_probe_demo",
-    rows: int = 4,
-    register_timeout_min: int = 30,
-    refresh_timeout_min: int = 30,
-    poll_s: float = 5.0,
-    overwrite: bool = True,
-) -> None:
-    """Seed ``table_name``, refresh ``ffmpeg_version`` on it, and log the distinct values."""
+def run(cfg: Config, *, rows: int = 4) -> None:
+    """Re-seed the probe table, refresh ``ffmpeg_version`` on it, and log the distinct values."""
     conn = connect(cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
     batch = pa.record_batch(
         {"id": list(range(1, rows + 1))}, schema=pa.schema([("id", pa.int64())])
     )
-    write_table(conn, target, [batch], overwrite=overwrite)
+    write_table(conn, target, [batch])
     logger.info("seeded %d rows into %s", rows, target)
 
     out = add_function_column(
@@ -50,9 +41,6 @@ def run(
         udf_def=build_ffmpeg_udf(cfg),
         inputs={"id": "id"},
         output=OUTPUT_COLUMN,
-        register_timeout=timedelta(minutes=register_timeout_min),
-        refresh_timeout=timedelta(minutes=refresh_timeout_min),
-        poll_s=poll_s,
     )
     logger.info("done: %s", out.summary())
     table = conn.open_table(out.table_name)

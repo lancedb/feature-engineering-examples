@@ -11,20 +11,20 @@ from fe_examples.core.tables import write_table
 
 logger = logging.getLogger(__name__)
 
+# The table every image step works on (before the config table_prefix), and
+# its image column.
+TABLE = "images"
+IMAGE_COLUMN = "image"
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "images",
-    num_images: int = 75,
-    frag_size: int = 25,
-    hf_dataset: str = "timm/oxford-iiit-pet",
-    hf_split: str = "train",
-    overwrite: bool = True,
-    table_write_retries: int = 5,
-    table_write_retry_sleep_s: float = 2.0,
-) -> None:
-    """Create the table and stream PNG-encoded images into it.
+# Where the images come from: Oxford-IIIT Pets, whose rows carry the label
+# columns the ingest keeps.
+HF_DATASET = "timm/oxford-iiit-pet"
+HF_SPLIT = "train"
+FRAG_SIZE = 25  # images per write
+
+
+def run(cfg: Config, *, num_images: int = 75) -> None:
+    """Replace the table with ``num_images`` PNG-encoded images.
 
     Each row carries ``image`` (plain ``binary``, the Arrow type a ``bytes``
     Function input binds to), ``label``, ``image_id`` and ``label_cat_dog``.
@@ -36,27 +36,20 @@ def run(
     from fe_examples.core.utils.images import load_hf_image_batches
 
     conn = connect(cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
     logger.info(
-        "loading %d images from %s[%s] -> %s", num_images, hf_dataset, hf_split, target
+        "loading %d images from %s[%s] -> %s", num_images, HF_DATASET, HF_SPLIT, target
     )
     batches = load_hf_image_batches(
-        dataset_name=hf_dataset,
-        split=hf_split,
+        dataset_name=HF_DATASET,
+        split=HF_SPLIT,
         num_images=num_images,
-        frag_size=frag_size,
+        frag_size=FRAG_SIZE,
     )
     if not batches:
-        raise RuntimeError(f"no images loaded from {hf_dataset}[{hf_split}]")
+        raise RuntimeError(f"no images loaded from {HF_DATASET}[{HF_SPLIT}]")
 
-    table = write_table(
-        conn,
-        target,
-        batches,
-        overwrite=overwrite,
-        retries=table_write_retries,
-        sleep_s=table_write_retry_sleep_s,
-    )
+    table = write_table(conn, target, batches)
     table.checkout_latest()
     logger.info("%s has %d rows", target, table.count_rows())
     rows = table.search().select(["image_id", "label", "image"]).limit(5).to_list()

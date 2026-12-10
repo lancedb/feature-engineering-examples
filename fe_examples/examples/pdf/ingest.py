@@ -16,6 +16,12 @@ from fe_examples.core.utils.pdfs import (
 
 logger = logging.getLogger(__name__)
 
+# The table both PDF steps work on (before the config table_prefix), and its
+# PDF column.
+TABLE = "pdfs"
+PDF_COLUMN = "pdf_bytes"
+FRAG_SIZE = 1  # one fragment per document
+
 # Used when --pdf-dir holds no *.pdf files, so the example runs out of the box.
 # One page per paragraph; plain ASCII so the hand-built PDF extracts cleanly.
 SAMPLE_DOCS: dict[str, list[str]] = {
@@ -58,22 +64,13 @@ def synthetic_pdf_rows() -> list[dict]:
     ]
 
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "pdfs",
-    pdf_dir: str = "./data/pdfs",
-    frag_size: int = 1,
-    overwrite: bool = True,
-    table_write_retries: int = 5,
-    table_write_retry_sleep_s: float = 2.0,
-) -> None:
-    """Write every ``*.pdf`` under ``pdf_dir`` (or three synthetic docs) to the table."""
+def run(cfg: Config, *, pdf_dir: str = "./data/pdfs") -> None:
+    """Replace the table with every ``*.pdf`` under ``pdf_dir`` (or three synthetic docs)."""
     conn = connect(cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
     if list_pdfs(pdf_dir):
         logger.info("loading PDFs from %s -> %s", pdf_dir, target)
-        batches = load_pdf_batches(pdf_dir, frag_size=frag_size)
+        batches = load_pdf_batches(pdf_dir, frag_size=FRAG_SIZE)
     else:
         logger.info(
             "no *.pdf files in %s; writing %d synthetic documents to %s",
@@ -81,15 +78,8 @@ def run(
             len(SAMPLE_DOCS),
             target,
         )
-        batches = rows_to_batches(synthetic_pdf_rows(), frag_size)
-    table = write_table(
-        conn,
-        target,
-        batches,
-        overwrite=overwrite,
-        retries=table_write_retries,
-        sleep_s=table_write_retry_sleep_s,
-    )
+        batches = rows_to_batches(synthetic_pdf_rows(), FRAG_SIZE)
+    table = write_table(conn, target, batches)
     table.checkout_latest()
     logger.info("%s has %d rows", target, table.count_rows())
     rows = table.search().select(["doc_id", "pdf_bytes"]).limit(5).to_list()

@@ -15,6 +15,18 @@ from fe_examples.core.tables import write_table
 
 logger = logging.getLogger(__name__)
 
+# The table every fineweb step works on (before the config table_prefix), and
+# its text column.
+TABLE = "fineweb_sample"
+TEXT_COLUMN = "text"
+
+# Where the sample comes from and which documents it keeps.
+HF_DATASET = "HuggingFaceFW/fineweb-edu"
+HF_SUBSET = "sample-10BT"
+MIN_TOKENS = 200
+MAX_TOKENS = 2000
+BATCH_SIZE = 500  # rows per write
+
 # The columns kept from each document (fineweb-edu ships more; the rest are
 # dropped so the sample stays small and every column is a plain type).
 SCHEMA = pa.schema(
@@ -68,53 +80,34 @@ def sample_batches(
     return batches
 
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "fineweb_sample",
-    rows: int = 2000,
-    hf_dataset: str = "HuggingFaceFW/fineweb-edu",
-    hf_subset: str = "sample-10BT",
-    min_tokens: int = 200,
-    max_tokens: int = 2000,
-    batch_size: int = 500,
-    overwrite: bool = True,
-    table_write_retries: int = 5,
-    table_write_retry_sleep_s: float = 2.0,
-) -> None:
+def run(cfg: Config, *, rows: int = 2000) -> None:
+    """Replace the sample table with ``rows`` documents of FineWeb-Edu."""
     # Keep the Hugging Face cache in the working dir; must be set before
     # `datasets` is imported (inside stream_rows).
     os.environ.setdefault("HF_HOME", "./hf_cache")
     conn = connect(cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
     logger.info(
         "sampling %d rows of %s[%s] (%d-%d tokens) -> %s",
         rows,
-        hf_dataset,
-        hf_subset,
-        min_tokens,
-        max_tokens,
+        HF_DATASET,
+        HF_SUBSET,
+        MIN_TOKENS,
+        MAX_TOKENS,
         target,
     )
     batches = sample_batches(
-        stream_rows(hf_dataset, hf_subset),
+        stream_rows(HF_DATASET, HF_SUBSET),
         limit=rows,
-        min_tokens=min_tokens,
-        max_tokens=max_tokens,
-        batch_size=batch_size,
+        min_tokens=MIN_TOKENS,
+        max_tokens=MAX_TOKENS,
+        batch_size=BATCH_SIZE,
     )
     if not batches:
         raise RuntimeError(
-            f"no rows of {hf_dataset}[{hf_subset}] have {min_tokens}-{max_tokens} tokens"
+            f"no rows of {HF_DATASET}[{HF_SUBSET}] have {MIN_TOKENS}-{MAX_TOKENS} tokens"
         )
-    table = write_table(
-        conn,
-        target,
-        batches,
-        overwrite=overwrite,
-        retries=table_write_retries,
-        sleep_s=table_write_retry_sleep_s,
-    )
+    table = write_table(conn, target, batches)
     table.checkout_latest()
     logger.info("%s has %d rows", target, table.count_rows())
     preview = (

@@ -26,13 +26,12 @@ from fe_examples.examples.video import chunk, frame_embed, ingest
 
 _HELP = COMMON_HELP | {
     "video_dir": "Local directory of video files (*.mp4, *.mov, *.m4v, *.webm).",
-    "clips_table": "Name of the clips view to create (before the table_prefix).",
     "clip_seconds": "Seconds per clip (0 = the default, 5).",
     "max_clips": "Cap on clips per video (0 = the default, 20).",
     "materialized": "Create a MATERIALIZED VIEW; falls back to a plain VIEW if refused.",
     "model_name": "OpenCLIP architecture (empty = the shared default).",
     "pretrained": "OpenCLIP pretrained tag (empty = the shared default).",
-    "dim": "Embedding dimensions (0 = the model's own).",
+    "dim": "The model's embedding width (0 = 512, ViT-B-32's). Set it with a model of another width: the Function refuses a mismatch.",
 }
 
 INGEST = Step(
@@ -46,9 +45,8 @@ INGEST = Step(
         "encoder the base install does not carry."
     ),
     run=ingest.run,
-    params=params_from_signature(
-        ingest.run, help=_HELP, bounds={"frag_size": (1, None)}
-    ),
+    tables=(ingest.TABLE,),
+    params=params_from_signature(ingest.run, help=_HELP),
 )
 
 CHUNK = Step(
@@ -63,7 +61,12 @@ CHUNK = Step(
     ),
     run=chunk.run,
     requires="run ingest-videos first",
-    params=params_from_signature(chunk.run, help=_HELP),
+    tables=(ingest.TABLE, chunk.CLIPS_TABLE),
+    params=params_from_signature(
+        chunk.run,
+        help=_HELP,
+        bounds={"clip_seconds": (0, None), "max_clips": (0, None)},
+    ),
 )
 
 FRAME_EMBED = Step(
@@ -76,8 +79,11 @@ FRAME_EMBED = Step(
     ),
     run=frame_embed.run,
     requires="run chunk-videos first",
+    tables=(chunk.CLIPS_TABLE,),
     gpu=True,
-    params=params_from_signature(frame_embed.run, help=_HELP),
+    params=params_from_signature(
+        frame_embed.run, help=_HELP, bounds={"dim": (0, None)}
+    ),
 )
 
 EXAMPLE = Example(

@@ -377,21 +377,32 @@ def test_real_function_version_binding_splits_columns_from_constants(cfg) -> Non
 # --- stale bindings -----------------------------------------------------------
 
 
-def _schema_with_binding(column: str, name: str, version: str) -> pa.Schema:
+def _initialization(values: dict) -> str:
+    """A binding's initialization as lancedb stores it: base64 of a one-row IPC stream."""
+    import base64
+
+    table = pa.Table.from_pylist([values])
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    return base64.b64encode(sink.getvalue().to_pybytes()).decode()
+
+
+def _schema_with_binding(
+    column: str, name: str, version: str, initialization: dict | None = None
+) -> pa.Schema:
     import json
 
     from fe_examples.core.tables import SCHEMA_META_BINDINGS
 
-    bindings = {
-        "version": 1,
-        "bindings": [
-            {
-                "binding_id": "fb_1",
-                "function": {"name": name, "version": version},
-                "outputs": [{"output_name": column, "result_field": "$value"}],
-            }
-        ],
+    entry = {
+        "binding_id": "fb_1",
+        "function": {"name": name, "version": version},
+        "outputs": [{"output_name": column, "result_field": "$value"}],
     }
+    if initialization is not None:
+        entry["initialization"] = _initialization(initialization)
+    bindings = {"version": 1, "bindings": [entry]}
     return pa.schema(
         [pa.field(column, pa.int64())],
         metadata={SCHEMA_META_BINDINGS: json.dumps(bindings).encode()},
@@ -423,7 +434,52 @@ def test_stale_binding_is_refused_with_a_way_forward() -> None:
     assert "bound to clip_image_embedding@1" in message
     assert "built clip_image_embedding@2" in message
     # The message has to say what to do, since there is no rebind and no drop.
-    assert "--output-column" in message and "--table-name" in message
+    assert "Drop the table and re-ingest" in message
+
+
+def test_changed_settings_are_refused_with_a_way_forward() -> None:
+    from fe_examples.core.refresh import (
+        StaleFunctionBinding,
+        _check_binding_is_current,
+    )
+
+    fn = _Fn("minilm_embedding", "1")
+    # Omitted values are stored as NULL: the Function's defaults.
+    table = _Tbl(
+        _schema_with_binding(
+            "embedding", "minilm_embedding", "1", {"model_id": None, "dim": None}
+        )
+    )
+    _check_binding_is_current(table, ["embedding"], fn, "products")
+    _check_binding_is_current(table, ["embedding"], fn, "products", initialization={})
+    with pytest.raises(StaleFunctionBinding) as excinfo:
+        _check_binding_is_current(
+            table,
+            ["embedding"],
+            fn,
+            "products",
+            remedy="Drop the table and re-ingest.",
+            initialization={"model_id": "all-MiniLM-L12-v2"},
+        )
+    message = str(excinfo.value)
+    assert "bound with the defaults" in message
+    assert "asked for model_id='all-MiniLM-L12-v2'" in message
+    assert "Drop the table and re-ingest." in message
+
+    table = _Tbl(
+        _schema_with_binding(
+            "embedding", "minilm_embedding", "1", {"model_id": "all-MiniLM-L12-v2"}
+        )
+    )
+    _check_binding_is_current(
+        table,
+        ["embedding"],
+        fn,
+        "products",
+        initialization={"model_id": "all-MiniLM-L12-v2"},
+    )
+    with pytest.raises(StaleFunctionBinding, match="bound with model_id="):
+        _check_binding_is_current(table, ["embedding"], fn, "products")
 
 
 def test_matching_binding_passes() -> None:

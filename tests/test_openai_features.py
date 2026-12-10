@@ -797,6 +797,26 @@ def test_embed_step_lets_a_failed_search_propagate(monkeypatch, cfg) -> None:
 # --- fixes from the second correctness pass ---------------------------------------
 
 
+def test_embedding_account_problem_on_the_single_retry_hides_the_key(
+    monkeypatch,
+) -> None:
+    """A 401 while retrying a refused chunk row by row still names setup, not the key."""
+    monkeypatch.setattr(embedding, "DIM", 2)
+
+    class _ThenUnauthorized(_Embeddings):
+        def create(self, *, model, input, dimensions):
+            if len(input) == 1:
+                raise _error(openai.AuthenticationError, 401, "invalid_api_key")
+            return super().create(model=model, input=input, dimensions=dimensions)
+
+    fn = embedding.openai_embedding()
+    fn._client = _ThenUnauthorized(reject={"bad"})
+    with pytest.raises(RuntimeError, match="openai-setup") as excinfo:
+        fn(pa.array(["ok", "bad"]))
+    assert "sk-abc" not in str(excinfo.value)
+    assert excinfo.value.__cause__ is None
+
+
 def test_stale_binding_names_reset_for_the_openai_steps(monkeypatch, cfg) -> None:
     from fe_examples.core.refresh import StaleFunctionBinding, _check_binding_is_current
     from fe_examples.examples.openai_api import moderate as moderate_step

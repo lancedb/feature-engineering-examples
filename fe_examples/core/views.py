@@ -35,12 +35,13 @@ from fe_examples.core.functions import ensure_function
 
 logger = logging.getLogger(__name__)
 
-# The server reports a refused materialized view through one of these; a plain
-# view is then the remote form (``create_view`` is Cloud/Enterprise only, while
-# the native layer still carries a "materialized views are supported only on
-# local databases" path).
+# The server reports a refused materialized view by naming it with one of these;
+# a plain view is then the remote form (``create_view`` is Cloud/Enterprise only,
+# while the native layer still carries a "materialized views are supported only
+# on local databases" path). Naming it alone is not a refusal: a view that
+# failed while filling names it too, and must not turn into a plain view.
 _MATERIALIZED_REFUSED = (
-    "materialized view",
+    "supported only",
     "not supported",
     "unsupported",
     "unrecognized",
@@ -114,7 +115,7 @@ def expanded_view_sql(
 def is_materialized_refusal(exc: Exception) -> bool:
     """Whether ``exc`` reads as "this server will not materialize that view"."""
     text = str(exc).lower()
-    return any(marker in text for marker in _MATERIALIZED_REFUSED)
+    return "materialized" in text and any(m in text for m in _MATERIALIZED_REFUSED)
 
 
 @dataclass(frozen=True)
@@ -170,7 +171,16 @@ def create_expanded_view(
     source_rows = _row_count(conn, source_table)
 
     if view_name in set(conn.table_names()):
-        logger.info("%s already exists; leaving it alone", view_name)
+        # A view has no replace, so this run's options (the Function and its
+        # arguments) do not reach it. Say so loudly: a changed option would
+        # otherwise appear to do nothing.
+        logger.warning(
+            "%s already exists, so it is left as it is and this run's options do "
+            "not apply to it. To rebuild it: uv run delete-table %s, then run "
+            "this step again.",
+            view_name,
+            view_name,
+        )
         return ViewOutcome(
             view_name=view_name,
             materialized=materialized,
@@ -204,7 +214,12 @@ def create_expanded_view(
             materialized=as_materialized,
         )
         logger.info("%s", sql)
-        conn.execute_query(sql)
+        result = conn.execute_query(sql)
+        # The reader returns once the stream opens, and dropping it unread can
+        # stop the statement: read to the end, so the view is complete (and any
+        # error surfaces) before its rows are counted.
+        if result is not None and hasattr(result, "read_all"):
+            result.read_all()
         return sql
 
     try:

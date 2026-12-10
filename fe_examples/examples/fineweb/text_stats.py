@@ -7,7 +7,6 @@ Function that needs no pip packages at all.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 from typing import Any
 
 import pyarrow as pa
@@ -16,7 +15,9 @@ from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
 from fe_examples.core.functions import package_udf
 from fe_examples.core.refresh import add_function_column
+from fe_examples.core.tables import computed_columns
 from fe_examples.core.types import input_schema, nullable_input, struct_out
+from fe_examples.examples.fineweb.sample import TABLE, TEXT_COLUMN
 from fe_examples.examples.fineweb.sql_features import SQL_FEATURES
 
 logger = logging.getLogger(__name__)
@@ -64,32 +65,40 @@ def build_text_stats_udf(cfg: Any):
     )
 
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "fineweb_sample",
-    input_column: str = "text",
-    register_timeout_min: int = 30,
-    refresh_timeout_min: int = 60,
-    poll_s: float = 5.0,
-) -> None:
+def run(cfg: Config) -> None:
+    """Declare the SQL columns if they can still go first, then the stats Function.
+
+    SQL columns cannot be added once a Function column exists. This Function
+    does not need them, so after another Function step (fineweb-embed) it
+    goes ahead without them.
+    """
     conn = connect(cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
+    schema = conn.open_table(target).schema
+    first: dict[str, str] | None = SQL_FEATURES
+    bound = any(c.kind == "function" for c in computed_columns(schema).values())
+    if bound and not set(SQL_FEATURES) <= set(schema.names):
+        logger.warning(
+            "%s already has a Function column, so the SQL columns %s can no longer "
+            "be added (they have to come first); computing the stats without them",
+            target,
+            sorted(SQL_FEATURES),
+        )
+        first = None
     out = add_function_column(
         conn=conn,
         cfg=cfg,
         table_name=target,
         udf_def=build_text_stats_udf(cfg),
-        inputs={"text": input_column},
+        inputs={"text": TEXT_COLUMN},
         output={f: f for f in STATS_FIELDS},
-        computed_first=SQL_FEATURES,
-        register_timeout=timedelta(minutes=register_timeout_min),
-        refresh_timeout=timedelta(minutes=refresh_timeout_min),
-        poll_s=poll_s,
+        computed_first=first,
     )
     logger.info("done: %s", out.summary())
     table = conn.open_table(out.table_name)
     table.checkout_latest()
-    cols = ["token_count", "char_count", *STATS_FIELDS]
+    # A clone holds only the plain columns, so ask for what is there.
+    names = set(table.schema.names)
+    cols = [c for c in ("token_count", "char_count", *STATS_FIELDS) if c in names]
     rows = table.search().select(cols).limit(5).to_list()
     logger.info("sample (SQL vs Function features):\n%s", format_sample(rows))

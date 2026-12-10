@@ -57,26 +57,26 @@ class Step:
     # --gpu/--no-gpu option that overrides the config's `gpu` marker.
     gpu: bool = False
     requires: str = ""  # UI hint, e.g. "run the ingest step first"
+    # Tables the step reads or writes, before the config table_prefix, in the
+    # order it touches them. Fixed per example: each step relies on the names
+    # the previous one used, so they are not options. The app lists an
+    # example's tables from these.
+    tables: tuple[str, ...] = ()
 
 
-# Help text for parameters that recur across many steps. Per-step specs merge
-# their own overrides on top (``COMMON_HELP | {...}``).
+# Help text for parameters that recur across steps. Per-step specs merge their
+# own overrides on top (``COMMON_HELP | {...}``).
+#
+# A step's options are only what changes its result, plus paths to the user's
+# own files. Table and column names are fixed per example (``Step.tables``),
+# timeouts come from config.yaml (``register_timeout_min``,
+# ``refresh_timeout_min``), and polling, write retries, batch sizes and source
+# datasets are constants of the step.
 COMMON_HELP: dict[str, str] = {
-    "table_name": "Table to operate on (before the config table_prefix).",
-    "input_column": "Input column bound to the Function.",
-    "output_column": "Output column name.",
-    "register_timeout_min": "Timeout (minutes) for registering the Function (env bake).",
-    "refresh_timeout_min": "Timeout (minutes) for the refresh job.",
-    "poll_s": "Seconds between job progress polls.",
-    "reset": "Drop the table and re-ingest before computing (Function columns cannot be dropped).",
-    "overwrite": "Drop the table first if it already exists.",
-    "frag_size": "Rows per record batch.",
-    "table_write_retries": "Retries for create/add ops.",
-    "table_write_retry_sleep_s": "Base sleep (s) between table-write retries.",
+    "rows": "Number of rows.",
     "search_demo": "Run a vector-similarity demo after the refresh.",
     "query_text": "Text query for the search demo (needs the [search] extra).",
     "model_id": "Model id the Function loads on the worker.",
-    "source_table": "Source table name.",
 }
 
 _TYPE_NAMES = {"str": str, "int": int, "float": float, "bool": bool}

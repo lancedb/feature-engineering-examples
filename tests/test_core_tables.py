@@ -183,6 +183,34 @@ def test_snapshot_table_where_and_default_columns():
     assert set(conn.tables["dst"].rows[0]) == {"id", "text", "score"}
 
 
+def test_snapshot_table_keeps_the_source_types_and_drops_bindings():
+    wave = pa.list_(pa.field("item", pa.float32(), nullable=False))
+    schema = pa.schema(
+        [
+            pa.field("id", pa.string()),
+            pa.field(
+                "audio",
+                wave,
+                metadata={
+                    tables.META_COMPUTED: b"true",
+                    tables.META_BINDING_ID: b"7",
+                    b"other": b"kept",
+                },
+            ),
+        ]
+    )
+    src = FakeTable("src", [{"id": "a", "audio": None}, {"id": "b", "audio": [0.5]}])
+    src._set_schema(schema)
+    conn = FakeConn({"src": src})
+    tables.snapshot_table(conn, "src", "dst", page_size=1)
+    first, second = conn.tables["dst"].appended
+    # An all-NULL page would otherwise be typed null, and floats as double.
+    assert first.schema.field("audio").type == wave
+    assert second.schema.field("audio").type == wave
+    assert first.schema.field("audio").metadata == {b"other": b"kept"}
+    assert first.schema.field("id").metadata is None
+
+
 def test_snapshot_table_refuses_same_name_protected_target_and_empty_result():
     conn = _source(2)
     with pytest.raises(ValueError, match="differ"):
@@ -210,6 +238,58 @@ def test_write_table_creates_from_the_schema_and_adds_every_batch():
     tables.write_table(conn, "t", batches, sleep_s=0)
     assert calls == [{"data": None, "schema": batches[0].schema}]
     assert [r["a"] for r in conn.tables["t"].rows] == [0, 1, 2]
+    # lancedb retries each add itself and never replays an ambiguous commit.
+    assert conn.tables["t"].add_retries == [5, 5, 5]
+
+
+def test_write_table_overwrite_drops_the_old_tables_clones():
+    rows = [{"a": 1}]
+    conn = FakeConn(
+        {
+            n: FakeTable(n, rows)
+            for n in ("t", "t__embedding", "t__caption", "t2", "t_x", "u__t")
+        }
+    )
+    batch = pa.RecordBatch.from_pylist([{"a": 2}])
+    tables.write_table(conn, "t", [batch], overwrite=False)
+    assert conn.dropped == []  # an append keeps them: the rows are still there
+    tables.write_table(conn, "t", [batch], sleep_s=0)
+    assert conn.dropped == ["t", "t__caption", "t__embedding"]
+    assert set(conn.tables) == {"t", "t2", "t_x", "u__t"}
+
+
+def test_write_table_reads_a_generator_one_batch_at_a_time():
+    read: list[int] = []
+
+    def batches():
+        for i in range(3):
+            read.append(i)
+            yield pa.RecordBatch.from_pylist([{"a": i}])
+
+    conn = FakeConn({})
+    tables.write_table(conn, "t", batches())
+    assert read == [0, 1, 2]
+    assert [r["a"] for r in conn.tables["t"].rows] == [0, 1, 2]
+    with pytest.raises(ValueError, match="at least one batch"):
+        tables.write_table(conn, "u", iter([]))
+
+
+def test_write_table_never_resends_a_failed_add():
+    class LostAnswer(FakeTable):
+        def add(self, data, *, retries=None):
+            super().add(data, retries=retries)
+            raise TimeoutError("committed, but the answer was lost")
+
+    class Conn(FakeConn):
+        def create_table(self, name, data=None, **kwargs):
+            self.created.append(name)
+            self.tables[name] = LostAnswer(name)
+            return self.tables[name]
+
+    conn = Conn({})
+    with pytest.raises(TimeoutError):
+        tables.write_table(conn, "t", [pa.RecordBatch.from_pylist([{"a": 1}])])
+    assert len(conn.tables["t"].appended) == 1  # sent once, not five times
 
 
 def test_write_table_overwrite_vs_append_and_protected_guard():

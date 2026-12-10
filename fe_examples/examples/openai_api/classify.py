@@ -10,7 +10,6 @@ calibration, not just accuracy.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 
 from fe_examples.core.common import connect
 from fe_examples.core.config import Config
@@ -18,6 +17,9 @@ from fe_examples.core.refresh import add_function_column
 from fe_examples.core.types import decision_struct
 from fe_examples.examples.openai_api.common import (
     PRODUCT_COLUMNS,
+    PRODUCTS_SOURCE,
+    PRODUCTS_TABLE,
+    PRODUCTS_TEXT,
     STALE_REMEDY,
     ensure_snapshot,
     estimate_cost,
@@ -41,32 +43,26 @@ FIELDS = tuple(decision_struct(PRODUCT_QUESTIONS_JSON).names)
 def run(
     cfg: Config,
     *,
-    source_table: str = "products",
-    table_name: str = "openai_products",
-    input_column: str = "description",
     rows: int = 200,
     reset: bool = False,
     model: str = "",
     max_concurrency: int = 0,
-    register_timeout_min: int = 15,
-    refresh_timeout_min: int = 30,
-    poll_s: float = 5.0,
 ) -> None:
     conn = connect(cfg)
     secrets = openai_secrets(conn, cfg)
     target = ensure_snapshot(
         conn,
         cfg,
-        source_table=source_table,
-        table_name=table_name,
+        source_table=PRODUCTS_SOURCE,
+        table_name=PRODUCTS_TABLE,
         columns=PRODUCT_COLUMNS,
-        input_column=input_column,
+        input_column=PRODUCTS_TEXT,
         rows=rows,
         reset=reset,
     )
     estimate_cost(
         conn.open_table(target),
-        text_column=input_column,
+        text_column=PRODUCTS_TEXT,
         output_column=FIELDS[0],
         model=model or MODEL,
         max_chars=MAX_CHARS,
@@ -80,13 +76,10 @@ def run(
         initialization=decisions_initialization(
             model=model, max_concurrency=max_concurrency
         ),
-        inputs={"text": input_column},
+        inputs={"text": PRODUCTS_TEXT},
         output={f: f for f in FIELDS},
         secrets=secrets,
         stale_remedy=STALE_REMEDY,
-        register_timeout=timedelta(minutes=register_timeout_min),
-        refresh_timeout=timedelta(minutes=refresh_timeout_min),
-        poll_s=poll_s,
     )
     logger.info("done: %s", out.summary())
     report = read_rows(conn, out.table_name, ["category", *FIELDS])

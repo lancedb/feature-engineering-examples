@@ -12,15 +12,17 @@ it directly.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 
 from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
 from fe_examples.core.views import create_expanded_view
 from fe_examples.examples.video.clips import build_video_clips_udf
+from fe_examples.examples.video.ingest import TABLE, VIDEO_COLUMN
 
 logger = logging.getLogger(__name__)
 
+# The clips view this step creates (before the config table_prefix).
+CLIPS_TABLE = "video_clips"
 ALIAS = "clip"
 
 
@@ -37,17 +39,13 @@ _CLIP_COLUMNS = ("chunk_id", "start_sec", "end_sec", "clip_bytes", "frame")
 def run(
     cfg: Config,
     *,
-    table_name: str = "videos",
-    clips_table: str = "video_clips",
-    input_column: str = "video",
     clip_seconds: float = 0.0,
     max_clips: int = 0,
     materialized: bool = True,
-    register_timeout_min: int = 30,
 ) -> None:
     conn = connect(cfg)
-    source = cfg.table(table_name)
-    target = cfg.table(clips_table)
+    source = cfg.table(TABLE)
+    target = cfg.table(CLIPS_TABLE)
     out = create_expanded_view(
         conn=conn,
         cfg=cfg,
@@ -56,10 +54,9 @@ def run(
         udf_def=build_video_clips_udf(
             cfg, clip_seconds=clip_seconds, max_clips=max_clips
         ),
-        arguments=[input_column],
+        arguments=[VIDEO_COLUMN],
         alias=ALIAS,
         select=clip_projection(),
-        register_timeout=timedelta(minutes=register_timeout_min),
         materialized=materialized,
     )
     logger.info("done: %s", out.summary())

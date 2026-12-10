@@ -153,6 +153,11 @@ class openai_embedding:
                     ) as single:
                         self._check_request(single)
                         vectors.append(None)
+                    except openai.APIStatusError as single:
+                        # Raised inside the handler above, so its sibling
+                        # below never sees it: check the account here too.
+                        self._check_account(single)
+                        raise
             except openai.APIStatusError as exc:
                 self._check_account(exc)
                 raise

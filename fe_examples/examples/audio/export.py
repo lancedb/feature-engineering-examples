@@ -15,6 +15,8 @@ from pathlib import Path
 
 from fe_examples.core.common import connect
 from fe_examples.core.config import Config
+from fe_examples.examples.audio.ingest import AUDIO_COLUMN, TABLE
+from fe_examples.examples.audio.tts import SAMPLE_RATE
 
 logger = logging.getLogger(__name__)
 
@@ -39,29 +41,23 @@ def safe_filename(row_id: str) -> str:
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in row_id)
 
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "audio_wav",
-    audio_column: str = "audio",
-    id_column: str = "id",
-    out_dir: str = "./audio_out",
-    sample_rate: int = 16000,
-    limit: int = 0,
-) -> None:
-    """Export ``audio_column`` to ``<out_dir>/<id>.wav`` files.
+def run(cfg: Config, *, out_dir: str = "./audio_out", limit: int = 0) -> None:
+    """Export the ``audio`` waveforms to ``<out_dir>/<id>.wav`` files.
 
-    ``limit=0`` exports every row; a positive value caps how many are written.
-    Rows with a NULL/empty waveform (not yet synthesized) are skipped.
+    Reads the prompts table, whose ``audio`` column synthesize-audio fills:
+    the WAV snapshot is only a copy, and an older one. ``limit=0`` exports every row; a positive value
+    caps how many are written. Rows with a NULL/empty waveform (not yet
+    synthesized) are skipped. The WAV rate is MMS-TTS's own: a waveform column
+    carries no rate, and any other would play at the wrong speed.
     """
     conn = connect(cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
     table = conn.open_table(target)
     table.checkout_latest()
-    if audio_column not in set(table.schema.names):
+    if AUDIO_COLUMN not in set(table.schema.names):
         raise RuntimeError(
-            f"table {target!r} has no {audio_column!r} column — run synthesize-audio "
-            "(and snapshot-audio) first"
+            f"table {target!r} has no {AUDIO_COLUMN!r} column — run synthesize-audio "
+            "first"
         )
 
     out_path = Path(out_dir).expanduser()
@@ -72,23 +68,23 @@ def run(
     if want <= 0:
         logger.warning("%s has no rows to export", target)
         return
-    rows = table.search().select([id_column, audio_column]).limit(want).to_list()
+    rows = table.search().select(["id", AUDIO_COLUMN]).limit(want).to_list()
 
     written = 0
     skipped = 0
     for row in rows:
-        samples = row.get(audio_column)
+        samples = row.get(AUDIO_COLUMN)
         if not samples:
             skipped += 1
             continue
-        row_id = str(row.get(id_column) or f"row-{written}")
+        row_id = str(row.get("id") or f"row-{written}")
         dest = out_path / f"{safe_filename(row_id)}.wav"
-        write_wav(dest, samples, sample_rate)
+        write_wav(dest, samples, SAMPLE_RATE)
         logger.info(
             "wrote %s (%d samples, %.2f s)",
             dest,
             len(samples),
-            len(samples) / sample_rate,
+            len(samples) / SAMPLE_RATE,
         )
         written += 1
 

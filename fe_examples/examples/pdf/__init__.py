@@ -15,7 +15,6 @@ from fe_examples.examples.pdf import chunk, ingest
 
 _HELP = COMMON_HELP | {
     "pdf_dir": "Local directory of *.pdf files (empty = three synthetic docs).",
-    "frag_size": "PDFs per record batch (1 = one fragment per document).",
     "chunk_size": "Characters per chunk (0 = the default, 2048).",
     "chunk_overlap": "Characters of overlap between chunks (0 = the default, 200).",
 }
@@ -29,9 +28,8 @@ INGEST = Step(
         "synthetic documents are generated so the example runs out of the box."
     ),
     run=ingest.run,
-    params=params_from_signature(
-        ingest.run, help=_HELP, bounds={"frag_size": (1, None)}
-    ),
+    tables=(ingest.TABLE,),
+    params=params_from_signature(ingest.run, help=_HELP),
 )
 
 CHUNK = Step(
@@ -46,7 +44,12 @@ CHUNK = Step(
     ),
     run=chunk.run,
     requires="run ingest-pdfs first",
-    params=params_from_signature(chunk.run, help=_HELP),
+    tables=(ingest.TABLE,),
+    params=params_from_signature(
+        chunk.run,
+        help=_HELP,
+        bounds={"chunk_size": (0, None), "chunk_overlap": (0, None)},
+    ),
 )
 
 EXAMPLE = Example(

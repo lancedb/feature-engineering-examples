@@ -17,10 +17,6 @@ from fe_examples.core.common import format_cell
 from fe_examples.core.spec import Example, Step
 from fe_examples.core.tables import ComputedColumn
 
-# Step params whose default names a table the step reads or writes. Their
-# prefixed values are the tables an example page shows.
-TABLE_PARAMS = ("source_table", "table_name", "clips_table")
-
 # The worker sample rate of every audio Function in the repo (tts.py,
 # whisper.py). A waveform column carries no rate of its own.
 AUDIO_SAMPLE_RATE = 16000
@@ -115,18 +111,16 @@ def tool_run_key(name: str) -> str:
 def example_table_names(example: Example, prefix: str) -> list[str]:
     """The prefixed tables an example's steps read or write, in pipeline order.
 
-    Taken from the defaults of ``table_name``/``source_table``/``clips_table``,
-    so an example page lists exactly the tables its steps would touch when run
-    with their defaults. Shared tables (``fineweb_edu``) are never prefixed by
-    the steps and so never appear here.
+    Taken from each step's ``tables``, so an example page lists exactly the
+    tables its steps touch. Shared tables (``fineweb_edu``) are never prefixed
+    by the steps and so never appear here.
     """
     names: list[str] = []
     for step in example.steps:
-        for param in step.params:
-            if param.name in TABLE_PARAMS and isinstance(param.default, str):
-                name = f"{prefix}{param.default}"
-                if param.default and name not in names:
-                    names.append(name)
+        for table in step.tables:
+            name = f"{prefix}{table}"
+            if name not in names:
+                names.append(name)
     return names
 
 

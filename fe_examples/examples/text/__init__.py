@@ -16,15 +16,12 @@ from fe_examples.examples.text import embed, ingest
 
 _HELP = COMMON_HELP | {
     "rows": "Products to generate.",
-    "seed": "RNG seed — the same seed yields the same catalog.",
     "overwrite": (
-        "Drop the table first (default). Off = append the new rows to the "
-        "existing catalog, renumbering product_id from its row count."
+        "Replace the catalog (default). Off = append new products to it, so "
+        "embed-products fills only the added rows."
     ),
-    "input_column": "Text column to embed.",
-    "output_column": "Vector column the Function fills.",
     "model_id": "Sentence-transformers checkpoint (blank = all-MiniLM-L6-v2).",
-    "dim": "Embedding width of the model (0 = the MiniLM default, 384).",
+    "dim": "The model's embedding width (0 = 384, MiniLM's). Set it with a model of another width: the Function refuses a mismatch.",
     "query_text": (
         "Query for the semantic search demo (needs the [search] extra; falls "
         "back to row-0 similarity without it). Blank = row-0 similarity."
@@ -43,9 +40,8 @@ INGEST = Step(
         "to give the incremental refresh new rows to pick up."
     ),
     run=ingest.run,
-    params=params_from_signature(
-        ingest.run, help=_HELP, bounds={"rows": (1, None), "frag_size": (1, None)}
-    ),
+    tables=(ingest.TABLE,),
+    params=params_from_signature(ingest.run, help=_HELP, bounds={"rows": (1, None)}),
 )
 
 EMBED = Step(
@@ -62,6 +58,7 @@ EMBED = Step(
     run=embed.run,
     gpu=True,
     requires="run ingest-products first",
+    tables=(ingest.TABLE,),
     params=params_from_signature(embed.run, help=_HELP, bounds={"dim": (0, None)}),
 )
 

@@ -10,7 +10,6 @@ step embeds only the rows added since.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 
 from fe_examples.core.common import connect
 from fe_examples.core.config import Config
@@ -20,8 +19,11 @@ from fe_examples.examples._shared.minilm import (
     minilm_initialization,
 )
 from fe_examples.examples.fineweb.embed import similarity_demo
+from fe_examples.examples.text.ingest import TABLE, TEXT_COLUMN
 
 logger = logging.getLogger(__name__)
+
+OUTPUT_COLUMN = "embedding"
 
 DEFAULT_QUERY = "a warm layer for hiking in cold weather"
 
@@ -32,30 +34,20 @@ DEMO_EXTRA_COLUMNS = ("title", "category")
 def run(
     cfg: Config,
     *,
-    table_name: str = "products",
-    input_column: str = "description",
-    output_column: str = "embedding",
     model_id: str = "",
     dim: int = 0,
-    register_timeout_min: int = 45,
-    refresh_timeout_min: int = 120,
-    poll_s: float = 10.0,
     search_demo: bool = True,
     query_text: str = DEFAULT_QUERY,
 ) -> None:
     conn = connect(cfg)
-    target = cfg.table(table_name)
     out = add_function_column(
         conn=conn,
         cfg=cfg,
-        table_name=target,
+        table_name=cfg.table(TABLE),
         udf_def=build_minilm_udf(cfg, dim=dim),
         initialization=minilm_initialization(model_id=model_id),
-        inputs={"text": input_column},
-        output=output_column,
-        register_timeout=timedelta(minutes=register_timeout_min),
-        refresh_timeout=timedelta(minutes=refresh_timeout_min),
-        poll_s=poll_s,
+        inputs={"text": TEXT_COLUMN},
+        output=OUTPUT_COLUMN,
     )
     logger.info("done: %s", out.summary())
     if not search_demo:
@@ -63,17 +55,11 @@ def run(
     table = conn.open_table(out.table_name)
     table.checkout_latest()
     demo = dict(
-        vector_column=output_column,
-        text_column=input_column,
+        vector_column=OUTPUT_COLUMN,
+        text_column=TEXT_COLUMN,
         model_id=model_id,
         extra_columns=DEMO_EXTRA_COLUMNS,
     )
-    try:
-        similarity_demo(table, query_text=query_text, **demo)
-    except ImportError as exc:
-        # The default query is non-empty, so encoding it needs the [search]
-        # extra (sentence-transformers). Fall back to row-to-row similarity.
-        logger.warning(
-            "text query needs the [search] extra (%s); using row 0 instead", exc
-        )
-        similarity_demo(table, query_text="", **demo)
+    # The default query is non-empty, so encoding it needs the [search] extra;
+    # without it the demo falls back to row-to-row similarity.
+    similarity_demo(table, query_text=query_text, **demo)

@@ -160,7 +160,7 @@ cp config-example.yaml config.yaml   # gitignored
 | `gpu` | `false` | Register model Functions with `@function(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
 | `python_version` | `"3.12"` | Worker Python. Must be explicit: the SDK defaults to the *client's* version |
 | `hf_token` | — | Forwarded only to Functions that ask for it; stored in the catalog as an env var |
-| `register_timeout_min` / `refresh_timeout_min` | 30 / 240 | Job timeouts |
+| `register_timeout_min` / `refresh_timeout_min` | 45 / 240 | How long every step waits for a Function registration (the environment bake) and for a refresh job |
 | `on_binding_conflict` | `clone` | If the server refuses a second Function column: `clone` the table to `<table>__<column>` and bind there, or `fail` |
 
 Every command accepts `--config PATH`, `--db-uri`, `--log-level`, and (model
@@ -311,7 +311,7 @@ output column.
 ### Video clips (1 → N chunking)
 
 ```bash
-uv run ingest-videos --video-dir ./data/videos   # video_id + video (binary), one fragment per file
+uv run ingest-videos --video-dir ./data/videos   # video_id + video (a Blob V2 column), one fragment per file
 uv run chunk-videos                              # Function in the view's FROM position → one row per clip
 uv run frame-embed                               # the shared OpenCLIP Function, bound to the clips table
 ```
@@ -360,16 +360,20 @@ way, so fix the cause and run it again.
 Then the feature steps: `openai-moderate` and `openai-rate` after
 `fineweb-sample`, `openai-embed` and `openai-classify` after `ingest-products`.
 Each copies at most `--rows` rows (default 200) of that table into its own
-`openai_*` table on the first run, `--input-column` included, and binds there,
+`openai_*` table on the first run and binds there,
 so a refresh can never send more than that copy. A later `--rows` applies only
 when the copy is made; `--reset` copies again, replacing the copy's OpenAI
 columns. **Rows sent to these Functions leave the cluster**, and results are not
 deterministic: each binding records its model ID, and paid steps log an
 estimate before they send anything.
 
-A new Function version cannot be bound onto a copy's existing columns. After a
-source change or a pin bump (such as the openai SDK pin), a re-run stops with
-`StaleFunctionBinding` and asks you to re-run with `--reset`.
+A new Function version cannot be bound onto a copy's existing columns, and a
+binding's settings (`--model`, `--max-concurrency`) are fixed when its column is
+declared. After a source change, a pin bump (such as the openai SDK pin) or a
+changed setting, a re-run stops with `StaleFunctionBinding` and asks you to
+re-run with `--reset`. Two steps share each copy (`openai-moderate` and
+`openai-rate` on `openai_fineweb`, `openai-embed` and `openai-classify` on
+`openai_products`), so a reset clears the other step's columns too.
 
 ```bash
 uv run openai-moderate      # fineweb_sample -> openai_fineweb: mod_flagged, top category, 13 scores (free)
@@ -621,17 +625,18 @@ refuse `fineweb_edu`.
 |---|---|
 | `@function cannot package functions that capture closure values` (`@udf` before 0.42) | The Function is defined inside another function or references a non-literal global. Make it module-level; move state to `_X = None` + `global` |
 | `Function source references module ... that does not import` | The body calls a helper from this package. Inline it |
-| `... not supported on a table with registered Function bindings` | You tried to add/drop/alter a column after a Function column. Declare SQL first, or `--reset` / new `--table-name` |
+| `... not supported on a table with registered Function bindings` | You tried to add/drop/alter a column after a Function column. Declare SQL first, or drop the table and re-ingest (`--reset` for the OpenAI steps) |
 | `Function input 'x' is computed; computed-on-computed ...` | Function input is a SQL/Function column. Snapshot into a plain table first |
-| `create_function` job times out | First bake of a torch environment can exceed 15 min. Raise `--register-timeout-min`; the bake is cached by package set |
+| `create_function` job times out | The first bake of a torch environment can be slow. Raise `register_timeout_min` in `config.yaml` (default 45); the bake is cached by package set |
 | `JobFailedError` on refresh | A row raised. `uv run jobs describe <id>` shows `failure` and the events; fix the body's NULL/garbage handling |
 | `refresh_column is not supported` | Sync refresh is local-only; the repo always uses `refresh_column_async` |
 | Version mismatch on the worker | `python_version` must equal the cluster's baked minor (3.12 here) |
 | `MissingSecretError: Secret fe_examples/openai_api_key does not exist` | Store it: `OPENAI_API_KEY=sk-... uv run openai-setup` |
 | `OpenAI refused the request: HTTP 401` (or 403, 404, `insufficient_quota`) | The stored key is wrong, lacks the model, or has no quota. Fix the account, then `OPENAI_API_KEY=sk-... uv run openai-setup` |
-| OpenAI step fails with `RateLimitError` | 429 after the SDK's retries; the rows stay NULL. Re-run later, or lower `--max-concurrency` |
-| `OpenAI rejected N rows in a row with no success in between` | A request-level problem (the model, `--dim`, a question set), not bad rows; the job fails and the batch's rows stay NULL. Fix the parameter and re-run |
+| OpenAI step fails with `RateLimitError` | 429 after the SDK's retries; the rows stay NULL. Re-run later (the refresh fills only the NULL rows), or lower `--max-concurrency` with `--reset` |
+| `OpenAI rejected N rows in a row with no success in between` | A request-level problem (the model, `--dim`, a question set), not bad rows; the job fails and the batch's rows stay NULL. Fix the parameter and re-run with `--reset` |
 | `StaleFunctionBinding: … is bound to openai_…@1, but this step built …@2` | The Function changed (source or pin). Re-run the OpenAI step with `--reset` |
+| `StaleFunctionBinding: … is bound with …, but this run asked for …` | A binding's settings (a model, a checkpoint) are fixed when its column is declared. Re-run with the bound settings, or start over as the message says (`--reset` for the OpenAI steps) |
 | `ProbeFailedError: the OpenAI probe did not pass` | See the `status` table in the [OpenAI runbook](#openai-optional). The Secret is stored; fix the cause and re-run `openai-setup` |
 | `404 Route not found` on a Function or Secret call | The client is older than the cluster's API. `uv sync` to lancedb 0.42 or later |
 

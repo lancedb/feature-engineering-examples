@@ -442,17 +442,13 @@ def test_example_page_renders_status_steps_and_forms(env):
     assert status.iloc[0]["filled rows"] == "1/2"
     # Form fields come from the Param spec, keyed per example and step.
     assert at.number_input(key="images.ingest-images.num_images").value == 75
-    assert (
-        at.text_input(key="images.ingest-images.hf_dataset").value
-        == "timm/oxford-iiit-pet"
-    )
-    assert at.checkbox(key="images.ingest-images.overwrite").value is True
+    assert at.checkbox(key="images.embed.search_demo").value is True
+    assert at.text_input(key="images.embed.query_text").value == ""
 
 
 def test_example_page_run_launches_the_step_cli(env):
     at = _run("fe_examples.app.views.example:render", "images")
     at.number_input(key="images.ingest-images.num_images").set_value(10)
-    at.checkbox(key="images.ingest-images.overwrite").uncheck()
     submit = next(
         b for b in at.button if b.proto.form_id.endswith("images.ingest-images")
     )
@@ -463,7 +459,6 @@ def test_example_page_run_launches_the_step_cli(env):
     assert (
         "--num-images" in command and command[command.index("--num-images") + 1] == "10"
     )
-    assert "--no-overwrite" in command
     assert "--log-level" in command
     run = env.registry.latest("step:images:ingest-images")
     assert run is not None and run.display.startswith("uv run ingest-images ")

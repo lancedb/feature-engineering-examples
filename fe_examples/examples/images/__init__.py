@@ -14,12 +14,10 @@ from fe_examples.core.spec import COMMON_HELP, Example, Step, params_from_signat
 from fe_examples.examples.images import caption, embed, info, ingest
 
 _HELP = COMMON_HELP | {
-    "num_images": "Number of images to load.",
-    "hf_dataset": "Hugging Face dataset name.",
-    "hf_split": "Hugging Face dataset split.",
+    "num_images": "Number of images to load from Oxford-IIIT Pets.",
     "model_name": "OpenCLIP architecture (blank = ViT-B-32).",
     "pretrained": "OpenCLIP pretrained tag (blank = laion2b_s34b_b79k).",
-    "dim": "Embedding width of the model (0 = the ViT-B-32 default, 512).",
+    "dim": "The model's embedding width (0 = 512, ViT-B-32's). Set it with a model of another width: the Function refuses a mismatch.",
     "model_id": "BLIP checkpoint the Function loads (blank = blip-image-captioning-base).",
     "max_new_tokens": "Caption length cap in tokens (0 = the default, 50).",
     "query_text": (
@@ -37,8 +35,9 @@ INGEST = Step(
         "the three Function steps."
     ),
     run=ingest.run,
+    tables=(ingest.TABLE,),
     params=params_from_signature(
-        ingest.run, help=_HELP, bounds={"num_images": (1, None), "frag_size": (1, None)}
+        ingest.run, help=_HELP, bounds={"num_images": (1, None)}
     ),
 )
 
@@ -52,6 +51,7 @@ INFO = Step(
     ),
     run=info.run,
     requires="run ingest-images first",
+    tables=(ingest.TABLE,),
     params=params_from_signature(info.run, help=_HELP),
 )
 
@@ -68,7 +68,8 @@ EMBED = Step(
     run=embed.run,
     gpu=True,
     requires="run ingest-images first",
-    params=params_from_signature(embed.run, help=_HELP),
+    tables=(ingest.TABLE,),
+    params=params_from_signature(embed.run, help=_HELP, bounds={"dim": (0, None)}),
 )
 
 CAPTION = Step(
@@ -83,7 +84,10 @@ CAPTION = Step(
     run=caption.run,
     gpu=True,
     requires="run ingest-images first",
-    params=params_from_signature(caption.run, help=_HELP),
+    tables=(ingest.TABLE,),
+    params=params_from_signature(
+        caption.run, help=_HELP, bounds={"max_new_tokens": (0, None)}
+    ),
 )
 
 EXAMPLE = Example(

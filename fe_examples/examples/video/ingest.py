@@ -15,6 +15,7 @@ per-row budget. See :func:`fe_examples.core.types.blob_column`.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 import pyarrow as pa
@@ -25,6 +26,11 @@ from fe_examples.core.tables import write_table
 from fe_examples.core.types import blob_column, blob_values
 
 logger = logging.getLogger(__name__)
+
+# The source table (before the config table_prefix) and its video column.
+TABLE = "videos"
+VIDEO_COLUMN = "video"
+FRAG_SIZE = 1  # one fragment per video
 
 VIDEO_SCHEMA = pa.schema(
     [
@@ -40,16 +46,35 @@ SUFFIXES = (".mp4", ".mov", ".m4v", ".webm")
 
 
 def list_videos(video_dir: str) -> list[Path]:
-    """Every video file under ``video_dir``, sorted for a deterministic order."""
+    """Every video file directly under ``video_dir``, sorted for a deterministic order.
+
+    Hidden files are left out: macOS writes ``._clip.mp4`` resource forks
+    beside real files, with a video suffix and no video in them.
+    """
     if not video_dir:
         return []
     root = Path(video_dir).expanduser()
     if not root.is_dir():
         return []
-    return sorted(p for p in root.iterdir() if p.suffix.lower() in SUFFIXES)
+    return sorted(
+        p
+        for p in root.iterdir()
+        if p.is_file() and p.suffix.lower() in SUFFIXES and not p.name.startswith(".")
+    )
 
 
-def video_batch(paths: list[Path]) -> pa.RecordBatch:
+def video_ids(paths: list[Path]) -> list[str]:
+    """Each file's stem, with a ``-N`` suffix on repeats (``a.mp4``, ``a.mov``)."""
+    seen: dict[str, int] = {}
+    ids = []
+    for path in paths:
+        count = seen.get(path.stem, 0)
+        seen[path.stem] = count + 1
+        ids.append(path.stem if count == 0 else f"{path.stem}-{count}")
+    return ids
+
+
+def video_batch(paths: list[Path], ids: list[str] | None = None) -> pa.RecordBatch:
     """One record batch of ``(video_id, video)`` for ``paths``.
 
     Built column-by-column rather than with ``from_pylist``: the Blob V2 column
@@ -57,7 +82,7 @@ def video_batch(paths: list[Path]) -> pa.RecordBatch:
     """
     return pa.RecordBatch.from_arrays(
         [
-            pa.array([path.stem for path in paths], pa.string()),
+            pa.array(ids or [path.stem for path in paths], pa.string()),
             blob_values(
                 VIDEO_SCHEMA.field("video"), (path.read_bytes() for path in paths)
             ),
@@ -66,25 +91,20 @@ def video_batch(paths: list[Path]) -> pa.RecordBatch:
     )
 
 
-def video_batches(paths: list[Path], frag_size: int = 1) -> list[pa.RecordBatch]:
-    """Record batches of ``(video_id, video)``, ``frag_size`` videos each."""
+def video_batches(paths: list[Path], frag_size: int = 1) -> Iterator[pa.RecordBatch]:
+    """Record batches of ``(video_id, video)``, ``frag_size`` videos each.
+
+    A generator: each batch's files are read only when it is written, so the
+    folder never sits in memory whole.
+    """
     size = max(1, frag_size)
-    return [
-        video_batch(paths[start : start + size]) for start in range(0, len(paths), size)
-    ]
+    ids = video_ids(paths)
+    for start in range(0, len(paths), size):
+        yield video_batch(paths[start : start + size], ids[start : start + size])
 
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "videos",
-    video_dir: str = "./data/videos",
-    frag_size: int = 1,
-    overwrite: bool = True,
-    table_write_retries: int = 5,
-    table_write_retry_sleep_s: float = 2.0,
-) -> None:
-    """Write every video under ``video_dir`` to the table, one fragment each."""
+def run(cfg: Config, *, video_dir: str = "./data/videos") -> None:
+    """Replace the table with every video under ``video_dir``, one fragment each."""
     paths = list_videos(video_dir)
     if not paths:
         raise SystemExit(
@@ -92,16 +112,9 @@ def run(
             "--video-dir <directory>"
         )
     conn = connect(cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
     logger.info("loading %d videos from %s -> %s", len(paths), video_dir, target)
-    table = write_table(
-        conn,
-        target,
-        video_batches(paths, frag_size=frag_size),
-        overwrite=overwrite,
-        retries=table_write_retries,
-        sleep_s=table_write_retry_sleep_s,
-    )
+    table = write_table(conn, target, video_batches(paths, frag_size=FRAG_SIZE))
     table.checkout_latest()
     logger.info("%s has %d rows", target, table.count_rows())
     rows = table.search().select(["video_id"]).limit(5).to_list()

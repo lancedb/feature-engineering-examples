@@ -286,33 +286,34 @@ def test_packaging(cfg):  # the real packager validates the shape
 
 ```python
 # fe_examples/examples/<example>/<step>.py
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "images",
-    input_column: str = "image",
-    register_timeout_min: int = 30,
-    refresh_timeout_min: int = 60,
-    poll_s: float = 5.0,
-) -> None:
+from fe_examples.examples.images.ingest import IMAGE_COLUMN, TABLE
+
+
+def run(cfg: Config) -> None:
     conn = connect(cfg)
     out = add_function_column(
         conn=conn,
         cfg=cfg,
-        table_name=cfg.table(table_name),
+        table_name=cfg.table(TABLE),
         udf_def=build_image_info_udf(cfg),
-        inputs={"image": input_column},
+        inputs={"image": IMAGE_COLUMN},
         output={f: f for f in INFO_FIELDS},
         computed_first=None,  # SQL columns to declare before the binding
-        register_timeout=timedelta(minutes=register_timeout_min),
-        refresh_timeout=timedelta(minutes=refresh_timeout_min),
-        poll_s=poll_s,
     )
     logger.info("done: %s", out.summary())
 ```
 
-- Keyword-only parameters with scalar defaults (`str`, `int`, `float`, `bool`);
-  they become the CLI options and TUI fields via `params_from_signature`.
+- Keyword-only parameters with scalar defaults (`str`, `int`, `float`, `bool`)
+  become the CLI options and the TUI and app fields via
+  `params_from_signature`. Make one only for what changes the step's result
+  (rows, a model, a chunk size, a query) or a path to the user's own files.
+- Table and column names are module constants, shared with the steps that read
+  them (`TABLE`, `IMAGE_COLUMN` in `images/ingest.py`), not options: each step
+  relies on the names the previous one used. List the step's tables in
+  `Step(tables=...)`.
+- Timeouts come from config (`cfg.register_timeout`, `cfg.refresh_timeout`,
+  the defaults of `add_function_column`); polling and write retries keep the
+  helpers' defaults.
 - Always go through `cfg.table(name)` so the prefix applies.
 - **Order matters on a table:** SQL computed columns first (`computed_first=` or a
   dedicated SQL step), then Function columns. Nothing can be added after a
@@ -321,15 +322,15 @@ def run(
   Function, or `snapshot_table(conn, src, dst, columns=[...])` into a plain table
   and bind there (see `audio/snapshot.py`).
 - **Reset:** there is no `drop_columns` on a bound table. `--reset`-style
-  behaviour is "drop the table and re-ingest" or a new `--table-name`.
+  behaviour is "drop the table and re-ingest".
 - `out.table_name` may differ from what you asked for if the clone fallback fired;
   read samples from `out.table_name`.
 
 ## 5. Register the step (3 edits)
 
 1. In the example's `__init__.py`, build a `Step` with
-   `params=params_from_signature(step.run, help=_HELP)` and add it to
-   `EXAMPLE.steps`. Set `gpu=True` if it registers a model Function (adds
+   `params=params_from_signature(step.run, help=_HELP)` and `tables=(...)`, and
+   add it to `EXAMPLE.steps`. Set `gpu=True` if it registers a model Function (adds
    `--gpu/--no-gpu`).
 2. Add the console script in `pyproject.toml`:
    `my-step = "fe_examples.examples.cli:my_step"` (the attribute is the key with

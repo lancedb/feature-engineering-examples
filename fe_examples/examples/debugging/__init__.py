@@ -30,6 +30,7 @@ DEMO_ERRORS = Step(
         "and the NULL count. `--fail-every 0` shows the success path."
     ),
     run=seed_errors.run,
+    tables=(seed_errors.TABLE,),
     params=params_from_signature(
         seed_errors.run,
         help=_HELP,
@@ -47,6 +48,7 @@ DEMO_FFMPEG = Step(
         "proving the conda backend resolved on the cluster."
     ),
     run=seed_ffmpeg.run,
+    tables=(seed_ffmpeg.TABLE,),
     params=params_from_signature(
         seed_ffmpeg.run, help=_HELP, bounds={"rows": (1, None)}
     ),

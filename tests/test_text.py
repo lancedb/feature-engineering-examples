@@ -15,7 +15,7 @@ from fe_examples.examples.text.products import (
     generate_products,
     to_batches,
 )
-from tests._fakes import FakeTable
+from tests._fakes import FakeConn, FakeTable
 
 
 def test_generate_products_is_deterministic() -> None:
@@ -65,12 +65,14 @@ def test_text_example_spec() -> None:
     assert ex.step("embed-products").gpu is True
     assert ex.step("embed-products").requires == "run ingest-products first"
     params = {p.name: p for p in ex.step("embed-products").params}
-    assert params["input_column"].default == "description"
+    assert set(params) == {"model_id", "dim", "search_demo", "query_text"}
     assert params["query_text"].default == text_embed.DEFAULT_QUERY
     assert params["dim"].default == 0
     ingest_params = {p.name: p for p in ex.step("ingest-products").params}
-    assert ingest_params["rows"].default == 200 and ingest_params["seed"].default == 42
+    assert set(ingest_params) == {"rows", "overwrite"}
+    assert ingest_params["rows"].default == 200
     assert ingest_params["overwrite"].type is bool
+    assert {s.tables for s in ex.steps} == {("products",)}
     assert "materialized-view" in ex.description.lower()
 
 
@@ -104,6 +106,22 @@ def test_similarity_demo_selects_extra_columns() -> None:
     assert hits
     assert set(hits[0]) == {"title", "category", "description"}
     assert all(len(h["description"]) <= 80 for h in hits)
+
+
+def test_similarity_demo_falls_back_without_the_search_extra(
+    monkeypatch, caplog
+) -> None:
+    def missing(*_a, **_k):
+        raise ImportError("No module named 'sentence_transformers'")
+
+    monkeypatch.setattr(minilm, "encode_query", missing)
+    table = _products_table()
+    table.rows[0]["embedding"] = None
+    hits = similarity_demo(
+        table, vector_column="embedding", text_column="description", query_text="q"
+    )
+    assert hits and "needs the [search] extra" in caplog.text
+    assert "a row's own vector" in caplog.text
 
 
 def test_similarity_demo_ignores_missing_extra_columns() -> None:
@@ -161,3 +179,22 @@ def test_minilm_checkpoint_is_an_initialization_field(cfg) -> None:
         "max_seq_length": 128,
     }
     assert minilm.MODEL_ID == "sentence-transformers/all-MiniLM-L6-v2"
+
+
+def test_appending_products_adds_new_products(monkeypatch, cfg) -> None:
+    from fe_examples.examples.text import ingest
+
+    conn = FakeConn()
+    monkeypatch.setattr(ingest, "connect", lambda _cfg: conn)
+    ingest.run(cfg, rows=5)
+    ingest.run(cfg, rows=3, overwrite=False)
+    rows = conn.tables[cfg.table(ingest.TABLE)].rows
+    ids = [r["product_id"] for r in rows]
+    assert len(ids) == 8 and len(set(ids)) == 8
+    assert ids[5:] == ["prod-00005", "prod-00006", "prod-00007"]
+    # New products, not the first three again.
+    assert [r["description"] for r in rows[5:]] != [r["description"] for r in rows[:3]]
+    # Overwriting starts again from the same catalog.
+    ingest.run(cfg, rows=5)
+    again = conn.tables[cfg.table(ingest.TABLE)].rows
+    assert [r["description"] for r in again] == [r["description"] for r in rows[:5]]

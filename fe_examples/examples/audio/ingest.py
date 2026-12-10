@@ -17,6 +17,13 @@ from fe_examples.core.tables import write_table
 
 logger = logging.getLogger(__name__)
 
+# The prompts table and its text column (before the config table_prefix), the
+# waveform column synthesize-audio adds to it, and the plain copy Whisper reads.
+TABLE = "audio"
+TEXT_COLUMN = "text"
+AUDIO_COLUMN = "audio"
+WAV_TABLE = "audio_wav"
+
 # Short English prompts (well under Whisper's 30 s window) so the round-trip
 # transcribes cleanly and runs quickly even on CPU.
 PROMPTS: tuple[str, ...] = (
@@ -41,26 +48,12 @@ def prompt_batch(prompts: tuple[str, ...] = PROMPTS) -> pa.RecordBatch:
     )
 
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "audio",
-    overwrite: bool = True,
-    table_write_retries: int = 5,
-    table_write_retry_sleep_s: float = 2.0,
-) -> None:
-    """Seed the ``id`` + ``text`` prompts into ``cfg.table(table_name)``."""
+def run(cfg: Config) -> None:
+    """Replace the prompts table with the ``id`` + ``text`` prompts."""
     conn = connect(cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
     logger.info("seeding %d prompts into %s", len(PROMPTS), target)
-    table = write_table(
-        conn,
-        target,
-        [prompt_batch()],
-        overwrite=overwrite,
-        retries=table_write_retries,
-        sleep_s=table_write_retry_sleep_s,
-    )
+    table = write_table(conn, target, [prompt_batch()])
     table.checkout_latest()
     logger.info("%s has %d rows", target, table.count_rows())
     rows = table.search().select(["id", "text"]).limit(len(PROMPTS)).to_list()

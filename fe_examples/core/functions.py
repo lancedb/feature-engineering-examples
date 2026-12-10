@@ -140,7 +140,8 @@ def package_udf(
     ``__init__`` parameters become *initialization fields* — constants of each
     binding, passed alongside the column references.
 
-    ``name`` is prefixed via ``cfg.function`` (``fe_examples.<name>``);
+    ``name`` goes through ``cfg.function`` (bare: the example prefix is the
+    ``fe_examples`` namespace, ``cfg.namespace_path``);
     ``python_version`` comes from the config so the worker bake matches;
     ``gpu`` defaults to ``cfg.gpu``. ``globals_override`` temporarily rebinds
     module-level constants referenced by the body (``MODEL_ID``, ``FAIL_EVERY``…)

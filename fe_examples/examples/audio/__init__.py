@@ -15,12 +15,9 @@ from fe_examples.core.spec import COMMON_HELP, Example, Step, params_from_signat
 from fe_examples.examples.audio import export, ingest, snapshot, synthesize, transcribe
 
 _HELP = COMMON_HELP | {
-    "audio_column": "Waveform column (list<float32> @ 16 kHz).",
-    "id_column": "Column used for each output filename.",
-    "out_dir": "Directory to write .wav files into.",
-    "sample_rate": "WAV sample rate (Hz); MMS-TTS emits 16000.",
+    "out_dir": "Directory to write .wav files into (one <id>.wav per row).",
     "limit": "Max rows to export (0 = all).",
-    "snapshot": "Snapshot the source table first when the target table does not exist.",
+    "snapshot": "Run snapshot-audio first when the WAV table does not exist yet.",
     "model_id": "HF checkpoint the Function loads on the worker (blank = module default).",
 }
 
@@ -32,6 +29,7 @@ INGEST = Step(
         "synthesize step turns into speech. No external media is needed."
     ),
     run=ingest.run,
+    tables=(ingest.TABLE,),
     params=params_from_signature(ingest.run, help=_HELP),
 )
 
@@ -47,6 +45,7 @@ SYNTHESIZE = Step(
     run=synthesize.run,
     gpu=True,
     requires="run ingest-audio first",
+    tables=(ingest.TABLE,),
     params=params_from_signature(synthesize.run, help=_HELP),
 )
 
@@ -54,12 +53,14 @@ SNAPSHOT = Step(
     key="snapshot-audio",
     title="Snapshot waveforms to a plain table",
     description=(
-        "Copy `id`, `text` and the synthesized `audio` column into a plain table "
-        "(default `audio_wav`). A Function cannot read another Function's output "
-        "column, so Whisper binds to this copy instead of the `audio` table."
+        "Copy `id`, `text` and the synthesized `audio` column into a plain "
+        "`audio_wav` table, replacing it and its transcripts. A Function cannot "
+        "read another Function's output column, so Whisper binds to this copy "
+        "instead of the `audio` table. Run it again after a new synthesize-audio."
     ),
     run=snapshot.run,
     requires="run synthesize-audio first",
+    tables=(ingest.TABLE, ingest.WAV_TABLE),
     params=params_from_signature(snapshot.run, help=_HELP),
 )
 
@@ -76,6 +77,7 @@ TRANSCRIBE = Step(
     run=transcribe.run,
     gpu=True,
     requires="run synthesize-audio first",
+    tables=(ingest.TABLE, ingest.WAV_TABLE),
     params=params_from_signature(transcribe.run, help=_HELP),
 )
 
@@ -88,7 +90,8 @@ EXPORT = Step(
         "with the stdlib `wave` module."
     ),
     run=export.run,
-    requires="run synthesize-audio (or snapshot-audio) first",
+    requires="run synthesize-audio first",
+    tables=(ingest.WAV_TABLE, ingest.TABLE),
     params=params_from_signature(export.run, help=_HELP, bounds={"limit": (0, None)}),
 )
 

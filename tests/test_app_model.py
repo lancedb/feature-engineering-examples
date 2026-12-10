@@ -107,12 +107,16 @@ def test_argv_round_trips_through_the_generated_click_command():
     from fe_examples.core.spec import build_command
 
     ex = get_example("images")
-    step = ex.step("image-info")
-    values = {p.name: p.default for p in step.params} | {"table_name": "pets"}
+    step = ex.step("embed")
+    values = {p.name: p.default for p in step.params} | {
+        "query_text": "a cat",
+        "search_demo": False,
+    }
     cmd = build_command(ex, step)
     ctx = cmd.make_context(step.key, build_argv(step, values))
-    assert ctx.params["table_name"] == "pets"
-    assert ctx.params["poll_s"] == 5.0
+    assert ctx.params["query_text"] == "a cat"
+    assert ctx.params["search_demo"] is False
+    assert ctx.params["dim"] == 0
 
 
 def test_shell_line_quotes_arguments():

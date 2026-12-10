@@ -17,11 +17,13 @@ logger = logging.getLogger(__name__)
 
 SETUP_HINT = "store it with `OPENAI_API_KEY=sk-... uv run openai-setup`"
 
-# A new Function version (a source change or a pin bump) cannot be rebound onto
-# the copy's existing columns; copying again gives it fresh ones.
+# A new Function version (a source change or a pin bump) or new binding settings
+# cannot be rebound onto the copy's existing columns; copying again gives fresh
+# ones. Two steps share each copy, so a reset clears the other one's columns too.
 STALE_REMEDY = (
-    "Run the step again with --reset: it copies the source again and binds the "
-    "new version (the copy's OpenAI columns are replaced)."
+    "Run the step again with --reset: it copies the source again and binds anew. "
+    "The copy is shared (openai-moderate with openai-rate, openai-embed with "
+    "openai-classify), so the other step's columns go too: run it again after."
 )
 
 # USD per 1M input tokens, read from developers.openai.com on 2026-10-29. Output
@@ -32,6 +34,15 @@ PRICE_PER_M_INPUT: dict[str, float] = {
     "gpt-6-luna": 0.10,
     "omni-moderation-latest": 0.0,
 }
+
+# Each feature step copies a source table into its own openai_* table (names
+# before the config table_prefix) and sends one text column of it to OpenAI.
+FINEWEB_SOURCE = "fineweb_sample"  # what fineweb-sample writes
+FINEWEB_TABLE = "openai_fineweb"
+FINEWEB_TEXT = "text"
+PRODUCTS_SOURCE = "products"  # what ingest-products writes
+PRODUCTS_TABLE = "openai_products"
+PRODUCTS_TEXT = "description"
 
 # The fineweb snapshot keeps FineWeb-Edu's own `score`, which openai-rate
 # correlates with; the products snapshot keeps `category` for openai-classify.
@@ -67,7 +78,7 @@ def ensure_snapshot(
     stay clean, ``--reset`` can drop the copy freely, and the copy caps how
     many rows a refresh can send, since a refresh itself cannot be capped.
     New source rows need ``--reset``. ``input_column`` is always copied, on
-    top of ``columns``, so a non-default ``--input-column`` reaches the copy.
+    top of ``columns``.
     """
     source, target = cfg.table(source_table), cfg.table(table_name)
     if table_exists(conn, target) and not reset:

@@ -211,3 +211,27 @@ def test_video_batches_inline_each_file_as_a_blob(tmp_path) -> None:
     assert all(v["uri"] is None and v["position"] is None for v in stored)
     # frag_size splits files across batches, one fragment each by default.
     assert [b.num_rows for b in video_batches(paths, frag_size=1)] == [1, 1]
+
+
+def test_video_batches_read_each_file_only_when_its_batch_is_due(tmp_path) -> None:
+    from fe_examples.examples.video.ingest import video_batches
+
+    for stem in ("a", "b"):
+        (tmp_path / f"{stem}.mp4").write_bytes(b"x")
+    paths = sorted(tmp_path.glob("*.mp4"))
+    batches = video_batches(paths)
+    assert next(batches).column("video_id").to_pylist() == ["a"]
+    (tmp_path / "b.mp4").write_bytes(b"read late")  # not read yet
+    stored = next(batches).column("video").storage.to_pylist()
+    assert stored[0]["data"] == b"read late"
+
+
+def test_list_videos_skips_hidden_files_and_ids_stay_unique(tmp_path) -> None:
+    from fe_examples.examples.video.ingest import list_videos, video_ids
+
+    for name in ("clip.mp4", "clip.mov", "._clip.mp4", "notes.txt"):
+        (tmp_path / name).write_bytes(b"x")
+    (tmp_path / "dir.mp4").mkdir()
+    paths = list_videos(str(tmp_path))
+    assert [p.name for p in paths] == ["clip.mov", "clip.mp4"]
+    assert video_ids(paths) == ["clip", "clip-1"]

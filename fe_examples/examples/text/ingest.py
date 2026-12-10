@@ -17,42 +17,37 @@ from fe_examples.examples.text.products import generate_products, to_batches
 
 logger = logging.getLogger(__name__)
 
+# The catalog table (before the config table_prefix) and its text column.
+TABLE = "products"
+TEXT_COLUMN = "description"
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "products",
-    rows: int = 200,
-    seed: int = 42,
-    frag_size: int = 50,
-    overwrite: bool = True,
-    table_write_retries: int = 5,
-    table_write_retry_sleep_s: float = 2.0,
-) -> None:
-    """Seed ``rows`` synthetic products into ``table_name``.
+SEED = 42  # the same seed yields the same catalog
+FRAG_SIZE = 50  # rows per write
 
-    With ``--no-overwrite`` the rows are **appended** to an existing table
-    (``product_id`` renumbered from its current row count so re-running with the
-    same ``--rows`` does not collide). A later ``embed-products`` then fills only
-    the new rows, since the refresh is incremental.
+
+def run(cfg: Config, *, rows: int = 200, overwrite: bool = True) -> None:
+    """Seed ``rows`` synthetic products into the catalog table.
+
+    With ``--no-overwrite`` the rows are **appended** to an existing table:
+    ``product_id`` is renumbered from its current row count and the generator
+    is seeded from it too, so the new rows are new products rather than copies
+    of the first ones. A later ``embed-products`` then fills only the new rows,
+    since the refresh is incremental.
     """
     conn = connect(cfg)
-    target = cfg.table(table_name)
-    products = generate_products(rows, seed=seed)
+    target = cfg.table(TABLE)
+    offset = 0
     if not overwrite and table_exists(conn, target):
         offset = int(conn.open_table(target).count_rows())
         logger.info("appending %d rows to %s after %d existing", rows, target, offset)
+    products = generate_products(rows, seed=SEED + offset)
+    if offset:
         products = [
             {**row, "product_id": f"prod-{offset + i:05d}"}
             for i, row in enumerate(products)
         ]
     table = write_table(
-        conn,
-        target,
-        to_batches(products, frag_size=frag_size),
-        overwrite=overwrite,
-        retries=table_write_retries,
-        sleep_s=table_write_retry_sleep_s,
+        conn, target, to_batches(products, frag_size=FRAG_SIZE), overwrite=overwrite
     )
     table.checkout_latest()
     logger.info("%s has %d rows", target, table.count_rows())
