@@ -124,7 +124,7 @@ def _refresh(
     if options:
         logger.info("refresh options for %s: %s", column, options)
     job = table.refresh_column_async(column, **(options or {}))
-    jid = getattr(job, "id", None)
+    jid = jobs_mod.job_field(job, "id")
     logger.info("refresh job %s for column %s", jid, column)
     try:
         result = jobs_mod.wait_for_job(
@@ -135,7 +135,7 @@ def _refresh(
             progress_log=progress_log,
         )
     except JobFailedError:
-        failure = jobs_mod.format_failure(getattr(job, "failure", None))
+        failure = jobs_mod.format_failure(jobs_mod.job_field(job, "failure"))
         logger.error("refresh job %s failed: %s", jid, failure or "(no failure detail)")
         for line in jobs_mod.format_events(jobs_mod.fetch_events(job, limit=1000), 20):
             logger.error("  event: %s", line)

@@ -32,9 +32,9 @@ class QueryLike(Protocol):
 
 
 class JobLike(Protocol):
-    """A server-side job handle (``lancedb.job.Job``)."""
+    """A server-side job handle (``lancedb.job.Job``; data access is method-only)."""
 
-    id: str | None
+    def id(self) -> str | None: ...
 
     def status(self) -> str: ...
 

@@ -399,7 +399,7 @@ unverified. Each would simplify code this repo currently works around:
 |---|---|
 | `function(code=[module, ...])` | helpers copied into every Function body (rule 2) |
 | `table.fetch_blobs` / `fetch_blob_files` | reading a Blob V2 column back on the *client* (the video example only streams it worker-side) |
-| `table.function_errors(...)` | reading `job.failure` after a whole job fails |
+| `table.function_errors(...)` | reading `job.failure()` after a whole job fails |
 | `add_columns(..., auto_refresh_enabled=)` | re-running a step to pick up new rows |
 
 Already adopted: class Functions, initialization fields and batch `__call__`

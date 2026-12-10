@@ -1093,7 +1093,7 @@ def test_refresh_jobs_reports_the_job_that_did_the_work() -> None:
         ours="ours",
     )
     assert (
-        tie is not None and tie.id == "ours"
+        tie is not None and tie.id() == "ours"
     )  # found by id when the listing misses it
     assert bulk_plan.refresh_jobs(FakeConn(), table, since_ms=0, ours="gone") == (
         None,

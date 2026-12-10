@@ -88,6 +88,31 @@ def test_refresh_status_re_reads_before_reporting():
     assert jobs.refresh_status(_BrokenRefresh()) == "running"
 
 
+def test_job_field_reads_methods_and_properties():
+    """lancedb 0.43 ``Job`` fields are methods; ``JobInfo`` fields stay properties."""
+    job = FakeJob("j", state="running", result={"rows_assigned": 3})
+    assert callable(job.state)  # a bare getattr would hand back the bound method
+    assert jobs.job_field(job, "state") == "running"
+    assert jobs.job_field(job, "result") == {"rows_assigned": 3}
+    assert jobs.job_field(FakeJobInfo("j", "t", state="queued"), "state") == "queued"
+    assert jobs.job_field(object(), "state") is None
+
+    class _Raises:
+        def failure(self):
+            raise RuntimeError("record not loaded")
+
+    assert jobs.job_field(_Raises(), "failure") is None
+
+    class _Attempt:  # a retried job: the selected attempt wins over the operation
+        def id(self):
+            return "op-1"
+
+        def job_id(self):
+            return "attempt-2"
+
+    assert jobs.job_id(_Attempt()) == "attempt-2"
+
+
 def test_identity_accessors_tolerate_bare_objects():
     bare = object()
     assert jobs.job_id(bare) == "-"
@@ -291,7 +316,7 @@ def test_wait_for_job_polls_until_terminal(monkeypatch):
         on_progress=lambda s, p: seen.append((s, p)),
     )
     assert result is None  # a unit-result job; wait() returned
-    assert job.state == "finished"
+    assert job.state() == "finished"
     assert len(slept) == 2  # two non-terminal polls (each one refresh()es)
     assert seen == [("running", "claims 1 complete · 5 rows processed")]
     assert job.wait_calls and job.wait_calls[0] is not None
