@@ -7,7 +7,7 @@ columns** and **Python Functions** that run on the cluster.
 
 This is the FEv2 port of [`geneva-examples`](https://github.com/lancedb/geneva-examples).
 It keeps that repo's shape — a declarative `Example → Step → Param` spec that
-generates one CLI per step plus a Textual TUI — and swaps every Geneva
+generates one CLI per step plus a Streamlit app — and swaps every Geneva
 construct for its FEv2 equivalent. It doubles as a **bug-bash harness**:
 every step exercises one part of the platform (registration, SQL columns, struct
 expansion, model environments, conda, Secrets, failure inspection), and the
@@ -18,8 +18,7 @@ with the key delivered as a LanceDB Secret.
 - New to the CLIs? Read [`CLI_ARCHITECTURE.md`](CLI_ARCHITECTURE.md).
 - Adding a step or a Function? Read [`AUTHORING.md`](AUTHORING.md).
 - Chunking one row into many (video): [`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md).
-- Rather use a browser? `make run` serves the [Streamlit app](#web-app-streamlit),
-  the TUI's counterpart.
+- Rather use a browser? `make run` serves the [Streamlit app](#web-app-streamlit).
 
 ## How it works
 
@@ -29,11 +28,11 @@ flowchart LR
   PDFS[("./data/pdfs")]
   FW[("Hugging Face<br/>fineweb-edu")]
 
-  subgraph driver["Your machine (CLIs / TUI / app)"]
+  subgraph driver["Your machine (CLIs / app)"]
     ING["fineweb-sample / ingest-*"]
     SQL["fineweb-sql-features"]
     FN["fineweb-text-stats / image-info / chunk-pdfs<br/>embed / caption / embed-products<br/>synthesize-audio / transcribe-audio<br/>openai-* (optional)"]
-    OPS["jobs / functions / stats / cleanup / tui / app"]
+    OPS["jobs / functions / stats / cleanup / app"]
   end
 
   subgraph cloud["LanceDB Enterprise (FEv2)"]
@@ -86,14 +85,13 @@ fe_examples/
 │   ├── tables.py      write_table, snapshot_table, prefix rules, computed-column metadata
 │   ├── types.py       vector / struct_out / list_of_struct / nullable_input / decision_struct schema builders
 │   ├── views.py       expanded_view_sql / create_expanded_view (a Function in FROM position, 1 → N)
-│   └── jobs.py        Job/JobInfo formatting shared by the CLI, TUI and refresh flow
+│   └── jobs.py        Job/JobInfo formatting shared by the CLI, the app and the refresh flow
 ├── examples/     one subpackage per example; each exports EXAMPLE (spec) + step modules
 │   ├── fineweb/  images/  pdf/  text/  audio/  debugging/  video/
 │   ├── openai_api/   optional: openai-setup + Moderations, Embeddings, Decisions and bulk-embedding Functions
 │   └── _shared/  clip.py  blip.py  minilm.py  (model Functions used by >1 example)
 ├── ops/          jobs, functions, stats, cleanup, delete-table CLIs
-├── app/          Streamlit app (make run): Overview · Text · Media · Browse · Tools
-└── tui/          Textual runner: Tables · Jobs · Functions · Tools · Examples
+└── app/          Streamlit app (make run): Overview · Text · Media · Browse · Tools
 tests/            offline: real lancedb packaging + in-memory fakes for the connection
 .streamlit/       the app's theme (lancedb.com, as in the Reverie demos)
 ```
@@ -190,28 +188,14 @@ The gap analysis lives outside the repo, shared with the FE team:
 `V2_FEATURE_GAPS.md` (written against 0.39.0b8) and the two 0.41 one-pagers
 beside it, `FEV2_041_FINDINGS.pdf` and `FEV2_041_VIDEO_UNLOCK.pdf`.
 
-## Interactive runner (TUI)
-
-```bash
-uv run tui
-```
-
-Left nav: **Tables** (prefixed tables, plus `fineweb_edu (shared)` where the
-cluster has it; rows, schema with computed/Function columns marked `ƒ`, version
-count; the filter box is a SQL `where`, e.g. `embedding IS NULL` to find
-unfilled rows), **Jobs**
-(`list_jobs`, newest first; select for spec/result/failure/events; `f` follows,
-`x` cancels), **Functions** (catalog versions, drop), **Tools** (Stats, Cleanup,
-Delete Table — prefixed tables only) and **Examples** (spec-driven forms that run
-the same console scripts). Keys: `r` run, `t`/`j`/`u` refresh a pane, `q` quit.
-
 ## Web app (Streamlit)
 
 ```bash
 make run          # or: uv run app — then open http://localhost:8501
 ```
 
-**LanceDB Functions**: the TUI in a browser, themed like lancedb.com (the theme
+**LanceDB Functions**: every example's steps as forms, plus viewers for the
+tables, jobs and Functions they make. It is themed like lancedb.com (the theme
 the Reverie demos use) in a dark and a light mode. It follows the system; the
 ⋮ menu switches between System, Light and Dark.
 Run it from the repository root: Streamlit reads the theme from
@@ -222,7 +206,7 @@ Run it from the repository root: Streamlit reads the theme from
 - **Overview**: the target (database, region, prefix, namespace, GPU default)
   and a card per example with its step chain and which of its tables exist.
 - **Text · Media**: a page per example (FineWeb-Edu, Product search, OpenAI;
-  Images, PDFs, Audio, Video; the Debugging demos stay CLI and TUI only). Each
+  Images, PDFs, Audio, Video; the Debugging demos stay CLI only). Each
   shows the pipeline's status (rows, and how much of each computed column is filled), a tab per step
   with a form generated from the same `Param` spec as the CLI, and the example's
   tables. **Run** launches the step's console script with the sidebar's
@@ -313,7 +297,7 @@ output column.
 ```bash
 uv run ingest-videos --video-dir ./data/videos   # video_id + video (a Blob V2 column), one fragment per file
 uv run chunk-videos                              # Function in the view's FROM position → one row per clip
-uv run frame-embed                               # the shared OpenCLIP Function, bound to the clips table
+uv run frame-embed                               # a video_frames view whose SELECT calls the shared OpenCLIP Function
 ```
 
 Not yet run against the cluster — see
@@ -322,7 +306,7 @@ for what still needs confirming.
 
 ### Debugging
 
-Not in the Streamlit app; run these from the CLI or the TUI.
+Not in the Streamlit app; run these from the CLI.
 
 ```bash
 uv run demo-errors                           # Function raises on value % 7 == 0 → job FAILS by design; prints failure, events, open_job round trip
@@ -748,7 +732,7 @@ error payload instead of a release:
   sandbox's only writable path (`/tmp` is read-only; see lancedb ENT-3331). Is the
   model re-downloaded per worker
   process? (Watch first-row latency in `jobs tail`.)
-- **Field metadata on remote schemas** — the TUI/`stats` mark computed columns
+- **Field metadata on remote schemas** — the app and `stats` mark computed columns
   from `computed_column.*` field metadata; if the REST schema drops it the ƒ
   markers silently disappear.
 - **`count_rows("\`col\` IS NULL")` on Function columns** and on `list<struct>`.

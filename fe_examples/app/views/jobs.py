@@ -1,6 +1,6 @@
 """Jobs: every server-side job, newest first; one job's record, followed live.
 
-The same reads as the ``jobs`` CLI and the TUI's Jobs section: ``list_jobs``
+The same reads as the ``jobs`` CLI: ``list_jobs``
 for the listing (every state — in a browser the interesting job is usually the
 one that already finished or failed) and ``open_job`` + ``events()`` for one
 record. **Follow** re-reads a running job every few seconds, as ``jobs tail``

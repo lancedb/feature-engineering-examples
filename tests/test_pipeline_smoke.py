@@ -103,8 +103,8 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
                     for i in range(3)
                 ],
             ),
-            # The clips table frame-embed binds to. chunk-videos writes a
-            # *different* view name (see STEP_ARGS) so it still issues the DDL.
+            # The clips view frame-embed reads (chunk-videos drops it first in
+            # its own test, so that it still issues the DDL).
             f"{PREFIX}video_clips": FakeTable(
                 f"{PREFIX}video_clips",
                 [

@@ -24,7 +24,7 @@ from fe_examples.app.runner import Run, format_duration
 from fe_examples.core.config import Config
 
 # Run/job status → badge colour. Status is the first thing you look for in a
-# list of runs or jobs, so it carries the colour (as in the TUI).
+# list of runs or jobs, so it carries the colour.
 STATUS_COLORS = {
     "running": "blue",
     "finished": "green",

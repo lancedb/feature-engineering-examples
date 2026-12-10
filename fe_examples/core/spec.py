@@ -5,7 +5,7 @@ It owns an ordered list of :class:`Step`s (ingest, then feature stages), and eac
 step declares its tunable :class:`Param`s and a ``run(cfg, **params)`` callable.
 
 This spec is the **single source of truth**: both the generated ``uv run <name>``
-CLIs (:func:`build_command`) and the Textual TUI render from it, so a step's
+CLIs (:func:`build_command`) and the Streamlit app's forms render from it, so a step's
 description and parameters are defined exactly once.
 
 Keep this module import-cheap. The ``run`` callables and Function builders nest
@@ -29,7 +29,7 @@ from fe_examples.core.config import Config, load_config
 
 @dataclass(frozen=True)
 class Param:
-    """One tunable parameter: renders to a CLI option and a TUI form field."""
+    """One tunable parameter: renders to a CLI option and an app form field."""
 
     name: str  # snake_case; maps to --kebab-case and the run() kwarg
     type: type  # str | int | float | bool

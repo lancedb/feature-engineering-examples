@@ -154,7 +154,7 @@ def run(cfg: Config, *, models: str = PROBE_MODELS) -> None:
     rows = table.search().select(["models", *PROBE_FIELDS]).limit(1).to_list()
     row = rows[0] if rows else {}
     if not report(row):
-        # Exit non-zero, so a script or the TUI does not go on to a paid step.
+        # Exit non-zero, so a script or the app does not go on to a paid step.
         raise ProbeFailedError(
             f"the OpenAI probe did not pass: {row.get('status')}. The Secret is "
             "stored; fix the cause above and run openai-setup again."

@@ -181,6 +181,41 @@ def test_video_example_is_registered_with_its_three_steps() -> None:
     assert video_example.CHUNK.gpu is False
 
 
+def test_frame_embed_makes_a_view_with_clip_in_its_select(monkeypatch, cfg) -> None:
+    """A materialized view refuses Function columns, so CLIP goes in a view's SELECT."""
+    from fe_examples.examples.video import frame_embed
+    from tests._fakes import FakeConn, FakeTable
+
+    clips = FakeTable("fe_examples_video_clips", [{"video_id": "v0", "frame": b"x"}])
+    conn = FakeConn({"fe_examples_video_clips": clips})
+    monkeypatch.setattr(frame_embed, "connect", lambda _cfg: conn)
+    frame_embed.run(cfg)
+    assert clips.added_columns == []  # nothing bound on the clips view
+    [sql] = conn.queries
+    assert sql.startswith(
+        "CREATE MATERIALIZED VIEW fe_examples_video_frames AS SELECT "
+    )
+    assert (
+        "clip_image_embedding(frame) AS frame_embedding FROM fe_examples_video_clips"
+        in sql
+    )
+    assert "clip_bytes" not in sql
+    assert conn.drained == conn.queries
+    assert video_example.FRAME_EMBED.tables == ("video_clips", "video_frames")
+
+
+def test_a_checkpoint_for_a_sql_call_is_baked_into_its_own_version(cfg) -> None:
+    from fe_examples.examples._shared.clip import build_clip_udf
+
+    def digest(**kw):
+        return build_clip_udf(cfg, **kw).registration_request.artifact.digest
+
+    default = digest()
+    assert digest(model_name="ViT-L-14") != default
+    assert digest(pretrained="openai") != default
+    assert digest() == default  # the images example's version is unchanged
+
+
 def test_video_schema_stores_the_video_as_a_blob() -> None:
     from lancedb.schema import is_blob_v2_field
 

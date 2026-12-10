@@ -1,8 +1,8 @@
 """One page per example: pipeline status, a tab per step, and the example's data.
 
 The step forms are generated from the step's ``Param`` spec — the same spec the
-CLI options and the TUI forms come from — and **Run** launches the step's
-generated CLI with the sidebar's connection controls, exactly as the TUI does.
+CLI options come from — and **Run** launches the step's generated CLI with the
+sidebar's connection controls.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from fe_examples.app.model import (
     common_argv,
     example_table_names,
     group_label,
+    initial_text,
     nav_entry,
     shell_line,
     step_run_key,
@@ -31,7 +32,6 @@ from fe_examples.app.widgets import (
     table_viewer,
 )
 from fe_examples.core.spec import Example, Param, Step
-from fe_examples.tui.forms import initial_text
 
 
 def render(example: Example) -> None:

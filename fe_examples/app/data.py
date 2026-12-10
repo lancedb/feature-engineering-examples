@@ -5,13 +5,12 @@ through ``st.cache_data`` keyed by the *target* — ``(config path, db_uri, conf
 mtime)`` — plus the read's own arguments. Two consequences, both deliberate:
 
 * changing the config or ``db_uri`` in the sidebar changes every key, so a page
-  can never show one database's listing while pointed at another (the TUI
-  needs an epoch counter for this; here it falls out of the cache key);
+  can never show one database's listing while pointed at another;
 * a **Refresh** button, a mutation, or a finished run calls :func:`clear_reads`
   so the next render reads the database again.
 
 Mutations (cancel a job, drop a Function version, drop a table) go straight to
-the connection, as the TUI's do; steps and the Stats/Cleanup tools run as
+the connection; steps and the Stats/Cleanup tools run as
 subprocesses (:mod:`fe_examples.app.runner`).
 
 ``load_config`` and ``connect`` are module attributes on purpose: tests point

@@ -198,7 +198,7 @@ def test_tables_page_lists_and_reads_a_table(env):
     assert f"**{PREFIX}images** — 2 rows × 4 cols (showing 2)" in text
     assert "v3 (3 versions)" in text
     assert "1 computed" in text
-    # The grid marks the Function column, as the TUI does.
+    # The grid marks the Function column.
     grid = at.dataframe[0].value
     assert list(grid.columns) == ["image", "image_id", "embedding", "ƒ width"]
     assert grid.iloc[0]["image"].startswith("<") and grid.iloc[0]["image"].endswith(

@@ -22,7 +22,7 @@ def render(example_pages: Mapping[str, st.Page]) -> None:
         "Ingest text, images, PDFs, audio and video into LanceDB tables, then "
         "compute feature columns with **SQL computed columns** and registered "
         "**Python Functions** that run on the cluster. Every step here runs the "
-        "same generated CLI as `uv run <step>` and the TUI."
+        "same generated CLI as `uv run <step>`."
     )
     st.caption(
         f"Target `{cfg.db_uri}` via `{cfg.host_override}` ({cfg.lancedb_region}) · "

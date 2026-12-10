@@ -15,7 +15,6 @@ dependencies = [
     "click>=8.1",
     "typer>=0.27",
     "pyyaml>=6.0",
-    "textual>=8.0",
     # Image ingest: PNG-encode Hugging Face images client-side.
     "pillow>=13",
     "datasets>=5.0",
@@ -40,14 +39,13 @@ search = [
 openai = ["openai>=3.46"]
 # Only for `openai-bulk-report`, which renders a run file to a one-page PDF.
 report = ["matplotlib>=3.11"]
-# Only for `uv run app`, the Streamlit counterpart of the TUI.
+# Only for `uv run app`, the Streamlit app.
 app = ["streamlit>=1.68"]
 
 [project.scripts]
 # Per-step CLIs are generated from each example's spec (fe_examples/examples/
-# cli.py) — one source of truth shared with the TUI. `uv run tui` launches the
-# interactive runner.
-tui = "fe_examples.tui.app:main"
+# cli.py), the same spec the Streamlit app's forms come from. `uv run app`
+# launches the app.
 app = "fe_examples.app.launch:main"
 fineweb-sample = "fe_examples.examples.cli:fineweb_sample"
 fineweb-sql-features = "fe_examples.examples.cli:fineweb_sql_features"
@@ -190,8 +188,6 @@ omit = [
     "fe_examples/examples/debugging/seed_ffmpeg.py",
     # Generated CLI bindings (thin build_command wrappers, exercised via smoke tests).
     "fe_examples/examples/cli.py",
-    # The Textual TUI needs a live terminal app; its pure helpers are tested.
-    "fe_examples/tui/app.py",
     # Pure structural Protocols under TYPE_CHECKING.
     "fe_examples/core/_types.py",
     # The video chunker decodes with PyAV, which is a worker pin, not a client

@@ -81,6 +81,49 @@ def test_expanded_view_sql_rejects_a_missing_alias_or_arguments() -> None:
         )
 
 
+def test_function_view_sql_calls_the_function_in_select() -> None:
+    sql = views.function_view_sql(
+        view_name="fe_examples_video_frames",
+        source_table="fe_examples_video_clips",
+        function_name="fe_examples.clip_image_embedding",
+        arguments=["frame"],
+        output="frame_embedding",
+        select=["video_id", "chunk_id"],
+    )
+    assert sql == (
+        "CREATE MATERIALIZED VIEW fe_examples_video_frames AS "
+        "SELECT video_id, chunk_id, "
+        "fe_examples.clip_image_embedding(frame) AS frame_embedding "
+        "FROM fe_examples_video_clips"
+    )
+    plain = views.function_view_sql(
+        view_name="v",
+        source_table="t",
+        function_name="f",
+        arguments=["Image Col"],
+        output="out",
+        where="x > 1",
+        limit=3,
+        materialized=False,
+    )
+    assert (
+        plain
+        == "CREATE VIEW v AS SELECT f(`Image Col`) AS out FROM t WHERE x > 1 LIMIT 3"
+    )
+    with pytest.raises(ValueError, match="argument"):
+        views.function_view_sql(
+            view_name="v", source_table="t", function_name="f", arguments=[], output="o"
+        )
+    with pytest.raises(ValueError, match="output"):
+        views.function_view_sql(
+            view_name="v",
+            source_table="t",
+            function_name="f",
+            arguments=["a"],
+            output="",
+        )
+
+
 @pytest.mark.parametrize(
     "message",
     [
@@ -254,3 +297,23 @@ def test_create_expanded_view_is_re_runnable(caplog) -> None:
     # ...and say that this run's options did not reach it, and how to rebuild.
     assert "options do not apply" in caplog.text
     assert "uv run delete-table clips" in caplog.text
+
+
+def test_a_missing_source_is_refused_before_the_function_is_registered() -> None:
+    from tests._fakes import FakeConn, fake_config
+
+    cfg = fake_config()
+    conn = FakeConn({})
+    with pytest.raises(ValueError, match="fe_examples_video_clips does not exist"):
+        views.create_function_view(
+            conn=conn,
+            cfg=cfg,
+            view_name="fe_examples_video_frames",
+            source_table="fe_examples_video_clips",
+            udf_def=_udf(cfg),
+            arguments=["frame"],
+            output="frame_embedding",
+        )
+    # A registration can bake a worker env for many minutes: none happened.
+    assert conn.registered == []
+    assert conn.queries == []

@@ -10,9 +10,9 @@ primitive geneva spelled ``@geneva.chunker`` + ``create_udtf_view``.
 
 So ``chunk-videos`` registers an ordinary Function returning
 ``list<struct{chunk_id, start_sec, end_sec, clip_bytes, frame}>`` and expands
-``videos`` through it into a materialized view. That view is a normal table, so
-``frame-embed`` binds the *same* OpenCLIP Function the images example uses to
-its ``frame`` column.
+``videos`` through it into a materialized view. A materialized view takes no
+Function columns of its own, so ``frame-embed`` makes a second one over it whose
+SELECT calls the *same* OpenCLIP Function the images example binds as a column.
 
 The chunker reads its input through a ``BlobReader`` and downscales what it
 emits: a Function input row is budgeted at ~133 MB, which a real video is an
@@ -29,8 +29,11 @@ _HELP = COMMON_HELP | {
     "clip_seconds": "Seconds per clip (0 = the default, 5).",
     "max_clips": "Cap on clips per video (0 = the default, 20).",
     "materialized": "Create a MATERIALIZED VIEW; falls back to a plain VIEW if refused.",
-    "model_name": "OpenCLIP architecture (empty = the shared default).",
-    "pretrained": "OpenCLIP pretrained tag (empty = the shared default).",
+    "model_name": (
+        "OpenCLIP architecture (empty = ViT-B-32). Another one is baked into its "
+        "own Function version: a SQL call passes no initialization values."
+    ),
+    "pretrained": "OpenCLIP pretrained tag (empty = laion2b_s34b_b79k).",
     "dim": "The model's embedding width (0 = 512, ViT-B-32's). Set it with a model of another width: the Function refuses a mismatch.",
 }
 
@@ -73,13 +76,14 @@ FRAME_EMBED = Step(
     key="frame-embed",
     title="Embed clip start frames",
     description=(
-        "Bind the shared OpenCLIP Function to the clips table's `frame` column. "
-        "The materialized view is an ordinary table, so this is the same "
-        "binding the images example does — no video-specific Function."
+        "Create a second materialized view, `video_frames`, over the clips, "
+        "whose SELECT calls the shared OpenCLIP Function on each clip's start "
+        "`frame` (a materialized view refuses Function columns). The same "
+        "Function the images example binds as a column; no video-specific one."
     ),
     run=frame_embed.run,
     requires="run chunk-videos first",
-    tables=(chunk.CLIPS_TABLE,),
+    tables=(chunk.CLIPS_TABLE, frame_embed.FRAMES_TABLE),
     gpu=True,
     params=params_from_signature(
         frame_embed.run, help=_HELP, bounds={"dim": (0, None)}

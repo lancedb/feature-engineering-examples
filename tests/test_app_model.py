@@ -23,6 +23,7 @@ from fe_examples.app.model import (
     fill_groups,
     group_label,
     image_columns,
+    initial_text,
     is_blob_field,
     looks_like_image,
     nav_entry,
@@ -131,17 +132,24 @@ def test_run_keys():
     assert tool_run_key("stats") == "tool:stats"
 
 
-def test_example_table_names_follow_the_step_defaults():
+def test_initial_text_shows_the_default_or_nothing():
+    assert initial_text(Param("n", int, 5, "h")) == "5"
+    assert initial_text(Param("g", float, None, "h")) == ""
+    assert initial_text(Param("s", str, "", "h")) == ""
+
+
+def test_example_table_names_follow_the_steps_tables():
     assert example_table_names(get_example("images"), "p_") == ["p_images"]
     assert example_table_names(get_example("audio"), "p_") == ["p_audio", "p_audio_wav"]
     assert example_table_names(get_example("video"), "p_") == [
         "p_videos",
         "p_video_clips",
+        "p_video_frames",
     ]
     openai = example_table_names(get_example("openai"), "fe_")
     assert openai[:2] == ["fe_openai_probe", "fe_fineweb_sample"]
     assert "fe_openai_bulk_embed" in openai
-    # A step with no table params contributes nothing.
+    # A step with no tables contributes nothing.
     empty = Example("e", "E", "d", "text", steps=(Step("k", "t", "d", run=print),))
     assert example_table_names(empty, "p_") == []
 

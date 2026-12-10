@@ -1,6 +1,6 @@
 """Tools: Cleanup (the ops CLI, run like a step) and Delete table.
 
-The TUI's Tools section, one page each (Stats has its own module). Cleanup
+One page each (Stats has its own module). Cleanup
 drops every example table, so it lists its targets and asks first, then runs
 ``cleanup --yes``. Delete table drops one table, checked against a fresh read
 of the database (never the listing on screen) and confirmed in a dialog.

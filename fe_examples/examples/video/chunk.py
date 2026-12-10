@@ -5,8 +5,9 @@ registered Function returning ``list<struct>``; putting it in the view's
 ``FROM`` position makes the server emit one row per element, which is the 1 → N
 fan-out geneva got from ``@geneva.chunker`` + ``create_udtf_view``.
 
-The result is an ordinary table, so ``frame-embed`` binds a Function column to
-it directly.
+The result can be queried and searched like a table, but as a materialized
+view it takes no Function columns: ``frame-embed`` builds a second view over
+it with the Function call in its SELECT.
 """
 
 from __future__ import annotations

@@ -1,7 +1,6 @@
 """Pure helpers for the Streamlit app: argv, table names, cell and media rendering.
 
-No Streamlit import, so everything here is unit-testable without a running app
-(the same split as :mod:`fe_examples.tui.forms`).
+No Streamlit import, so everything here is unit-testable without a running app.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from typing import Any
 import pyarrow as pa
 
 from fe_examples.core.common import format_cell
-from fe_examples.core.spec import Example, Step
+from fe_examples.core.spec import Example, Param, Step
 from fe_examples.core.tables import ComputedColumn
 
 # The worker sample rate of every audio Function in the repo (tts.py,
@@ -48,6 +47,13 @@ _IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"B
 # --- running ---------------------------------------------------------------
 
 
+def initial_text(param: Param) -> str:
+    """Initial text for a str/int/float field (empty when the default is None)."""
+    if param.default is None:
+        return ""
+    return str(param.default)
+
+
 def common_argv(config: str = "", db_uri: str = "", log_level: str = "") -> list[str]:
     """The connection controls as CLI arguments (``--config/--db-uri/--log-level``)."""
     argv: list[str] = []
@@ -69,7 +75,7 @@ def build_argv(
 ) -> list[str]:
     """Translate form values into the step CLI's arguments.
 
-    Mirrors the TUI's ``_build_argv``: a bool becomes ``--flag``/``--no-flag``;
+    A bool becomes ``--flag``/``--no-flag``;
     anything else is passed as text, and a blank value is left out so the CLI
     default applies. ``gpu`` is ``default``, ``gpu`` or ``no-gpu``.
     """
@@ -203,7 +209,7 @@ def caption_for(row: Mapping[str, Any], columns: Sequence[str]) -> str:
 
 
 def column_header(name: str, computed: Mapping[str, ComputedColumn]) -> str:
-    """``ƒ name`` for a computed/Function column, as the TUI marks them."""
+    """``ƒ name`` for a computed/Function column."""
     return f"ƒ {name}" if name in computed else name
 
 
@@ -233,7 +239,7 @@ def vector_summary(value: Sequence[float]) -> str:
 
 
 def detail_text(value: Any) -> str:
-    """The complete, untruncated rendering of one cell (as the TUI's detail pane)."""
+    """The complete, untruncated rendering of one cell."""
     if value is None:
         return "(null)"
     if isinstance(value, (bytes, bytearray)):
@@ -350,8 +356,8 @@ class NavEntry:
     icon: str
 
 
-# The registry titles stay descriptive — the TUI, the CLI help and each page's
-# subtitle use them — but a menu needs short names that read as a list. Order
+# The registry titles stay descriptive — the CLI help and each page's subtitle
+# use them — but a menu needs short names that read as a list. Order
 # within a section is the order here: the learning path (FineWeb-Edu first: it
 # is the source table the OpenAI steps read).
 EXAMPLE_NAV: dict[str, NavEntry] = {
@@ -364,7 +370,7 @@ EXAMPLE_NAV: dict[str, NavEntry] = {
     "video": NavEntry("Media", "Video", "video", ":material/movie:"),
 }
 SECTIONS = ("Text", "Media")
-# Registered examples the app leaves out. They keep their CLIs and TUI forms.
+# Registered examples the app leaves out. They keep their CLIs.
 HIDDEN_EXAMPLES = frozenset({"debugging"})
 # Where an example missing from EXAMPLE_NAV lands, under its registry title.
 OTHER_SECTION = "More"

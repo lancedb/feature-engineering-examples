@@ -9,7 +9,7 @@ subcommands take a job id::
     uv run jobs events <job_id> [--limit 1000] [--filter "state = 'claim_complete'"]
     uv run jobs tail <job_id> [--interval 2] [--once]
 
-Rendering lives in ``core/jobs.py`` so the TUI's Jobs pane shows the same text.
+Rendering lives in ``core/jobs.py`` so the app's Jobs page shows the same text.
 """
 
 from __future__ import annotations

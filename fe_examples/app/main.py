@@ -2,8 +2,7 @@
 
 Run it with ``uv run app`` from the repository root, so ``.streamlit/config.toml``
 (the lancedb.com theme the Reverie demos use) applies. The sidebar controls are
-rendered here, on every page, so the target follows you around the app — as the
-TUI's control bar does.
+rendered here, on every page, so the target follows you around the app.
 
 The top navigation groups the examples by kind (``model.EXAMPLE_NAV``), then the
 read-only viewers (Browse) and the ops tools.

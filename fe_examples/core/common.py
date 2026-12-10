@@ -28,7 +28,7 @@ _NOISY_LOGGERS = (
 
 
 def setup_logging(level: str = "INFO") -> None:
-    """Configure logging for a CLI/TUI run and quiet the noisy dependencies.
+    """Configure logging for a CLI run and quiet the noisy dependencies.
 
     Keeps ``fe_examples`` (our own logs) at ``level`` while dropping the verbose
     INFO chatter from lancedb/httpx and lance's Rust event logs (via

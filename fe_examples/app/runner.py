@@ -1,8 +1,8 @@
 """Run the generated CLIs in subprocesses and keep their output, server-wide.
 
 Streamlit reruns a page script on every interaction and stops it when the user
-navigates away, so a step cannot stream its output from inside a page the way
-the TUI's worker thread does. Instead :class:`RunRegistry` owns the subprocess
+navigates away, so a step cannot stream its output from inside a page.
+Instead :class:`RunRegistry` owns the subprocess
 and a reader thread per run; pages only *read* a :class:`Run` and poll it with
 a fragment while it is still going. The registry is shared by every browser
 session of one server (``st.cache_resource``), which for a local tool is what
@@ -38,7 +38,7 @@ def console_command(
 
     The installed script next to the interpreter when there is one (what
     ``uv run <script>`` executes), else the click/typer object invoked through
-    ``python -c`` — the same fallback the TUI uses.
+    ``python -c``.
     """
     python = python or sys.executable
     exe = Path(python).with_name(script)

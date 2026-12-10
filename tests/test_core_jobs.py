@@ -1,6 +1,6 @@
 """Tests for the shared job helpers (core/jobs.py).
 
-They back the ``jobs`` CLI, the refresh helper and the TUI's Jobs pane, so
+They back the ``jobs`` CLI, the refresh helper and the app's Jobs page, so
 they are unit-tested here once rather than through each surface.
 """
 
@@ -290,12 +290,10 @@ def test_filter_jobs():
     assert jobs.filter_jobs(infos) == infos
 
 
-def test_format_labels():
+def test_format_job_row():
     info = FakeJobInfo("job-1", "fe_examples_images", state="running")
-    label = jobs.format_job_label(info)
-    assert label.startswith("running   function_refresh")
-    assert label.endswith("fe_examples_images")
     row = jobs.format_job_row(info)
+    assert row.startswith("running   function_refresh")
     assert row.endswith("job-1")
     assert "1970-01-01 00:00:00" in row  # created_at_millis=0
 

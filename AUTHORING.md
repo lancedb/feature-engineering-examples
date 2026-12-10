@@ -8,7 +8,7 @@ to you.
 
 ```
 Example  (one modality, e.g. images)
- └── Step  (one CLI + one TUI/app form: key, title, description, run, params, gpu, requires)
+ └── Step  (one CLI + one app form: key, title, description, run, params, gpu, requires)
       └── Param  (name, type, default, help → --kebab-case option / form field)
 ```
 
@@ -304,7 +304,7 @@ def run(cfg: Config) -> None:
 ```
 
 - Keyword-only parameters with scalar defaults (`str`, `int`, `float`, `bool`)
-  become the CLI options and the TUI and app fields via
+  become the CLI options and the app's form fields via
   `params_from_signature`. Make one only for what changes the step's result
   (rows, a model, a chunk size, a query) or a path to the user's own files.
 - Table and column names are module constants, shared with the steps that read
@@ -384,9 +384,11 @@ Rules:
 - A `GROUP BY` view reads only its source — it cannot also expand a Function.
 - A view has **no replace**: changing one is a drop then a create, so
   `create_expanded_view` leaves an existing view alone.
-- The materialized result is an ordinary table, so Function columns bind to it
-  normally. `create_expanded_view` falls back to `CREATE VIEW` when the server
-  refuses `CREATE MATERIALIZED VIEW`.
+- A materialized view takes **no Function columns** (server 1.17). To compute a
+  Function feature over one, make another view with the call in its SELECT:
+  `create_function_view` (see `video/frame_embed.py`). A SQL call passes no
+  initialization values, so bake settings into the version. Both helpers fall
+  back to `CREATE VIEW` when the server refuses `CREATE MATERIALIZED VIEW`.
 - **Bound what one row produces.** The fan-out multiplies the payload: N
   elements of a `list<struct>` all come back in one Function result, against the
   same per-row budget the input has (rule 6b). The video chunker caps the clip
