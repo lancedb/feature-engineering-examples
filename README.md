@@ -7,7 +7,7 @@ columns** and **Python Functions** that run on the cluster.
 
 This is the FEv2 port of [`geneva-examples`](https://github.com/lancedb/geneva-examples).
 It keeps that repo's shape — a declarative `Example → Step → Param` spec that
-generates one CLI per step plus a Textual TUI — and swaps every Geneva
+generates one CLI per step plus a Streamlit app — and swaps every Geneva
 construct for its FEv2 equivalent. It doubles as a **bug-bash harness**:
 every step exercises one part of the platform (registration, SQL columns, struct
 expansion, model environments, conda, Secrets, failure inspection), and the
@@ -18,6 +18,7 @@ with the key delivered as a LanceDB Secret.
 - New to the CLIs? Read [`CLI_ARCHITECTURE.md`](CLI_ARCHITECTURE.md).
 - Adding a step or a Function? Read [`AUTHORING.md`](AUTHORING.md).
 - Chunking one row into many (video): [`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md).
+- Rather use a browser? `make run` serves the [Streamlit app](#web-app-streamlit).
 
 ## How it works
 
@@ -27,11 +28,11 @@ flowchart LR
   PDFS[("./data/pdfs")]
   FW[("Hugging Face<br/>fineweb-edu")]
 
-  subgraph driver["Your machine (CLIs / TUI)"]
+  subgraph driver["Your machine (CLIs / app)"]
     ING["fineweb-sample / ingest-*"]
     SQL["fineweb-sql-features"]
     FN["fineweb-text-stats / image-info / chunk-pdfs<br/>embed / caption / embed-products<br/>synthesize-audio / transcribe-audio<br/>openai-* (optional)"]
-    OPS["jobs / functions / stats / cleanup / tui"]
+    OPS["jobs / functions / stats / cleanup / app"]
   end
 
   subgraph cloud["LanceDB Enterprise (FEv2)"]
@@ -84,14 +85,15 @@ fe_examples/
 │   ├── tables.py      write_table, snapshot_table, prefix rules, computed-column metadata
 │   ├── types.py       vector / struct_out / list_of_struct / nullable_input / decision_struct schema builders
 │   ├── views.py       expanded_view_sql / create_expanded_view (a Function in FROM position, 1 → N)
-│   └── jobs.py        Job/JobInfo formatting shared by the CLI, TUI and refresh flow
+│   └── jobs.py        Job/JobInfo formatting shared by the CLI, the app and the refresh flow
 ├── examples/     one subpackage per example; each exports EXAMPLE (spec) + step modules
 │   ├── fineweb/  images/  pdf/  text/  audio/  debugging/  video/
 │   ├── openai_api/   optional: openai-setup + Moderations, Embeddings, Decisions and bulk-embedding Functions
 │   └── _shared/  clip.py  blip.py  minilm.py  (model Functions used by >1 example)
 ├── ops/          jobs, functions, stats, cleanup, delete-table CLIs
-└── tui/          Textual runner: Tables · Jobs · Functions · Tools · Examples
+└── app/          Streamlit app (make run): Overview · Text · Media · Browse · Tools
 tests/            offline: real lancedb packaging + in-memory fakes for the connection
+.streamlit/       the app's theme (lancedb.com, as in the Reverie demos)
 ```
 
 ### Not ported from `geneva-examples`
@@ -114,8 +116,10 @@ behaviour. That chunker does not exist here; chunking is a Function in a view's
 
 Requires Python 3.12 (the worker `python_version` this repo pins) and
 [`uv`](https://docs.astral.sh/uv/). `lancedb` resolves from the LanceDB Gemfury
-index (betas ship there first). The demos cluster needs lancedb 0.42 or later:
-an older client gets `404 Route not found` on every Function and Secret call.
+index (betas ship there first). The demos cluster needs lancedb 0.43.0b8 or
+later: before 0.42 every Function and Secret call gets `404 Route not found`, and
+0.42 fails on `get_function` and `describe_secret` ("SQL result is missing string
+column ..."), so registering a Function or checking a Secret breaks.
 
 ```bash
 uv sync --group dev
@@ -133,6 +137,8 @@ uv sync --group dev --extra search
 which needs the `openai` extra (`uv sync --group dev --extra openai`). No other
 OpenAI step needs anything installed locally. `openai-bulk-report` draws its PDF
 with matplotlib, which the `report` extra adds (the dev group already has it).
+The [Streamlit app](#web-app-streamlit) needs the `app` extra; the dev group
+already has Streamlit, and `make run` adds the extra itself.
 `uv sync` removes what the flags you pass leave out, so pass every extra you use
 in one command (`uv sync --group dev --all-extras` installs them all).
 
@@ -152,7 +158,7 @@ cp config-example.yaml config.yaml   # gitignored
 | `gpu` | `false` | Register model Functions with `@function(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
 | `python_version` | `"3.12"` | Worker Python. Must be explicit: the SDK defaults to the *client's* version |
 | `hf_token` | — | Forwarded only to Functions that ask for it; stored in the catalog as an env var |
-| `register_timeout_min` / `refresh_timeout_min` | 30 / 240 | Job timeouts |
+| `register_timeout_min` / `refresh_timeout_min` | 45 / 240 | How long every step waits for a Function registration (the environment bake) and for a refresh job |
 | `on_binding_conflict` | `clone` | If the server refuses a second Function column: `clone` the table to `<table>__<column>` and bind there, or `fail` |
 
 Every command accepts `--config PATH`, `--db-uri`, `--log-level`, and (model
@@ -182,20 +188,48 @@ The gap analysis lives outside the repo, shared with the FE team:
 `V2_FEATURE_GAPS.md` (written against 0.39.0b8) and the two 0.41 one-pagers
 beside it, `FEV2_041_FINDINGS.pdf` and `FEV2_041_VIDEO_UNLOCK.pdf`.
 
-## Interactive runner (TUI)
+## Web app (Streamlit)
 
 ```bash
-uv run tui
+make run          # or: uv run app — then open http://localhost:8501
 ```
 
-Left nav: **Tables** (prefixed tables, plus `fineweb_edu (shared)` where the
-cluster has it; rows, schema with computed/Function columns marked `ƒ`, version
-count; the filter box is a SQL `where`, e.g. `embedding IS NULL` to find
-unfilled rows), **Jobs**
-(`list_jobs`, newest first; select for spec/result/failure/events; `f` follows,
-`x` cancels), **Functions** (catalog versions, drop), **Tools** (Stats, Cleanup,
-Delete Table — prefixed tables only) and **Examples** (spec-driven forms that run
-the same console scripts). Keys: `r` run, `t`/`j`/`u` refresh a pane, `q` quit.
+**LanceDB Functions**: every example's steps as forms, plus viewers for the
+tables, jobs and Functions they make. It is themed like lancedb.com (the theme
+the Reverie demos use) in a dark and a light mode. It follows the system; the
+⋮ menu switches between System, Light and Dark.
+Run it from the repository root: Streamlit reads the theme from
+`.streamlit/config.toml` in the current directory. Arguments go to
+`streamlit run`: `uv run app --server.port 8502`, or
+`make run ARGS="--server.port 8502"`.
+
+- **Overview**: the target (database, region, prefix, namespace, GPU default)
+  and a card per example with its step chain and which of its tables exist.
+- **Text · Media**: a page per example (FineWeb-Edu, Product search, OpenAI;
+  Images, PDFs, Audio, Video; the Debugging demos stay CLI only). Each
+  shows the pipeline's status (rows, and how much of each computed column is filled), a tab per step
+  with a form generated from the same `Param` spec as the CLI, and the example's
+  tables. **Run** launches the step's console script with the sidebar's
+  settings, shows the exact `uv run …` line, and streams its output.
+- **Browse**: **Tables** (a SQL `where` filter, schema with `ƒ` on computed
+  columns, row detail with images, audio and the 5 nearest neighbours by a
+  vector column, an image gallery), **Jobs** (the newest 100 to 1,000 jobs,
+  filtered by status and table, example tables only by default; follow, cancel),
+  **Functions** (catalog versions; for each, a metadata table, its signature,
+  and the source this repo ships for it, highlighted and marked as matching the
+  version's source digest or not, since the catalog keeps only the digest; drop)
+  and **Runs** (every command the app has started, with its full output to
+  download).
+- **Tools**: **Stats** (every example table's rows, versions and how full its
+  computed columns are; select one for fill progress per column, its schema,
+  vector norms and sample rows; the `uv run stats` report is in an expander),
+  **Cleanup** (dry run first, then confirm) and **Delete table** (type the name;
+  refuses `fineweb_edu` and anything without the prefix).
+
+The sidebar holds the target: the config path, a `db_uri` override and the log
+level; **Reconnect** drops the cached reads. Runs belong to the server process,
+so they keep going when you change page. **Stop** ends the local command, not a
+job it already started on the cluster: cancel that under Jobs.
 
 ## Runbooks
 
@@ -261,9 +295,9 @@ output column.
 ### Video clips (1 → N chunking)
 
 ```bash
-uv run ingest-videos --video-dir ./data/videos   # video_id + video (binary), one fragment per file
+uv run ingest-videos --video-dir ./data/videos   # video_id + video (a Blob V2 column), one fragment per file
 uv run chunk-videos                              # Function in the view's FROM position → one row per clip
-uv run frame-embed                               # the shared OpenCLIP Function, bound to the clips table
+uv run frame-embed                               # a video_frames view whose SELECT calls the shared OpenCLIP Function
 ```
 
 Not yet run against the cluster — see
@@ -271,6 +305,8 @@ Not yet run against the cluster — see
 for what still needs confirming.
 
 ### Debugging
+
+Not in the Streamlit app; run these from the CLI.
 
 ```bash
 uv run demo-errors                           # Function raises on value % 7 == 0 → job FAILS by design; prints failure, events, open_job round trip
@@ -308,16 +344,20 @@ way, so fix the cause and run it again.
 Then the feature steps: `openai-moderate` and `openai-rate` after
 `fineweb-sample`, `openai-embed` and `openai-classify` after `ingest-products`.
 Each copies at most `--rows` rows (default 200) of that table into its own
-`openai_*` table on the first run, `--input-column` included, and binds there,
+`openai_*` table on the first run and binds there,
 so a refresh can never send more than that copy. A later `--rows` applies only
 when the copy is made; `--reset` copies again, replacing the copy's OpenAI
 columns. **Rows sent to these Functions leave the cluster**, and results are not
 deterministic: each binding records its model ID, and paid steps log an
 estimate before they send anything.
 
-A new Function version cannot be bound onto a copy's existing columns. After a
-source change or a pin bump (such as the openai SDK pin), a re-run stops with
-`StaleFunctionBinding` and asks you to re-run with `--reset`.
+A new Function version cannot be bound onto a copy's existing columns, and a
+binding's settings (`--model`, `--max-concurrency`) are fixed when its column is
+declared. After a source change, a pin bump (such as the openai SDK pin) or a
+changed setting, a re-run stops with `StaleFunctionBinding` and asks you to
+re-run with `--reset`. Two steps share each copy (`openai-moderate` and
+`openai-rate` on `openai_fineweb`, `openai-embed` and `openai-classify` on
+`openai_products`), so a reset clears the other step's columns too.
 
 ```bash
 uv run openai-moderate      # fineweb_sample -> openai_fineweb: mod_flagged, top category, 13 scores (free)
@@ -569,17 +609,18 @@ refuse `fineweb_edu`.
 |---|---|
 | `@function cannot package functions that capture closure values` (`@udf` before 0.42) | The Function is defined inside another function or references a non-literal global. Make it module-level; move state to `_X = None` + `global` |
 | `Function source references module ... that does not import` | The body calls a helper from this package. Inline it |
-| `... not supported on a table with registered Function bindings` | You tried to add/drop/alter a column after a Function column. Declare SQL first, or `--reset` / new `--table-name` |
+| `... not supported on a table with registered Function bindings` | You tried to add/drop/alter a column after a Function column. Declare SQL first, or drop the table and re-ingest (`--reset` for the OpenAI steps) |
 | `Function input 'x' is computed; computed-on-computed ...` | Function input is a SQL/Function column. Snapshot into a plain table first |
-| `create_function` job times out | First bake of a torch environment can exceed 15 min. Raise `--register-timeout-min`; the bake is cached by package set |
+| `create_function` job times out | The first bake of a torch environment can be slow. Raise `register_timeout_min` in `config.yaml` (default 45); the bake is cached by package set |
 | `JobFailedError` on refresh | A row raised. `uv run jobs describe <id>` shows `failure` and the events; fix the body's NULL/garbage handling |
 | `refresh_column is not supported` | Sync refresh is local-only; the repo always uses `refresh_column_async` |
 | Version mismatch on the worker | `python_version` must equal the cluster's baked minor (3.12 here) |
 | `MissingSecretError: Secret fe_examples/openai_api_key does not exist` | Store it: `OPENAI_API_KEY=sk-... uv run openai-setup` |
 | `OpenAI refused the request: HTTP 401` (or 403, 404, `insufficient_quota`) | The stored key is wrong, lacks the model, or has no quota. Fix the account, then `OPENAI_API_KEY=sk-... uv run openai-setup` |
-| OpenAI step fails with `RateLimitError` | 429 after the SDK's retries; the rows stay NULL. Re-run later, or lower `--max-concurrency` |
-| `OpenAI rejected N rows in a row with no success in between` | A request-level problem (the model, `--dim`, a question set), not bad rows; the job fails and the batch's rows stay NULL. Fix the parameter and re-run |
+| OpenAI step fails with `RateLimitError` | 429 after the SDK's retries; the rows stay NULL. Re-run later (the refresh fills only the NULL rows), or lower `--max-concurrency` with `--reset` |
+| `OpenAI rejected N rows in a row with no success in between` | A request-level problem (the model, `--dim`, a question set), not bad rows; the job fails and the batch's rows stay NULL. Fix the parameter and re-run with `--reset` |
 | `StaleFunctionBinding: … is bound to openai_…@1, but this step built …@2` | The Function changed (source or pin). Re-run the OpenAI step with `--reset` |
+| `StaleFunctionBinding: … is bound with …, but this run asked for …` | A binding's settings (a model, a checkpoint) are fixed when its column is declared. Re-run with the bound settings, or start over as the message says (`--reset` for the OpenAI steps) |
 | `ProbeFailedError: the OpenAI probe did not pass` | See the `status` table in the [OpenAI runbook](#openai-optional). The Secret is stored; fix the cause and re-run `openai-setup` |
 | `404 Route not found` on a Function or Secret call | The client is older than the cluster's API. `uv sync` to lancedb 0.42 or later |
 
@@ -691,7 +732,7 @@ error payload instead of a release:
   sandbox's only writable path (`/tmp` is read-only; see lancedb ENT-3331). Is the
   model re-downloaded per worker
   process? (Watch first-row latency in `jobs tail`.)
-- **Field metadata on remote schemas** — the TUI/`stats` mark computed columns
+- **Field metadata on remote schemas** — the app and `stats` mark computed columns
   from `computed_column.*` field metadata; if the REST schema drops it the ƒ
   markers silently disappear.
 - **`count_rows("\`col\` IS NULL")` on Function columns** and on `list<struct>`.
@@ -703,6 +744,7 @@ error payload instead of a release:
 
 ```bash
 make check        # ruff lint + format check + pytest (90% coverage gate)
+make run          # the Streamlit app (uv run app)
 make typecheck    # ty (preview, informational)
 ```
 

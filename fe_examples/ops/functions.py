@@ -7,8 +7,8 @@
     uv run functions drop fe_examples.text_stats --version fv_1234abcd [-y]
     uv run functions drop fe_examples.text_stats --all-versions [-y]
 
-The two formatters at the top are pure (no Typer at call time) so the TUI's
-Functions pane renders the same text.
+The formatters at the top are pure (no Typer at call time), so the app's
+Functions page reads the same fields the same way.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ _HEADER = (
 )
 
 
-# --- pure formatters (shared with the TUI) ----------------------------------
+# --- pure formatters (shared with the app) ----------------------------------
 
 
 def _get(obj: Any, *path: str, default: Any = None) -> Any:

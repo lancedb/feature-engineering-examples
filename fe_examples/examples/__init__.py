@@ -1,8 +1,8 @@
 """Registry of self-contained example pipelines.
 
 Each example lives in its own subpackage exporting an ``EXAMPLE`` spec. Both the
-generated ``uv run <name>`` CLIs and the Textual TUI read this registry, so adding
-an example here makes it available in both without further wiring.
+generated ``uv run <name>`` CLIs and the Streamlit app read this registry, so
+adding an example here makes it available in both without further wiring.
 
 Importing this module must stay cheap — the example modules declare their specs
 without importing torch/transformers (those load lazily inside Function bodies).

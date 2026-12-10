@@ -2,7 +2,7 @@
 # Run `make` or `make help` to see available targets.
 
 .DEFAULT_GOAL := help
-.PHONY: help install lock lint lint-fix format format-check typecheck \
+.PHONY: help install run lock lint lint-fix format format-check typecheck \
         test check audit precommit hooks clean
 
 help: ## Show this help
@@ -12,6 +12,9 @@ help: ## Show this help
 install: ## Sync the dev environment and install the git pre-commit hook
 	uv sync --group dev
 	uv run pre-commit install
+
+run: ## Start the Streamlit app (http://localhost:8501); ARGS="--server.port 8502" for streamlit options
+	uv run --extra app app $(ARGS)
 
 lock: ## Refresh uv.lock
 	uv lock

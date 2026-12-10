@@ -100,14 +100,26 @@ def build_clip_udf(
     *,
     gpu: bool | None = None,
     dim: int = 0,
+    model_name: str = "",
+    pretrained: str = "",
 ):
     """Package :class:`clip_image_embedding` for registration.
 
     ``dim`` changes the output schema, so it is inlined at packaging time and
-    produces a new content-addressed version. The checkpoint does *not*: pass
-    ``model_name``/``pretrained`` to :func:`clip_initialization` and give the
-    result to the binding, so one Function version serves every checkpoint.
+    produces a new content-addressed version. For a binding the checkpoint
+    does *not*: pass ``model_name``/``pretrained`` to
+    :func:`clip_initialization` and give the result to the binding, so one
+    Function version serves every checkpoint. A call in a view's SELECT passes
+    no initialization values, so there ``model_name``/``pretrained`` here bake
+    the checkpoint into the version's defaults instead.
     """
+    overrides: dict[str, object] = {}
+    if dim:
+        overrides["DIM"] = int(dim)
+    if model_name:
+        overrides["CLIP_MODEL"] = model_name
+    if pretrained:
+        overrides["CLIP_PRETRAINED"] = pretrained
     return package_udf(
         clip_image_embedding,
         cfg=cfg,
@@ -116,7 +128,7 @@ def build_clip_udf(
         output_schema=vector("embedding", int(dim) or DIM),
         pip=clip_pip(),
         gpu=gpu,
-        globals_override={"DIM": int(dim)} if dim else {},
+        globals_override=overrides,
     )
 
 

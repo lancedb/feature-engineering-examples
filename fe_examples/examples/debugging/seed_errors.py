@@ -20,7 +20,6 @@ failure.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 
 import pyarrow as pa
 
@@ -33,6 +32,7 @@ from fe_examples.examples.debugging.faulty import build_faulty_udf
 
 logger = logging.getLogger(__name__)
 
+TABLE = "debug_demo"
 OUTPUT_COLUMN = "score"
 
 
@@ -99,24 +99,14 @@ def inspect_failure(conn, table, job, *, table_name: str) -> None:
     logger.info("next: `uv run jobs describe %s` shows the same record", jid)
 
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "debug_demo",
-    rows: int = 40,
-    fail_every: int = 7,
-    register_timeout_min: int = 15,
-    refresh_timeout_min: int = 45,
-    poll_s: float = 5.0,
-    overwrite: bool = True,
-) -> None:
-    """Seed ``table_name``, refresh the faulty ``score`` column, and report the outcome."""
+def run(cfg: Config, *, rows: int = 40, fail_every: int = 7) -> None:
+    """Re-seed the demo table, refresh the faulty ``score`` column, and report the outcome."""
     from lancedb import col
     from lancedb.exceptions import JobFailedError
 
     conn = connect(cfg)
-    target = cfg.table(table_name)
-    table = write_table(conn, target, [seed_batch(rows)], overwrite=overwrite)
+    target = cfg.table(TABLE)
+    table = write_table(conn, target, [seed_batch(rows)])
     table.checkout_latest()
     failing = expected_failures(rows, fail_every)
     logger.info(
@@ -132,7 +122,7 @@ def run(
     fn = ensure_function(
         conn,
         build_faulty_udf(cfg, fail_every=fail_every),
-        timeout=timedelta(minutes=register_timeout_min),
+        timeout=cfg.register_timeout,
         namespace_path=cfg.namespace_path,
     )
     if OUTPUT_COLUMN in set(table.schema.names):
@@ -150,8 +140,7 @@ def run(
     try:
         result = jobs.wait_for_job(
             job,
-            timeout=timedelta(minutes=refresh_timeout_min),
-            poll_s=poll_s,
+            timeout=cfg.refresh_timeout,
             label=f"refresh {OUTPUT_COLUMN}",
         )
     except JobFailedError as exc:

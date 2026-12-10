@@ -31,37 +31,48 @@ from fe_examples.examples.openai_api import (
     rate,
     setup,
 )
+from fe_examples.examples.openai_api.common import (
+    FINEWEB_SOURCE,
+    FINEWEB_TABLE,
+    PRODUCTS_SOURCE,
+    PRODUCTS_TABLE,
+)
 
 _HELP = COMMON_HELP | {
-    "table_name": "The openai_* copy the Function binds to (before the table_prefix).",
-    "source_table": "Shared table copied into table_name on the first run.",
     "models": "Comma-separated model IDs the probe checks the key can list.",
     "rows": "At most this many rows are copied, so at most this many are sent to OpenAI.",
-    "reset": "Copy source_table again, replacing table_name and its OpenAI columns.",
-    "model": "OpenAI model ID for this binding (blank = the Function's default).",
-    "max_concurrency": "Requests in flight per Function instance (0 = 4).",
+    "reset": (
+        "Copy the source table again, replacing the openai_* copy and every OpenAI "
+        "column on it, including those of the other step that shares it."
+    ),
+    "model": (
+        "OpenAI model ID for this binding (blank = the Function's default). Fixed "
+        "once the column exists: another one needs --reset."
+    ),
+    "max_concurrency": (
+        "Requests in flight per Function instance (0 = 4). Fixed once the column "
+        "exists: another value needs --reset."
+    ),
     "dim": "Embedding width sent as `dimensions` (0 = 1536). A new width is a new Function version.",
     "query_text": (
         "Query for the similarity demo, embedded on this machine (needs the "
-        "[openai] extra and OPENAI_API_KEY). Blank = row 0's own vector."
+        "[openai] extra and OPENAI_API_KEY). Blank = the first embedded row's own vector."
     ),
-    "hf_dataset": "Hugging Face dataset streamed into the table.",
-    "hf_subset": "Dataset subset (config name).",
-    "min_tokens": "Keep documents with at least this many tokens (the dataset's own count).",
-    "max_tokens": "Keep documents with at most this many tokens (the dataset's own count).",
-    "batch_size": "Rows per record batch written to the table.",
-    "report_dir": "Directory for run files and PDF reports (gitignored).",
     "instances": (
         "Workers to share the OpenAI rate limit between (0 = the most recent "
-        "refresh jobs' worker count, else 5). One executor process per worker."
+        "refresh jobs' worker count, else 5). One executor process per worker. "
+        "It sets each one's share, not how many the server launches: if it "
+        "launches more, together they can exceed the limit and meet 429s."
     ),
     "tpm": (
         "Account tokens per minute for text-embedding-3-small (0 = learn it from "
         "OpenAI's headers; set it to use less than the account allows)."
     ),
     "rpm": "Account requests per minute (0 = learn it from OpenAI's headers).",
-    "run_json": "Run file to render (blank = the newest in report_dir).",
-    "out_pdf": "PDF to write (blank = the run file's path with .pdf).",
+    "run_json": (
+        "Run file to render (blank = the newest in reports/openai_bulk). The PDF "
+        "is written beside it."
+    ),
 }
 
 _FINEWEB = "run fineweb-sample and openai-setup first"
@@ -81,6 +92,7 @@ SETUP = Step(
     ),
     run=setup.run,
     requires="OPENAI_API_KEY in your shell the first time",
+    tables=(setup.TABLE,),
     params=params_from_signature(setup.run, help=_HELP),
 )
 
@@ -95,6 +107,7 @@ MODERATE = Step(
     ),
     run=moderate.run,
     requires=_FINEWEB,
+    tables=(FINEWEB_SOURCE, FINEWEB_TABLE),
     params=params_from_signature(moderate.run, help=_HELP, bounds={"rows": (1, None)}),
 )
 
@@ -110,6 +123,7 @@ RATE = Step(
     ),
     run=rate.run,
     requires=_FINEWEB,
+    tables=(FINEWEB_SOURCE, FINEWEB_TABLE),
     params=params_from_signature(
         rate.run, help=_HELP, bounds={"rows": (1, None), "max_concurrency": (0, None)}
     ),
@@ -126,6 +140,7 @@ EMBED = Step(
     ),
     run=embed.run,
     requires=_PRODUCTS,
+    tables=(PRODUCTS_SOURCE, PRODUCTS_TABLE),
     params=params_from_signature(
         embed.run, help=_HELP, bounds={"rows": (1, None), "dim": (0, None)}
     ),
@@ -143,23 +158,13 @@ CLASSIFY = Step(
     ),
     run=classify.run,
     requires=_PRODUCTS,
+    tables=(PRODUCTS_SOURCE, PRODUCTS_TABLE),
     params=params_from_signature(
         classify.run,
         help=_HELP,
         bounds={"rows": (1, None), "max_concurrency": (0, None)},
     ),
 )
-
-_BULK_INGEST_HELP = _HELP | {
-    "table_name": "Plain table the documents are written to (replaced on every run).",
-}
-_BULK_EMBED_HELP = _HELP | {
-    "source_table": "What openai-bulk-ingest wrote; copied into table_name on every run.",
-    "table_name": (
-        "Replaced on every run with a fresh copy of source_table, then bound "
-        "(automatic refresh off) and refreshed."
-    ),
-}
 
 BULK_INGEST = Step(
     key="openai-bulk-ingest",
@@ -172,10 +177,11 @@ BULK_INGEST = Step(
         "every openai-bulk-embed run works on its own fresh copy."
     ),
     run=bulk.ingest_run,
+    tables=(bulk.TABLE,),
     params=params_from_signature(
         bulk.ingest_run,
-        help=_BULK_INGEST_HELP,
-        bounds={"rows": (1, bulk.MAX_ROWS), "batch_size": (1, None)},
+        help=_HELP,
+        bounds={"rows": (1, bulk.MAX_ROWS)},
     ),
 )
 
@@ -190,14 +196,15 @@ BULK_EMBED = Step(
         "per-batch diagnostics. Sizes the refresh to the cluster (rows per call, "
         "one executor process per worker) and shares the account's OpenAI rate "
         "limit between the instances, packing each request up to 2048 inputs and "
-        "300k tokens. Writes a run file with the job's scheduling timeline, "
+        "300k tokens, or the instance's share of the limit if that is less. Writes a run file with the job's scheduling timeline, "
         "every split and every batch. Paid: about $0.14 for 10,000 rows."
     ),
     run=bulk.embed_run,
     requires="run openai-setup and openai-bulk-ingest first",
+    tables=(bulk.TABLE, bulk.EMBED_TABLE),
     params=params_from_signature(
         bulk.embed_run,
-        help=_BULK_EMBED_HELP,
+        help=_HELP,
         bounds={
             "dim": (0, None),
             "instances": (0, None),

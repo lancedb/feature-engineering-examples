@@ -103,8 +103,8 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
                     for i in range(3)
                 ],
             ),
-            # The clips table frame-embed binds to. chunk-videos writes a
-            # *different* view name (see STEP_ARGS) so it still issues the DDL.
+            # The clips view frame-embed reads (chunk-videos drops it first in
+            # its own test, so that it still issues the DDL).
             f"{PREFIX}video_clips": FakeTable(
                 f"{PREFIX}video_clips",
                 [
@@ -170,25 +170,56 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
 
 STEP_ARGS: dict[str, list[str]] = {
-    "fineweb-sample": ["--rows", "4", "--batch-size", "2"],
+    "fineweb-sample": ["--rows", "4"],
     "ingest-pdfs": ["--pdf-dir", "./no-such-dir"],  # → synthetic PDFs
     "export-audio": ["--out-dir", "./audio_out"],
     "demo-errors": ["--fail-every", "0"],
     "fineweb-embed": ["--no-search-demo"],
     "embed": ["--no-search-demo"],
     "embed-products": ["--no-search-demo"],
-    # A fresh view name, so the 1 -> N DDL actually runs against the fake.
-    "chunk-videos": ["--clips-table", "video_clips_fresh"],
 }
 
 
 @pytest.mark.parametrize("key", [step.key for _, step in iter_steps()])
 def test_step_runs_against_fakes(world: FakeConn, key: str) -> None:
+    if key in ("snapshot-audio", "export-audio"):
+        # As after synthesize-audio.
+        world.tables[f"{PREFIX}audio"].rows = [
+            {"id": "p0", "text": "hi", "audio": [0.0, 0.5]}
+        ]
+        world.tables[f"{PREFIX}audio"]._schema = None
+    if key == "chunk-videos":
+        # The world holds the clips table frame-embed reads; without it the
+        # 1 -> N DDL actually runs against the fake.
+        world.tables.pop(f"{PREFIX}video_clips")
     command = getattr(cli, key.replace("-", "_"))
     result = CliRunner().invoke(
         command, ["--log-level", "WARNING", *STEP_ARGS.get(key, [])]
     )
     assert result.exit_code == 0, f"{key}: {result.output}\n{result.exception!r}"
+
+
+def test_text_stats_after_embed_goes_ahead_without_the_sql_columns(
+    world: FakeConn, caplog
+) -> None:
+    runner = CliRunner()
+    for key, args in (
+        ("fineweb-sample", ["--rows", "4"]),
+        ("fineweb-embed", ["--no-search-demo"]),
+        ("fineweb-text-stats", []),
+    ):
+        res = runner.invoke(
+            getattr(cli, key.replace("-", "_")), ["--log-level", "WARNING", *args]
+        )
+        assert res.exit_code == 0, f"{key}: {res.output}\n{res.exception!r}"
+    assert "can no longer be added" in caplog.text
+    table = world.tables[f"{PREFIX}fineweb_sample"]
+    assert table.computed_declared == []
+    # The server refuses a second Function column: the stats land in a clone,
+    # whose sample query asks only for the columns it has.
+    clone = world.tables[f"{PREFIX}fineweb_sample__word_count"]
+    assert "type_token_ratio" in clone.schema.names
+    assert "char_count" not in clone.schema.names
 
 
 def test_fineweb_chain_declares_sql_before_function(world: FakeConn) -> None:
@@ -236,7 +267,37 @@ def test_transcribe_snapshots_when_missing(world: FakeConn) -> None:
     assert "transcript" in world.tables[f"{PREFIX}audio_wav"].schema.names
 
 
+def test_export_reads_the_prompts_table_not_the_copy(
+    world: FakeConn, tmp_path: Path
+) -> None:
+    # The WAV copy (p0, p1) is older than the prompts table.
+    world.tables[f"{PREFIX}audio"].rows = [
+        {"id": "only", "text": "hi", "audio": [0.0, 0.5, -0.5]}
+    ]
+    world.tables[f"{PREFIX}audio"]._schema = None
+    res = CliRunner().invoke(
+        cli.export_audio, ["--log-level", "WARNING", "--out-dir", str(tmp_path)]
+    )
+    assert res.exit_code == 0, res.output
+    assert [p.name for p in tmp_path.glob("*.wav")] == ["only.wav"]
+
+
+def test_transcribe_warns_when_the_copy_is_stale(world: FakeConn, caplog) -> None:
+    world.tables[f"{PREFIX}audio"].rows = [
+        {"id": f"p{i}", "text": "hi", "audio": [0.1]} for i in range(3)
+    ]
+    world.tables[f"{PREFIX}audio"]._schema = None
+    res = CliRunner().invoke(cli.transcribe_audio, ["--log-level", "WARNING"])
+    assert res.exit_code == 0, res.output
+    assert "holds 2 waveforms but fe_examples_audio now has 3" in caplog.text
+    assert "run snapshot-audio" in caplog.text
+
+
 def test_export_writes_wav_files(world: FakeConn, tmp_path: Path) -> None:
+    world.tables[f"{PREFIX}audio"].rows = [
+        {"id": f"p{i}", "text": "hi", "audio": [0.0, 0.1, -0.1]} for i in range(2)
+    ]
+    world.tables[f"{PREFIX}audio"]._schema = None
     res = CliRunner().invoke(
         cli.export_audio, ["--log-level", "WARNING", "--out-dir", str(tmp_path / "wav")]
     )
@@ -259,10 +320,15 @@ def test_demo_errors_reports_the_failed_job(world: FakeConn) -> None:
         events_rows=[{"state": "failed", "emitted_by": "w1"}],
     )
     world.jobs["job-bad"] = failing
-    world.tables[f"{PREFIX}debug_demo"] = FakeTable(
-        f"{PREFIX}debug_demo",
-        [{"id": i, "value": i} for i in range(8)],
-        refresh_job=failing,
-    )
-    res = CliRunner().invoke(cli.demo_errors, ["--log-level", "INFO", "--no-overwrite"])
+    create = world.create_table
+
+    def create_failing(name, data=None, **kwargs):
+        # demo-errors re-seeds its table; the new one's refresh fails.
+        table = create(name, data, **kwargs)
+        if name == f"{PREFIX}debug_demo":
+            table._refresh_job = failing
+        return table
+
+    world.create_table = create_failing
+    res = CliRunner().invoke(cli.demo_errors, ["--log-level", "INFO"])
     assert res.exit_code == 0, f"{res.output}\n{res.exception!r}"

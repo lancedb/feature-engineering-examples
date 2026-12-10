@@ -181,6 +181,41 @@ def test_video_example_is_registered_with_its_three_steps() -> None:
     assert video_example.CHUNK.gpu is False
 
 
+def test_frame_embed_makes_a_view_with_clip_in_its_select(monkeypatch, cfg) -> None:
+    """A materialized view refuses Function columns, so CLIP goes in a view's SELECT."""
+    from fe_examples.examples.video import frame_embed
+    from tests._fakes import FakeConn, FakeTable
+
+    clips = FakeTable("fe_examples_video_clips", [{"video_id": "v0", "frame": b"x"}])
+    conn = FakeConn({"fe_examples_video_clips": clips})
+    monkeypatch.setattr(frame_embed, "connect", lambda _cfg: conn)
+    frame_embed.run(cfg)
+    assert clips.added_columns == []  # nothing bound on the clips view
+    [sql] = conn.queries
+    assert sql.startswith(
+        "CREATE MATERIALIZED VIEW fe_examples_video_frames AS SELECT "
+    )
+    assert (
+        "clip_image_embedding(frame) AS frame_embedding FROM fe_examples_video_clips"
+        in sql
+    )
+    assert "clip_bytes" not in sql
+    assert conn.drained == conn.queries
+    assert video_example.FRAME_EMBED.tables == ("video_clips", "video_frames")
+
+
+def test_a_checkpoint_for_a_sql_call_is_baked_into_its_own_version(cfg) -> None:
+    from fe_examples.examples._shared.clip import build_clip_udf
+
+    def digest(**kw):
+        return build_clip_udf(cfg, **kw).registration_request.artifact.digest
+
+    default = digest()
+    assert digest(model_name="ViT-L-14") != default
+    assert digest(pretrained="openai") != default
+    assert digest() == default  # the images example's version is unchanged
+
+
 def test_video_schema_stores_the_video_as_a_blob() -> None:
     from lancedb.schema import is_blob_v2_field
 
@@ -211,3 +246,27 @@ def test_video_batches_inline_each_file_as_a_blob(tmp_path) -> None:
     assert all(v["uri"] is None and v["position"] is None for v in stored)
     # frag_size splits files across batches, one fragment each by default.
     assert [b.num_rows for b in video_batches(paths, frag_size=1)] == [1, 1]
+
+
+def test_video_batches_read_each_file_only_when_its_batch_is_due(tmp_path) -> None:
+    from fe_examples.examples.video.ingest import video_batches
+
+    for stem in ("a", "b"):
+        (tmp_path / f"{stem}.mp4").write_bytes(b"x")
+    paths = sorted(tmp_path.glob("*.mp4"))
+    batches = video_batches(paths)
+    assert next(batches).column("video_id").to_pylist() == ["a"]
+    (tmp_path / "b.mp4").write_bytes(b"read late")  # not read yet
+    stored = next(batches).column("video").storage.to_pylist()
+    assert stored[0]["data"] == b"read late"
+
+
+def test_list_videos_skips_hidden_files_and_ids_stay_unique(tmp_path) -> None:
+    from fe_examples.examples.video.ingest import list_videos, video_ids
+
+    for name in ("clip.mp4", "clip.mov", "._clip.mp4", "notes.txt"):
+        (tmp_path / name).write_bytes(b"x")
+    (tmp_path / "dir.mp4").mkdir()
+    paths = list_videos(str(tmp_path))
+    assert [p.name for p in paths] == ["clip.mov", "clip.mp4"]
+    assert video_ids(paths) == ["clip", "clip-1"]

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import timedelta
 from typing import Any
 
 import pyarrow as pa
@@ -41,6 +40,8 @@ from fe_examples.examples.openai_api.probe import (
 )
 
 logger = logging.getLogger(__name__)
+
+TABLE = "openai_probe"  # re-created on every run
 
 
 class ProbeFailedError(RuntimeError):
@@ -131,19 +132,11 @@ def report(row: dict) -> bool:
     return False
 
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "openai_probe",
-    models: str = PROBE_MODELS,
-    register_timeout_min: int = 15,
-    refresh_timeout_min: int = 15,
-    poll_s: float = 5.0,
-) -> None:
+def run(cfg: Config, *, models: str = PROBE_MODELS) -> None:
     """Store the key, re-create the probe table, and refresh the probe on it."""
     conn = connect(cfg)
     binding = store_key(conn, cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
     # Re-created every run, so the probe always computes a fresh row.
     write_table(conn, target, [probe_batch(models)], overwrite=True)
     out = add_function_column(
@@ -154,9 +147,6 @@ def run(
         inputs={"models": "models"},
         output={f: f for f in PROBE_FIELDS},
         secrets=[binding],
-        register_timeout=timedelta(minutes=register_timeout_min),
-        refresh_timeout=timedelta(minutes=refresh_timeout_min),
-        poll_s=poll_s,
     )
     logger.info("done: %s", out.summary())
     table = conn.open_table(out.table_name)
@@ -164,7 +154,7 @@ def run(
     rows = table.search().select(["models", *PROBE_FIELDS]).limit(1).to_list()
     row = rows[0] if rows else {}
     if not report(row):
-        # Exit non-zero, so a script or the TUI does not go on to a paid step.
+        # Exit non-zero, so a script or the app does not go on to a paid step.
         raise ProbeFailedError(
             f"the OpenAI probe did not pass: {row.get('status')}. The Secret is "
             "stored; fix the cause above and run openai-setup again."

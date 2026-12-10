@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 
+import pytest
+
 from fe_examples.core.functions import describe_udf
 from fe_examples.core.package_specs import pdf_pip
 from fe_examples.core.utils.pdfs import PDF_SCHEMA, rows_to_batches
@@ -101,6 +103,14 @@ def test_pdf_chunks_overrides_inlined_then_restored(cfg) -> None:
     assert d.registration_request.artifact.digest != plain
 
 
+@pytest.mark.parametrize(
+    ("size", "overlap"), [(150, 0), (300, 300), (0, 2048), (100, 200)]
+)
+def test_pdf_chunks_refuses_an_overlap_not_under_the_size(cfg, size, overlap) -> None:
+    with pytest.raises(ValueError, match="lower --chunk-overlap"):
+        document.build_pdf_chunks_udf(cfg, chunk_size=size, chunk_overlap=overlap)
+
+
 def test_pdf_chunks_artifact_runs_standalone(cfg, pdf_bytes) -> None:
     d = document.build_pdf_chunks_udf(cfg, chunk_size=300, chunk_overlap=30)
     rr = d.registration_request
@@ -161,6 +171,6 @@ def test_pdf_example_spec() -> None:
     assert not any(s.gpu for s in ex.steps)
     chunk_params = {p.name: p for p in ex.step("chunk-pdfs").params}
     assert chunk_params["chunk_size"].default == 0
-    assert chunk_params["input_column"].default == "pdf_bytes"
-    assert {p.name for p in ex.step("ingest-pdfs").params} >= {"pdf_dir", "frag_size"}
+    assert set(chunk_params) == {"chunk_size", "chunk_overlap"}
+    assert [p.name for p in ex.step("ingest-pdfs").params] == ["pdf_dir"]
     assert "fused" in ex.description.lower() or "chaining" in ex.description.lower()

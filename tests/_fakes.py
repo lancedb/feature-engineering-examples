@@ -326,6 +326,7 @@ class FakeTable:
         self.wheres: list[str] = []
         self.dropped_columns: list[list[str]] = []
         self.appended: list[Any] = []
+        self.add_retries: list[int | None] = []  # each add's retries=
         self.refresh_options: list[dict[str, Any]] = []
         self.add_options: list[dict[str, Any]] = []
         self._function_fields: dict[str, str] = {}  # column -> function name@version
@@ -459,7 +460,8 @@ class FakeTable:
     def list_versions(self) -> list[dict]:
         return [{"version": v} for v in range(1, self.version + 1)]
 
-    def add(self, data: Any) -> None:
+    def add(self, data: Any, *, retries: int | None = None) -> None:
+        self.add_retries.append(retries)
         self.appended.append(data)
         if isinstance(data, (pa.RecordBatch, pa.Table)):
             self.rows.extend(data.to_pylist())
@@ -494,6 +496,20 @@ def _app_ref(app: Any) -> str:
 # --- connection -------------------------------------------------------------
 
 
+class _FakeReader:
+    """What ``execute_query`` returns: a reader the statement runs behind."""
+
+    def __init__(self, conn: Any, query: str) -> None:
+        self._conn, self._query = conn, query
+
+    def read_all(self) -> pa.Table:
+        if self._conn.sql_read_error is not None:
+            error, self._conn.sql_read_error = self._conn.sql_read_error, None
+            raise error
+        self._conn.drained.append(self._query)
+        return pa.table({})
+
+
 class FakeConn:
     def __init__(
         self,
@@ -521,6 +537,8 @@ class FakeConn:
         self.dropped_functions: list[tuple[str, str]] = []
         self.cancelled: list[str] = []
         self.queries: list[str] = []
+        self.drained: list[str] = []  # queries whose result was read to the end
+        self.sql_read_error: Exception | None = None  # raised while reading
 
     # tables
     def table_names(self, **_: Any) -> list[str]:
@@ -553,7 +571,7 @@ class FakeConn:
         name = _CREATE_VIEW.match(query)
         if name:
             self.tables.setdefault(name.group("name").strip("`"), FakeTable("view"))
-        return None
+        return _FakeReader(self, query)
 
     # secrets
     def create_secret(
@@ -695,7 +713,7 @@ class FakeConn:
         return len(self.functions) != before
 
     # jobs
-    def list_jobs(self) -> list[FakeJobInfo]:
+    def list_jobs(self, **_: Any) -> list[FakeJobInfo]:
         return [
             FakeJobInfo(
                 job_id=j.id() or "-",

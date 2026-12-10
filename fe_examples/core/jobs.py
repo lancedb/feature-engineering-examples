@@ -5,7 +5,7 @@ rows whose fields are properties (``job_id, table, job_type, state,
 created_at_millis``), and ``db.open_job(id)`` returns a ``Job`` handle whose
 fields are methods since lancedb 0.43 (``id(), job_id(), state(), job_type(),
 creation_ms(), spec(), result(), failure(), events()``). The ``jobs`` CLI, the
-refresh helper, and the TUI all read them through the accessors here so every
+refresh helper, and the app all read them through the accessors here so every
 view shows the same fields the same way.
 
 Every accessor goes through :func:`job_field` with a fallback on purpose: a
@@ -374,13 +374,6 @@ def filter_jobs(
             continue
         out.append(j)
     return out
-
-
-def format_job_label(info: object) -> str:
-    """Compact TUI leaf: ``running   function_refresh  3m  fe_examples_images``."""
-    return (
-        f"{job_status(info):<9} {job_type(info):<17} {age(info):>4}  {job_table(info)}"
-    )
 
 
 def format_job_row(info: object) -> str:

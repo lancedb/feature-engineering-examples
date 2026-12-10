@@ -11,13 +11,9 @@ from fe_examples.core.spec import COMMON_HELP, Example, Step, params_from_signat
 from fe_examples.examples.fineweb import embed, sample, sql_features, text_stats
 
 _HELP = COMMON_HELP | {
-    "rows": "Rows to sample from FineWeb-Edu.",
-    "hf_dataset": "Hugging Face dataset to stream the sample from.",
-    "hf_subset": "Subset (config) of the dataset.",
-    "min_tokens": "Skip documents shorter than this many tokens.",
-    "max_tokens": "Skip documents longer than this many tokens.",
-    "batch_size": "Rows per write batch.",
-    "dim": "Embedding width of the model (0 = the MiniLM default, 384).",
+    "rows": "Rows to sample from FineWeb-Edu (documents of 200-2,000 tokens).",
+    "model_id": "Sentence-transformers model the Function loads (blank = all-MiniLM-L6-v2).",
+    "dim": "The model's embedding width (0 = 384, MiniLM's). Set it with a model of another width: the Function refuses a mismatch.",
 }
 
 SAMPLE = Step(
@@ -25,15 +21,12 @@ SAMPLE = Step(
     title="Sample fineweb-edu",
     description=(
         "Stream a bounded sample of FineWeb-Edu (`HuggingFaceFW/fineweb-edu`, "
-        "subset `sample-10BT`) from Hugging Face into a prefixed table (default "
-        "`fe_examples_fineweb_sample`). Every later step works on that table."
+        "subset `sample-10BT`) from Hugging Face into `fineweb_sample`, replacing "
+        "it. Every later step works on that table."
     ),
     run=sample.run,
-    params=params_from_signature(
-        sample.run,
-        help=_HELP,
-        bounds={"rows": (1, None), "min_tokens": (0, None), "batch_size": (1, None)},
-    ),
+    tables=(sample.TABLE,),
+    params=params_from_signature(sample.run, help=_HELP, bounds={"rows": (1, None)}),
 )
 
 SQL_FEATURES = Step(
@@ -46,6 +39,7 @@ SQL_FEATURES = Step(
     ),
     run=sql_features.run,
     requires="run fineweb-sample first",
+    tables=(sample.TABLE,),
     params=params_from_signature(sql_features.run, help=_HELP),
 )
 
@@ -56,10 +50,11 @@ TEXT_STATS = Step(
         "Register a pure-Python Function returning a struct "
         "(`word_count`, `sentence_count`, `avg_word_len`, `type_token_ratio`) "
         "and expand it into sibling columns. Declares the SQL columns first if "
-        "they are missing."
+        "they are missing and can still go first (no Function column yet)."
     ),
     run=text_stats.run,
     requires="run fineweb-sample first",
+    tables=(sample.TABLE,),
     params=params_from_signature(text_stats.run, help=_HELP),
 )
 
@@ -75,7 +70,8 @@ EMBED = Step(
     run=embed.run,
     gpu=True,
     requires="run fineweb-sample first",
-    params=params_from_signature(embed.run, help=_HELP),
+    tables=(sample.TABLE,),
+    params=params_from_signature(embed.run, help=_HELP, bounds={"dim": (0, None)}),
 )
 
 EXAMPLE = Example(

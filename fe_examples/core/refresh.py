@@ -35,6 +35,7 @@ from fe_examples.core.functions import ensure_function
 from fe_examples.core.tables import (
     base_columns,
     bound_function,
+    bound_initialization,
     computed_columns,
     snapshot_table,
     table_exists,
@@ -167,7 +168,7 @@ def add_computed_columns(
             raise FunctionBindingConflict(
                 f"{table_name} already has a Function column, so SQL computed columns "
                 f"{sorted(missing)} cannot be added now. Declare SQL columns before the "
-                "Function column, or use a fresh --table-name."
+                "Function column: drop the table and re-ingest."
             )
         logger.info("declaring computed columns on %s: %s", table_name, missing)
         try:
@@ -230,9 +231,13 @@ class StaleFunctionBinding(RuntimeError):
     """The column exists but is bound to a different Function version."""
 
 
-_DEFAULT_REMEDY = (
-    "Use a new --output-column, a fresh --table-name, or drop the table and re-ingest."
-)
+_DEFAULT_REMEDY = "Drop the table and re-ingest, then run this step again."
+
+
+def _describe_settings(values: dict[str, Any]) -> str:
+    if not values:
+        return "the defaults"
+    return ", ".join(f"{k}={v!r}" for k, v in sorted(values.items()))
 
 
 def _check_binding_is_current(
@@ -241,6 +246,7 @@ def _check_binding_is_current(
     fn: Any,
     table_name: str,
     remedy: str = _DEFAULT_REMEDY,
+    initialization: dict[str, Any] | None = None,
 ) -> None:
     """Refuse to refresh a column bound to a Function version we did not build.
 
@@ -250,18 +256,32 @@ def _check_binding_is_current(
     the column stays bound to the old one. Refreshing then silently re-runs the
     old body — the change appears to have no effect, with only an INFO line to
     explain it. That is worse than failing, so this fails.
+
+    The same goes for the binding's initialization values (a model, a
+    checkpoint): they are fixed when the column is declared, not part of the
+    Function version, so a run that asks for others would refresh with the old
+    ones and report the new ones.
     """
     current = f"{fn.name}@{fn.version}"
+    wanted = {k: v for k, v in (initialization or {}).items() if v not in (None, "")}
     for column in columns:
         bound = bound_function(table.schema, column)
-        if bound is None or bound == current:
-            continue
-        raise StaleFunctionBinding(
-            f"{table_name}.{column} is bound to {bound}, but this step built "
-            f"{current}. A Function column cannot be rebound and cannot be "
-            f"dropped, so the refresh would re-run {bound} and your change "
-            f"would appear to do nothing. {remedy}"
-        )
+        if bound is not None and bound != current:
+            raise StaleFunctionBinding(
+                f"{table_name}.{column} is bound to {bound}, but this step built "
+                f"{current}. A Function column cannot be rebound and cannot be "
+                f"dropped, so the refresh would re-run {bound} and your change "
+                f"would appear to do nothing. {remedy}"
+            )
+        settings = bound_initialization(table.schema, column)
+        if settings is not None and settings != wanted:
+            raise StaleFunctionBinding(
+                f"{table_name}.{column} is bound with {_describe_settings(settings)}, "
+                f"but this run asked for {_describe_settings(wanted)}. A binding's "
+                "settings are fixed when its column is declared, so the refresh "
+                "would use the bound ones. Run with the bound settings for an "
+                f"incremental refresh, or start over: {remedy}"
+            )
 
 
 def add_function_column(
@@ -343,14 +363,20 @@ def add_function_column(
     declared = False
     if all(c in existing for c in columns):
         _check_binding_is_current(
-            table, columns, fn, table_name, stale_remedy or _DEFAULT_REMEDY
+            table,
+            columns,
+            fn,
+            table_name,
+            stale_remedy or _DEFAULT_REMEDY,
+            initialization,
         )
         logger.info(
             "columns %s exist on %s; incremental refresh only", columns, table_name
         )
     elif any(c in existing for c in columns):
         raise RuntimeError(
-            f"{table_name} has some but not all of {columns}; pick new output names"
+            f"{table_name} has some but not all of {columns}, so this step cannot "
+            "bind them; drop the table and re-ingest"
         )
     else:
         logger.info(
@@ -368,7 +394,7 @@ def add_function_column(
             if policy != "clone":
                 raise FunctionBindingConflict(
                     f"{table_name} already has a Function column and refused another: {exc}. "
-                    "Set on_binding_conflict: clone, or use a fresh --table-name."
+                    "Set on_binding_conflict: clone, or drop the table and re-ingest."
                 ) from exc
             clone = f"{table_name}__{columns[0]}"
             if table_exists(conn, clone) and set(columns) <= set(
@@ -379,10 +405,12 @@ def add_function_column(
                 # ones, for the OpenAI steps); refresh the clone incrementally.
                 logger.warning(
                     "%s refused a second Function binding (%s); refreshing the "
-                    "existing clone %s (new rows in %s need a fresh clone)",
+                    "existing clone %s (it holds the rows %s had when it was "
+                    "cloned; re-ingesting %s drops it)",
                     table_name,
                     exc,
                     clone,
+                    table_name,
                     table_name,
                 )
             else:

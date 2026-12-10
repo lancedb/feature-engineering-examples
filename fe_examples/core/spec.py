@@ -5,7 +5,7 @@ It owns an ordered list of :class:`Step`s (ingest, then feature stages), and eac
 step declares its tunable :class:`Param`s and a ``run(cfg, **params)`` callable.
 
 This spec is the **single source of truth**: both the generated ``uv run <name>``
-CLIs (:func:`build_command`) and the Textual TUI render from it, so a step's
+CLIs (:func:`build_command`) and the Streamlit app's forms render from it, so a step's
 description and parameters are defined exactly once.
 
 Keep this module import-cheap. The ``run`` callables and Function builders nest
@@ -29,7 +29,7 @@ from fe_examples.core.config import Config, load_config
 
 @dataclass(frozen=True)
 class Param:
-    """One tunable parameter: renders to a CLI option and a TUI form field."""
+    """One tunable parameter: renders to a CLI option and an app form field."""
 
     name: str  # snake_case; maps to --kebab-case and the run() kwarg
     type: type  # str | int | float | bool
@@ -57,26 +57,26 @@ class Step:
     # --gpu/--no-gpu option that overrides the config's `gpu` marker.
     gpu: bool = False
     requires: str = ""  # UI hint, e.g. "run the ingest step first"
+    # Tables the step reads or writes, before the config table_prefix, in the
+    # order it touches them. Fixed per example: each step relies on the names
+    # the previous one used, so they are not options. The app lists an
+    # example's tables from these.
+    tables: tuple[str, ...] = ()
 
 
-# Help text for parameters that recur across many steps. Per-step specs merge
-# their own overrides on top (``COMMON_HELP | {...}``).
+# Help text for parameters that recur across steps. Per-step specs merge their
+# own overrides on top (``COMMON_HELP | {...}``).
+#
+# A step's options are only what changes its result, plus paths to the user's
+# own files. Table and column names are fixed per example (``Step.tables``),
+# timeouts come from config.yaml (``register_timeout_min``,
+# ``refresh_timeout_min``), and polling, write retries, batch sizes and source
+# datasets are constants of the step.
 COMMON_HELP: dict[str, str] = {
-    "table_name": "Table to operate on (before the config table_prefix).",
-    "input_column": "Input column bound to the Function.",
-    "output_column": "Output column name.",
-    "register_timeout_min": "Timeout (minutes) for registering the Function (env bake).",
-    "refresh_timeout_min": "Timeout (minutes) for the refresh job.",
-    "poll_s": "Seconds between job progress polls.",
-    "reset": "Drop the table and re-ingest before computing (Function columns cannot be dropped).",
-    "overwrite": "Drop the table first if it already exists.",
-    "frag_size": "Rows per record batch.",
-    "table_write_retries": "Retries for create/add ops.",
-    "table_write_retry_sleep_s": "Base sleep (s) between table-write retries.",
+    "rows": "Number of rows.",
     "search_demo": "Run a vector-similarity demo after the refresh.",
     "query_text": "Text query for the search demo (needs the [search] extra).",
     "model_id": "Model id the Function loads on the worker.",
-    "source_table": "Source table name.",
 }
 
 _TYPE_NAMES = {"str": str, "int": int, "float": float, "bool": bool}

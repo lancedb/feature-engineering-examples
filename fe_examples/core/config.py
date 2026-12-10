@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 
 import yaml
@@ -24,7 +25,9 @@ DEFAULT_DB_URI = "db://demos"
 DEFAULT_REGION = "us-west-2"
 DEFAULT_TABLE_PREFIX = "fe_examples_"
 DEFAULT_PYTHON_VERSION = "3.12"
-DEFAULT_REGISTER_TIMEOUT_MIN = 30
+# How long every step waits for a Function registration (the first bake of a
+# torch environment can take most of it) and, separately, for a column refresh.
+DEFAULT_REGISTER_TIMEOUT_MIN = 45
 DEFAULT_REFRESH_TIMEOUT_MIN = 240
 
 VALID_CONFLICT_POLICIES = ("clone", "fail")
@@ -75,6 +78,16 @@ class Config:
     # turn it off to make a typo in either an error rather than a new empty
     # database or namespace.
     create_database_if_missing: bool = True
+
+    @property
+    def register_timeout(self) -> timedelta:
+        """How long a step waits for a Function registration (the env bake)."""
+        return timedelta(minutes=self.register_timeout_min)
+
+    @property
+    def refresh_timeout(self) -> timedelta:
+        """How long a step waits for a column refresh job."""
+        return timedelta(minutes=self.refresh_timeout_min)
 
     @property
     def database_name(self) -> str:

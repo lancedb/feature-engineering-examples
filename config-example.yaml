@@ -38,8 +38,9 @@ python_version: "3.12"
 # the cluster as a LanceDB Secret. `OPENAI_API_KEY=sk-... uv run openai-setup`
 
 # Advanced -------------------------------------------------------------------
-# Timeouts (minutes) for registering a Function (env bake) and refreshing a column.
-# register_timeout_min: 30
+# How long every step waits (minutes) for a Function registration (the env
+# bake; a first torch bake is slow) and for a column refresh job.
+# register_timeout_min: 45
 # refresh_timeout_min: 240
 # What to do when the server refuses a second Function column on a table:
 # "clone" snapshots the table into <table>__<column> and binds there; "fail" raises.

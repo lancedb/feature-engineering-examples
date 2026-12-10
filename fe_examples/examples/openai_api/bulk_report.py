@@ -666,20 +666,15 @@ def render_pdf(summary: dict[str, Any], path: Path) -> Path:
     return path
 
 
-def report_run(
-    cfg: Any,
-    *,
-    run_json: str = "",
-    report_dir: str = bulk_plan.REPORT_DIR_DEFAULT,
-    out_pdf: str = "",
-) -> None:
-    """Render ``run_json`` (blank = the newest run in ``report_dir``) to a one-page PDF."""
-    source = Path(run_json) if run_json else bulk_plan.latest_run(Path(report_dir))
+def report_run(cfg: Any, *, run_json: str = "") -> None:
+    """Render ``run_json`` (blank = the newest run) to a one-page PDF beside it."""
+    report_dir = Path(bulk_plan.REPORT_DIR_DEFAULT)
+    source = Path(run_json) if run_json else bulk_plan.latest_run(report_dir)
     if source is None:
         raise FileNotFoundError(
             f"no run files in {report_dir}; run openai-bulk-embed first or pass --run-json"
         )
     run = bulk_plan.read_json(source)
-    target = Path(out_pdf) if out_pdf else source.with_suffix(".pdf")
+    target = source.with_suffix(".pdf")
     render_pdf(summarize_run(run), target)
     logger.info("report -> %s", target)

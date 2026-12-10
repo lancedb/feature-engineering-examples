@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 
 from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
 from fe_examples.core.refresh import add_computed_columns
+from fe_examples.examples.fineweb.sample import TABLE
 
 logger = logging.getLogger(__name__)
 
@@ -20,21 +20,11 @@ SQL_FEATURES: dict[str, str] = {
 }
 
 
-def run(
-    cfg: Config,
-    *,
-    table_name: str = "fineweb_sample",
-    refresh_timeout_min: int = 60,
-    poll_s: float = 5.0,
-) -> None:
+def run(cfg: Config) -> None:
     conn = connect(cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
     outcomes = add_computed_columns(
-        conn=conn,
-        table_name=target,
-        exprs=SQL_FEATURES,
-        timeout=timedelta(minutes=refresh_timeout_min),
-        poll_s=poll_s,
+        conn=conn, table_name=target, exprs=SQL_FEATURES, timeout=cfg.refresh_timeout
     )
     for out in outcomes:
         logger.info("done: %s", out.summary())

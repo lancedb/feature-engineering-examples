@@ -257,11 +257,8 @@ def test_images_example_spec() -> None:
         assert ex.step(key).requires == "run ingest-images first"
     names = {p.name for p in ex.step("embed").params}
     assert {"model_name", "pretrained", "dim", "query_text", "search_demo"} <= names
-    assert {p.name for p in ex.step("ingest-images").params} >= {
-        "num_images",
-        "hf_dataset",
-        "hf_split",
-    }
+    assert [p.name for p in ex.step("ingest-images").params] == ["num_images"]
+    assert {s.tables for s in ex.steps} == {("images",)}
 
 
 def _images_table(n: int = 3) -> FakeTable:
@@ -293,6 +290,15 @@ def test_similarity_demo_falls_back_when_search_extra_missing(monkeypatch) -> No
 def test_similarity_demo_skips_without_seed_vector() -> None:
     table = FakeTable("fe_examples_images", [{"image_id": 0, "label": "x"}])
     assert similarity_demo(table, vector_column="embedding") == []
+
+
+def test_similarity_demo_seeds_from_a_filled_row(caplog) -> None:
+    table = _images_table()
+    table.rows[0]["embedding"] = None  # a failed or partial refresh
+    caplog.set_level("INFO", logger="fe_examples")
+    hits = similarity_demo(table, vector_column="embedding")
+    assert hits and "image_id=1's own vector" in caplog.text
+    assert table.wheres[0] == "embedding IS NOT NULL"
 
 
 @pytest.mark.parametrize("bad", [b"", b"\x89PNG\r\n\x1a\n"])

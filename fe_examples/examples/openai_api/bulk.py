@@ -24,7 +24,7 @@ import os
 import platform
 import time
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -59,6 +59,8 @@ logger = logging.getLogger(__name__)
 
 MAX_ROWS = 100_000
 TABLE = "openai_bulk_text"
+TEXT_COLUMN = "text"
+INGEST_BATCH = 1000  # rows per write
 REPORT_DIR = bulk_plan.REPORT_DIR_DEFAULT
 # FineWeb-Edu's own count (GPT-2 tokenizer), kept for the estimate and as a
 # cross-check of the derived `token_count` (cl100k).
@@ -102,31 +104,21 @@ def _table_version(table: Any) -> int | None:
         return None
 
 
-def ingest_run(
-    cfg: Config,
-    *,
-    table_name: str = TABLE,
-    rows: int = 10_000,
-    hf_dataset: str = "HuggingFaceFW/fineweb-edu",
-    hf_subset: str = "sample-10BT",
-    min_tokens: int = 200,
-    max_tokens: int = 2000,
-    batch_size: int = 1000,
-    report_dir: str = REPORT_DIR,
-    table_write_retries: int = 5,
-    table_write_retry_sleep_s: float = 2.0,
-) -> None:
+def ingest_run(cfg: Config, *, rows: int = 10_000) -> None:
     if not 1 <= rows <= MAX_ROWS:
         raise ValueError(f"--rows must be between 1 and {MAX_ROWS:,}, got {rows:,}")
     # Keep the Hugging Face cache in the working dir; set before `datasets` loads.
     os.environ.setdefault("HF_HOME", "./hf_cache")
+    # The same documents fineweb-sample keeps, just more of them.
+    dataset, subset = fineweb_sample.HF_DATASET, fineweb_sample.HF_SUBSET
+    min_tokens, max_tokens = fineweb_sample.MIN_TOKENS, fineweb_sample.MAX_TOKENS
     conn = connect(cfg)
-    target = cfg.table(table_name)
+    target = cfg.table(TABLE)
     logger.info(
         "streaming %d rows of %s[%s] (%d-%d tokens) -> %s",
         rows,
-        hf_dataset,
-        hf_subset,
+        dataset,
+        subset,
         min_tokens,
         max_tokens,
         target,
@@ -136,27 +128,20 @@ def ingest_run(
         _project(b)
         # Through the module, so a patched `stream_rows` (the tests) applies here.
         for b in fineweb_sample.sample_batches(
-            fineweb_sample.stream_rows(hf_dataset, hf_subset),
+            fineweb_sample.stream_rows(dataset, subset),
             limit=rows,
             min_tokens=min_tokens,
             max_tokens=max_tokens,
-            batch_size=batch_size,
+            batch_size=INGEST_BATCH,
         )
     ]
     stream_s = time.perf_counter() - started
     if not batches:
         raise RuntimeError(
-            f"no rows of {hf_dataset}[{hf_subset}] have {min_tokens}-{max_tokens} tokens"
+            f"no rows of {dataset}[{subset}] have {min_tokens}-{max_tokens} tokens"
         )
     started = time.perf_counter()
-    table = write_table(
-        conn,
-        target,
-        batches,
-        overwrite=True,
-        retries=table_write_retries,
-        sleep_s=table_write_retry_sleep_s,
-    )
+    table = write_table(conn, target, batches)
     write_s = time.perf_counter() - started
     table.checkout_latest()
     count = int(table.count_rows())
@@ -170,8 +155,8 @@ def ingest_run(
         "table": target,
         "rows": count,
         "requested_rows": rows,
-        "hf_dataset": hf_dataset,
-        "hf_subset": hf_subset,
+        "hf_dataset": dataset,
+        "hf_subset": subset,
         "min_tokens": min_tokens,
         "max_tokens": max_tokens,
         "batches": len(batches),
@@ -183,7 +168,7 @@ def ingest_run(
         "table_version": _table_version(table),
     }
     path = bulk_plan.write_json(
-        bulk_plan.ingest_path(Path(report_dir), target), sidecar
+        bulk_plan.ingest_path(Path(REPORT_DIR), target), sidecar
     )
     logger.info(
         "%s has %d rows (%d chars, ~%d tokens); streamed in %.1fs, written in %.1fs -> %s",
@@ -262,30 +247,18 @@ def _fresh_copy(conn: Any, source: str, target: str, input_column: str) -> Any:
 def embed_run(
     cfg: Config,
     *,
-    source_table: str = TABLE,
-    table_name: str = EMBED_TABLE,
-    input_column: str = "text",
     model: str = "",
     dim: int = 0,
     instances: int = 0,
     tpm: int = 0,
     rpm: int = 0,
     max_concurrency: int = 0,
-    register_timeout_min: int = 15,
-    refresh_timeout_min: int = 240,
-    poll_s: float = 5.0,
-    report_dir: str = REPORT_DIR,
     search_demo: bool = True,
 ) -> None:
     run_started = time.perf_counter()
     run_started_ms = int(time.time() * 1000)
     conn = connect(cfg)
-    source, target = cfg.table(source_table), cfg.table(table_name)
-    if source == target:
-        raise ValueError(
-            f"--table-name must differ from --source-table: {target} is replaced "
-            "on every run"
-        )
+    source, target = cfg.table(TABLE), cfg.table(EMBED_TABLE)
     if not table_exists(conn, source):
         raise ValueError(f"{source} does not exist; run openai-bulk-ingest first")
     mark = time.perf_counter()
@@ -296,7 +269,7 @@ def embed_run(
     profile = bulk_plan.cluster_profile(conn, instances=instances)
     profile_s = time.perf_counter() - mark
     mark = time.perf_counter()
-    table = _fresh_copy(conn, source, target, input_column)
+    table = _fresh_copy(conn, source, target, TEXT_COLUMN)
     copy_s = time.perf_counter() - mark
     table = conn.open_table(target)
     table.checkout_latest()
@@ -342,12 +315,9 @@ def embed_run(
             rpm=rpm,
             max_concurrency=max_concurrency,
         ),
-        inputs={"text": input_column},
+        inputs={"text": TEXT_COLUMN},
         output={c: c for c in BULK_OUTPUT_COLUMNS},
         secrets=secrets,
-        register_timeout=timedelta(minutes=register_timeout_min),
-        refresh_timeout=timedelta(minutes=refresh_timeout_min),
-        poll_s=poll_s,
         refresh_options=plan.refresh_options(),
         progress_log=progress_log,
         # Off, or the server starts its own refresh at bind time with default
@@ -360,7 +330,9 @@ def embed_run(
     job, related = bulk_plan.refresh_jobs(
         conn, out.table_name, since_ms=bind_ms, ours=out.job_id
     )
-    is_ours = job is not None and jobs_mod.job_id(job) == out.job_id
+    # id(), the operation: job_id() names the selected attempt, which a retried
+    # attempt changes while the job stays the step's own.
+    is_ours = job is not None and jobs_mod.job_field(job, "id") == out.job_id
     if job is None:
         logger.warning("could not reopen job %s; no job timeline", out.job_id)
     elif not is_ours:
@@ -392,22 +364,21 @@ def embed_run(
         "kind": "openai_bulk_embed",
         "generated_at": datetime.now(tz=UTC).isoformat(),
         "params": {
-            "source_table": source_table,
-            "table_name": table_name,
-            "input_column": input_column,
+            "source_table": TABLE,
+            "table_name": EMBED_TABLE,
+            "input_column": TEXT_COLUMN,
             "model": model or MODEL,
             "dim": dim,
             "instances": instances,
             "tpm": tpm,
             "rpm": rpm,
             "max_concurrency": max_concurrency,
-            "poll_s": poll_s,
         },
         "versions": _versions(),
         "cluster": profile.as_dict(),
         "plan": plan.as_dict(),
         "estimate": {"rows": pending, "tokens": est_tokens, "cost_usd": est_cost},
-        "ingest": _ingest(Path(report_dir), source),
+        "ingest": _ingest(Path(REPORT_DIR), source),
         "client_timings": {
             "started_ms": run_started_ms,
             "secret_check_s": round(secret_check_s, 2),
@@ -435,10 +406,10 @@ def embed_run(
         "related_jobs": related,
         "step_job_progress": None if is_ours else progress_log,
     }
-    run.update(_table_contents(table, input_column, price, search_demo=search_demo))
+    run.update(_table_contents(table, TEXT_COLUMN, price, search_demo=search_demo))
     run["client_timings"]["collect_s"] = round(time.perf_counter() - mark, 2)
     path = bulk_plan.write_json(
-        Path(report_dir) / f"{out.table_name}_{_stamp()}.json", run
+        Path(REPORT_DIR) / f"{out.table_name}_{_stamp()}.json", run
     )
     _log_headline(run, path)
 

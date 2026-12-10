@@ -193,10 +193,16 @@ class openai_bulk_embedding:
         self._refilled_at = now
 
     def _follows_headers(self) -> bool:
-        """Model OpenAI's bucket once a header arrived, unless ``tpm`` caps below it."""
+        """Model OpenAI's bucket once a header arrived, unless ``tpm``/``rpm`` cap below it.
+
+        The org-wide model knows only OpenAI's limits, so a cap of the user's
+        under them keeps the fixed share, which honours both caps.
+        """
         if self._remaining < 0 or self._limit_tpm <= 0:
             return False
-        return not (self.tpm and self.tpm < self._limit_tpm)
+        if self.tpm and self.tpm < self._limit_tpm:
+            return False
+        return not (self.rpm and (self._limit_rpm <= 0 or self.rpm < self._limit_rpm))
 
     @staticmethod
     def _bucket_wait(limit, remaining, since, used, claim, elapsed) -> float:
@@ -419,7 +425,8 @@ class openai_bulk_embedding:
                 raise RuntimeError(
                     f"OpenAI kept failing with {type(retry).__name__} (HTTP "
                     f"{status or '-'}) after {MAX_RETRIES} retries; the rows stay "
-                    "NULL. Lower --tpm or re-run later."
+                    "NULL. Lower --tpm, or wait, and run openai-bulk-embed again: it "
+                    "starts from a fresh copy, so every row is sent (and billed) again."
                 ) from None
             self._count("retries", 1)
             delay = self._retry_delay(retry, attempt)
