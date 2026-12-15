@@ -12,7 +12,8 @@ A step is described **once**, as data:
 # fe_examples/examples/images/__init__.py
 INFO = Step(
     key="image-info",
-    title="Image info",
+    label="Image info",
+    title="Image info Function",
     description="Struct Function → file_size, width, height, mode.",
     run=info.run,
     requires="run ingest-images first",
@@ -28,7 +29,8 @@ consumers render from that:
 
 - `fe_examples/core/spec.py::build_command` turns it into a `click.Command`;
 - the Streamlit app (`fe_examples/app/views/example.py`) turns it into a form
-  per step tab, and lists the example's tables from each step's `tables`.
+  per step tab ("2 - Image info", from `label`), and lists the example's tables
+  from each step's `tables`.
 
 A step's options are only what changes its result (row counts, models, chunk
 sizes, a search query) and paths to your own files. Table and column names are

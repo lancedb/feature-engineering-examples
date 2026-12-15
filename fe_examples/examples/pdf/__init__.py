@@ -21,9 +21,10 @@ _HELP = COMMON_HELP | {
 
 INGEST = Step(
     key="ingest-pdfs",
+    label="Ingest PDFs",
     title="Ingest PDFs",
     description=(
-        "Load every `*.pdf` under `--pdf-dir` into a `pdfs` table (`doc_id` + "
+        "Load every `*.pdf` in the PDF directory into a `pdfs` table (`doc_id` + "
         "`pdf_bytes` as plain binary). If the directory has no PDFs, three short "
         "synthetic documents are generated so the example runs out of the box."
     ),
@@ -34,7 +35,8 @@ INGEST = Step(
 
 CHUNK = Step(
     key="chunk-pdfs",
-    title="Extract pages + chunks",
+    label="Extract chunks",
+    title="Extract pages and chunks",
     description=(
         "Register the fused `pdf_chunks` Function (pypdf + LangChain's "
         "RecursiveCharacterTextSplitter) and expand its struct into sibling "
@@ -54,13 +56,11 @@ CHUNK = Step(
 
 EXAMPLE = Example(
     name="pdf",
-    title="PDF chunk-extraction pipeline",
+    title="Page text and chunks from PDFs",
     description=(
-        "Load your own PDFs (or synthetic ones), then extract per-page text and "
-        "overlapping chunks with one fused Function — Function→Function "
-        "chaining is blocked, so extraction and chunking share a single "
-        "struct output with two `list<struct>` fields.\n\n"
-        "Order: **ingest-pdfs → chunk-pdfs**."
+        "Load your own PDFs (or three synthetic ones), then extract per-page "
+        "text and overlapping chunks. One Function does both, because a "
+        "Function can't read another Function's output column."
     ),
     modality="pdf",
     steps=(INGEST, CHUNK),

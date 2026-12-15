@@ -5,7 +5,8 @@ from __future__ import annotations
 import streamlit as st
 
 from fe_examples.app import data
-from fe_examples.app.widgets import confirm, require_config
+from fe_examples.app.model import plural, short_timestamp
+from fe_examples.app.widgets import confirm, page_header, refresh_button, require_config
 
 _NONCE = "functions.nonce"
 
@@ -13,11 +14,9 @@ _NONCE = "functions.nonce"
 def render() -> None:
     t, cfg = require_config()
     namespace = tuple(cfg.namespace_path)
-    head = st.columns([6, 1], vertical_alignment="bottom")
-    head[0].title("Functions")
-    if head[1].button("Refresh", icon=":material/refresh:", key="functions.refresh"):
-        data.list_functions.clear()
-        st.session_state[_NONCE] = st.session_state.get(_NONCE, 0) + 1
+    refresh_button(
+        page_header("Functions"), key="functions.refresh", on_refresh=_reread
+    )
     try:
         versions = data.list_functions(t.key, namespace)
     except Exception as exc:  # noqa: BLE001 - shown on the page
@@ -25,13 +24,13 @@ def render() -> None:
         return
     names = sorted({v.name for v in versions})
     st.caption(
-        f"{len(versions)} versions of {len(names)} Functions in namespace "
-        f"`{'.'.join(namespace) or '(root)'}` on `{cfg.db_uri}`. A version is "
-        "immutable and content-addressed: re-registering an unchanged Function "
-        "returns the existing one."
+        f"{plural(len(versions), 'version')} of {plural(len(names), 'Function')} "
+        f"in namespace `{'.'.join(namespace) or '(root)'}` on `{cfg.db_uri}`. A "
+        "version is immutable and content-addressed: re-registering an unchanged "
+        "Function returns the existing one."
     )
     if not versions:
-        st.info("No Functions registered yet — any Function step registers one.")
+        st.info("No Functions registered yet. Any Function step registers one.")
         return
     name = st.selectbox(
         "Function", ["(all)", *names], key="functions.name", persist_state="session"
@@ -42,10 +41,9 @@ def render() -> None:
             {
                 "name": v.name,
                 "version": v.version,
-                "namespace": v.namespace,
                 "state": v.state,
                 "image": v.image[:19],
-                "created": v.created,
+                "created (UTC)": short_timestamp(v.created),
             }
             for v in shown
         ],
@@ -67,7 +65,6 @@ def render() -> None:
         if head[1].button(
             "Drop version",
             icon=":material/delete:",
-            type="primary",
             key=f"functions.drop.{fv.name}.{fv.version}",
             width="stretch",
         ):
@@ -144,7 +141,13 @@ def _drop(name: str, version: str, namespace: tuple[str, ...]) -> None:
         data.flash(f"{name}@{version}: {data.error_text(exc)}", "error")
         return
     if ok:
-        data.flash(f"dropped {name}@{version}")
+        data.flash(f"Dropped {name}@{version}.")
         st.session_state[_NONCE] = st.session_state.get(_NONCE, 0) + 1
     else:
-        data.flash(f"{name}@{version} was not found", "warning")
+        data.flash(f"{name}@{version} was not found.", "warning")
+
+
+def _reread() -> None:
+    data.list_functions.clear()
+    # A new grid key drops the selection, which may point at another row now.
+    st.session_state[_NONCE] = st.session_state.get(_NONCE, 0) + 1

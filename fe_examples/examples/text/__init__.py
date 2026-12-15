@@ -30,14 +30,15 @@ _HELP = COMMON_HELP | {
 
 INGEST = Step(
     key="ingest-products",
+    label="Seed catalog",
     title="Seed a synthetic product catalog",
     description=(
         "Seed a `products` table with synthetic catalog rows — `product_id`, "
         "`title`, `description`, `category`, `word_count`. The rows are generated "
         "on the client from per-category vocabularies (no dataset download, no "
         "credentials), so descriptions in different categories are genuinely far "
-        "apart in embedding space. `--no-overwrite` appends instead of replacing, "
-        "to give the incremental refresh new rows to pick up."
+        "apart in embedding space. Turn overwrite off to append instead of "
+        "replacing, which gives the incremental refresh new rows to pick up."
     ),
     run=ingest.run,
     tables=(ingest.TABLE,),
@@ -46,14 +47,14 @@ INGEST = Step(
 
 EMBED = Step(
     key="embed-products",
+    label="Embed",
     title="MiniLM embeddings on descriptions",
     description=(
         "Register the shared MiniLM Function (all-MiniLM-L6-v2, 384-d, "
         "L2-normalized) bound to `description` and fill an `embedding` column, "
-        "then run a semantic search. This replaces the Geneva materialized view: "
-        "the vectors live on the catalog table as a Function column, and because "
-        "the refresh only computes NULL rows, re-running after "
-        "`ingest-products --no-overwrite` embeds just the new products."
+        "then run a semantic search. The refresh only computes NULL rows, so "
+        "re-running after ingest-products with overwrite off embeds just the "
+        "new products."
     ),
     run=embed.run,
     gpu=True,
@@ -64,12 +65,11 @@ EMBED = Step(
 
 EXAMPLE = Example(
     name="text",
-    title="Text embeddings on a product catalog",
+    title="Semantic search on a product catalog",
     description=(
         "Seed a synthetic product catalog, then fill an `embedding` column with "
-        "the MiniLM Function and search it semantically. Replaces Geneva's "
-        "materialized-view path with an incrementally refreshed Function "
-        "column.\n\nOrder: **ingest-products -> embed-products**."
+        "the MiniLM Function and search it semantically. The refresh fills only "
+        "empty rows, so products appended later are embedded on the next run."
     ),
     modality="text",
     steps=(INGEST, EMBED),

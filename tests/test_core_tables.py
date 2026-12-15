@@ -194,6 +194,7 @@ def test_snapshot_table_keeps_the_source_types_and_drops_bindings():
                 metadata={
                     tables.META_COMPUTED: b"true",
                     tables.META_BINDING_ID: b"7",
+                    b"computed_refresh.definition_version": b"3",
                     b"other": b"kept",
                 },
             ),

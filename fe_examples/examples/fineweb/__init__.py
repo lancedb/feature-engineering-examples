@@ -18,7 +18,8 @@ _HELP = COMMON_HELP | {
 
 SAMPLE = Step(
     key="fineweb-sample",
-    title="Sample fineweb-edu",
+    label="Sample data",
+    title="Sample FineWeb-Edu",
     description=(
         "Stream a bounded sample of FineWeb-Edu (`HuggingFaceFW/fineweb-edu`, "
         "subset `sample-10BT`) from Hugging Face into `fineweb_sample`, replacing "
@@ -31,6 +32,7 @@ SAMPLE = Step(
 
 SQL_FEATURES = Step(
     key="fineweb-sql-features",
+    label="SQL columns",
     title="SQL computed columns",
     description=(
         "Declare `char_count`, `tokens_per_kchar` and `is_long` as SQL computed "
@@ -45,6 +47,7 @@ SQL_FEATURES = Step(
 
 TEXT_STATS = Step(
     key="fineweb-text-stats",
+    label="Text stats",
     title="Text stats Function",
     description=(
         "Register a pure-Python Function returning a struct "
@@ -60,6 +63,7 @@ TEXT_STATS = Step(
 
 EMBED = Step(
     key="fineweb-embed",
+    label="Embed",
     title="MiniLM embeddings",
     description=(
         "Register the MiniLM sentence-embedding Function (torch on the worker) "
@@ -76,12 +80,12 @@ EMBED = Step(
 
 EXAMPLE = Example(
     name="fineweb",
-    title="fineweb-edu text features",
+    title="Text features on a FineWeb-Edu sample",
     description=(
-        "Sample the fineweb-edu corpus from Hugging Face, then add features with SQL "
-        "computed columns, a pure-Python struct Function, and MiniLM embeddings.\n\n"
-        "Start with **Sample fineweb-edu**, then **SQL computed columns**, then "
-        "either Function step."
+        "Sample FineWeb-Edu from Hugging Face, then add features three ways: SQL "
+        "computed columns, a pure-Python struct Function and MiniLM embeddings."
+        "\n\nStart with step 1. Run step 2 before steps 3 and 4: SQL columns "
+        "can't be added once the table has a Function column."
     ),
     modality="text",
     steps=(SAMPLE, SQL_FEATURES, TEXT_STATS, EMBED),

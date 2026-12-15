@@ -39,9 +39,10 @@ _HELP = COMMON_HELP | {
 
 INGEST = Step(
     key="ingest-videos",
+    label="Ingest videos",
     title="Ingest videos",
     description=(
-        "Load every video under `--video-dir` into a `videos` table (`video_id` "
+        "Load every video in the video directory into a `videos` table (`video_id` "
         "+ `video` as a Blob V2 column), one fragment per file. The blob column "
         "is what lets the chunker stream a file far larger than a Function "
         "input row. There is no synthetic fallback: generating a video needs an "
@@ -54,17 +55,18 @@ INGEST = Step(
 
 CHUNK = Step(
     key="chunk-videos",
+    label="Chunk clips",
     title="Chunk videos into clips (1 → N)",
     description=(
         "Register the `video_clips` Function (PyAV) and expand `videos` through "
         "it with `FROM videos, video_clips(video) AS clip`, which emits one row "
-        "per clip. This is the table-function primitive M1 lacked — the reason "
-        "this example was deferred. The Function takes a `BlobReader` and "
+        "per clip. The Function takes a `BlobReader` and "
         "downscales each clip, so neither side of the row exceeds its budget."
     ),
     run=chunk.run,
     requires="run ingest-videos first",
     tables=(ingest.TABLE, chunk.CLIPS_TABLE),
+    views=(chunk.CLIPS_TABLE,),
     params=params_from_signature(
         chunk.run,
         help=_HELP,
@@ -74,6 +76,7 @@ CHUNK = Step(
 
 FRAME_EMBED = Step(
     key="frame-embed",
+    label="Embed frames",
     title="Embed clip start frames",
     description=(
         "Create a second materialized view, `video_frames`, over the clips, "
@@ -84,6 +87,7 @@ FRAME_EMBED = Step(
     run=frame_embed.run,
     requires="run chunk-videos first",
     tables=(chunk.CLIPS_TABLE, frame_embed.FRAMES_TABLE),
+    views=(frame_embed.FRAMES_TABLE,),
     gpu=True,
     params=params_from_signature(
         frame_embed.run, help=_HELP, bounds={"dim": (0, None)}
@@ -92,13 +96,11 @@ FRAME_EMBED = Step(
 
 EXAMPLE = Example(
     name="video",
-    title="Video clips (1 → N chunking)",
+    title="Video clips and frame embeddings",
     description=(
-        "Chunk videos into clips with a Function in a view's `FROM` position, "
-        "then CLIP-embed each clip's start frame. Chunking is a table function "
-        "(1 row → N rows), which Feature Engineering V2 gained in lancedb "
-        "0.41.\n\n"
-        "Order: **ingest-videos → chunk-videos → frame-embed**."
+        "Split videos into clips with a Function in a view's `FROM` position, "
+        "which turns one video row into many clip rows, then embed each clip's "
+        "first frame with OpenCLIP. Run the steps in order."
     ),
     modality="video",
     steps=(INGEST, CHUNK, FRAME_EMBED),

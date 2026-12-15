@@ -20,24 +20,38 @@ from fe_examples.app.model import (
     display_rows,
     example_sections,
     example_table_names,
+    field_label,
     fill_groups,
+    gpu_choices,
     group_label,
+    humanize,
     image_columns,
     initial_text,
     is_blob_field,
+    log_filename,
     looks_like_image,
     nav_entry,
+    plural,
+    requires_text,
+    run_label,
     schema_rows,
     shell_line,
+    short_timestamp,
     step_run_key,
     step_tab_label,
+    table_sources,
+    text_placeholder,
+    tool_label,
     tool_run_key,
+    ui_text,
     vector_columns,
     vector_summary,
+    view_tables,
+    zero_placeholder,
 )
 from fe_examples.core.spec import Example, Param, Step
 from fe_examples.core.tables import ComputedColumn
-from fe_examples.examples import get_example
+from fe_examples.examples import all_examples, get_example
 from tests.conftest import make_png
 
 
@@ -177,6 +191,9 @@ def test_media_detection():
     assert looks_like_image(png)
     assert looks_like_image(b"RIFF\x00\x00\x00\x00WEBPVP8 ")
     assert not looks_like_image(b"%PDF-1.7")
+    # A BMP needs its zero reserved bytes, not just "BM".
+    assert looks_like_image(b"BM\x46\x00\x00\x00\x00\x00\x00\x00\x36\x00")
+    assert not looks_like_image(b"BMsome binary payload")
     assert not looks_like_image("not bytes")
     rows = [{"image": None, "pdf": b"%PDF"}, {"image": png, "pdf": b"%PDF"}]
     assert image_columns(["image", "pdf", "missing"], rows) == ["image"]
@@ -307,9 +324,173 @@ def test_an_unlisted_example_still_gets_a_page():
     assert [s for s, _ in sections] == ["Media", OTHER_SECTION]
 
 
-def test_step_tab_label_is_the_cli_name():
+def test_step_tab_label_is_the_number_and_short_name():
     ex = get_example("openai")
-    assert step_tab_label(1, ex.steps[0]) == "1 · openai-setup"
+    assert step_tab_label(1, ex.steps[0]) == "1 - Setup"
+    assert step_tab_label(7, ex.step("openai-bulk-embed")) == "7 - Bulk embed"
+    # A step without a label falls back to its title.
+    assert step_tab_label(2, _step()) == f"2 - {_step().title}"
+
+
+def test_every_shown_step_has_a_short_label():
+    for _, members in example_sections(all_examples()):
+        for ex, _ in members:
+            for step in ex.steps:
+                assert step.label, f"{ex.name}:{step.key} has no label"
+                assert len(step.label) <= 16, step.label
+
+
+def test_run_and_tool_labels():
+    ex = get_example("images")
+    assert run_label(ex, ex.step("embed")) == "Images · 3 - Embed"
+    assert tool_label("cleanup") == "Cleanup"
+    assert log_filename(4, "Images · 3 - Embed") == "run-4-images-3-embed.log"
+
+
+def test_requires_and_ui_text_name_steps_by_number():
+    examples = all_examples()
+    images = get_example("images")
+    assert (
+        requires_text(images, images.step("embed"), examples)
+        == "Run step 1 (Ingest images) first."
+    )
+    openai = get_example("openai")
+    assert requires_text(openai, openai.step("openai-moderate"), examples) == (
+        "Run FineWeb-Edu step 1 (Sample data) and step 1 (Setup) first."
+    )
+    # Unhyphenated keys are left alone: in prose they are usually columns.
+    assert ui_text("fill a `caption` column", images, examples) == (
+        "fill a `caption` column"
+    )
+    # A step's options become its field labels; a flag inside a longer code
+    # span is left alone.
+    rate = openai.step("openai-rate")
+    assert ui_text("needs --reset", openai, examples, rate) == (
+        "needs **Reset the copy**"
+    )
+    products = get_example("text")
+    ingest = products.step("ingest-products")
+    assert ui_text("`--no-overwrite` appends", products, examples, ingest) == (
+        "**Overwrite** off appends"
+    )
+    assert ui_text("`--rows 5` caps it", products, examples, ingest) == (
+        "`--rows 5` caps it"
+    )
+    # A name inside a longer code span is a command to copy: left alone, even
+    # after a space. Prose around it still changes.
+    embed = images.step("embed")
+    assert ui_text(
+        "run `uv run embed --dim 768`, or --dim", images, examples, embed
+    ) == ("run `uv run embed --dim 768`, or **Dimensions**")
+    assert ui_text(
+        "`uv run ingest-images --num-images 5` first, then ingest-images",
+        images,
+        examples,
+    ) == ("`uv run ingest-images --num-images 5` first, then step 1 (Ingest images)")
+    assert ui_text("after `ingest-images`.", images, examples) == (
+        "after step 1 (Ingest images)."
+    )
+    assert ui_text("``uv run embed --dim 5`` or --dim", images, examples, embed) == (
+        "``uv run embed --dim 5`` or **Dimensions**"
+    )
+
+
+def test_field_labels_and_placeholders():
+    def p(name, type_=str, default="", help_=""):
+        return Param(name=name, type=type_, default=default, help=help_)
+
+    assert field_label(p("model_id")) == "Model ID"
+    assert field_label(p("max_new_tokens")) == "Max new tokens"
+    assert field_label(p("num_images")) == "Number of images"
+    assert text_placeholder(p("m", help_="Arch (blank = ViT-B-32).")) == "ViT-B-32"
+    assert text_placeholder(p("m", help_="Model (blank = the default one).")) == (
+        "default one"
+    )
+    assert text_placeholder(p("m", help_="No hint.")) == "Default"
+    # A dot inside the default is not the end of it; a full stop is.
+    assert text_placeholder(p("m", help_="Model (blank = gpt-4.1-mini).")) == (
+        "gpt-4.1-mini"
+    )
+    assert text_placeholder(p("m", help_="Blank = the first row. More.")) == (
+        "first row"
+    )
+    assert text_placeholder(p("m", help_="blank = v1.5; see docs")) == "v1.5"
+    assert zero_placeholder(p("dim", int, 0, "Width (0 = 512, ViT's).")) == "512"
+    assert zero_placeholder(p("n", int, 0, "Cap (0 = the default, 50).")) == "50"
+    assert zero_placeholder(p("limit", int, 0, "Max rows (0 = all).")) == "all"
+    assert zero_placeholder(p("tpm", int, 0, "TPM (0 = learn it from headers).")) == (
+        "auto"
+    )
+    # 0 as an ordinary value, or a non-zero default: no placeholder.
+    assert zero_placeholder(p("n", int, 0, "Count.")) is None
+    assert zero_placeholder(p("n", int, 7, "Every (0 = never).")) is None
+    assert gpu_choices(True)["default"] == "Default (GPU)"
+    assert gpu_choices(False)["default"] == "Default (CPU)"
+
+
+def test_table_sources_and_views():
+    examples = all_examples()
+    assert table_sources(get_example("openai"), examples) == {
+        "fineweb_sample": "FineWeb-Edu",
+        "products": "Product search",
+    }
+    assert table_sources(get_example("images"), examples) == {}
+    assert view_tables(examples) == {"video_clips", "video_frames"}
+
+
+def test_formatting_helpers():
+    assert humanize("function_refresh") == "Function refresh"
+    assert humanize("sql") == "SQL"
+    assert short_timestamp("2026-10-28T17:48:46+00:00") == "2026-10-28 17:48:46"
+    assert short_timestamp("2026-10-28T10:48:46-07:00") == "2026-10-28 17:48:46"
+    assert short_timestamp("not a date") == "not a date"
+    assert plural(1, "run") == "1 run"
+    assert plural(3, "run") == "3 runs"
+
+
+def test_display_rows_turns_images_into_thumbnails():
+    png = make_png()
+    rows = display_rows([{"image": png, "id": 1}], ["image", "id"], {}, ["image"])
+    assert rows[0]["image"].startswith("data:image/jpeg;base64,")
+    assert rows[0]["id"] == "1"
+
+
+def test_table_sources_accepts_a_one_shot_iterable():
+    openai = get_example("openai")
+    sources = table_sources(openai, (e for e in all_examples()))
+    assert sources == {"fineweb_sample": "FineWeb-Edu", "products": "Product search"}
+
+
+def test_display_rows_blanks_image_cells_it_cannot_show():
+    # An image column shows any text as a broken image, so a value that is not
+    # a readable image becomes a blank cell.
+    truncated = make_png()[:40]  # PNG magic, no image data
+    rows = display_rows(
+        [{"image": truncated}, {"image": b"not an image"}, {"image": None}],
+        ["image"],
+        {},
+        ["image"],
+    )
+    assert [r["image"] for r in rows] == [None, None, None]
+
+
+def test_thumbnail_cache_is_keyed_by_digest_and_bounded(monkeypatch):
+    from fe_examples.app import model
+
+    monkeypatch.setattr(model, "_THUMBNAILS", type(model._THUMBNAILS)())
+    monkeypatch.setattr(model, "_THUMBNAILS_MAX", 2)
+    red, green, blue = (make_png((c, 0, 0)) for c in (10, 120, 240))
+    first = model.thumbnail_data_url(red)
+    assert model.thumbnail_data_url(red) == first
+    # The cache holds digests, not the original images.
+    assert all(len(k[0]) == 16 for k in model._THUMBNAILS)
+    model.thumbnail_data_url(green)
+    model.thumbnail_data_url(red)  # a hit makes red the newest again
+    model.thumbnail_data_url(blue)  # evicts green, the oldest
+    assert len(model._THUMBNAILS) == 2
+    digests = {k[0] for k in model._THUMBNAILS}
+    assert model.hashlib.blake2b(green, digest_size=16).digest() not in digests
+    assert model.hashlib.blake2b(red, digest_size=16).digest() in digests
 
 
 def test_fill_fraction_and_state():
@@ -322,6 +503,7 @@ def test_fill_fraction_and_state():
     assert fill_fraction(0, [G(filled=0)]) is None
     assert fill_state(0, []) == "empty"
     assert fill_state(3, []) == "no ƒ columns"
+    assert fill_state(3, [], view=True) == "view"
     assert fill_state(3, [G(filled=3)]) == "filled"
     assert fill_state(3, [G(filled=1)]) == "filling"
     assert fill_state(3, [G(filled=None)]) == "unknown"

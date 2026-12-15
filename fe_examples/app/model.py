@@ -5,9 +5,16 @@ No Streamlit import, so everything here is unit-testable without a running app.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
 import math
-from collections.abc import Iterable, Mapping, Sequence
+import re
+import threading
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import pyarrow as pa
@@ -34,14 +41,10 @@ ID_COLUMNS = (
 # Columns worth printing under a gallery image after its id.
 LABEL_COLUMNS = ("caption", "label", "title", "transcript")
 
-GPU_CHOICES: dict[str, str] = {
-    "default": "config default",
-    "gpu": "--gpu (GPU worker)",
-    "no-gpu": "--no-gpu (CPU worker)",
-}
+GPU_CHOICES = ("default", "gpu", "no-gpu")
 
 # Image signatures: PNG, JPEG, GIF, WebP (RIFF....WEBP), BMP.
-_IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM")
+_IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
 
 
 # --- running ---------------------------------------------------------------
@@ -52,6 +55,92 @@ def initial_text(param: Param) -> str:
     if param.default is None:
         return ""
     return str(param.default)
+
+
+def gpu_choices(default_gpu: bool) -> dict[str, str]:
+    """The worker control's options, the default spelled out from the config."""
+    return {
+        "default": f"Default ({'GPU' if default_gpu else 'CPU'})",
+        "gpu": "GPU",
+        "no-gpu": "CPU",
+    }
+
+
+# A field's label when the parameter name does not read well capitalized.
+FIELD_LABELS: dict[str, str] = {
+    "num_images": "Number of images",
+    "dim": "Dimensions",
+    "search_demo": "Run search demo",
+    "query_text": "Search query",
+    "pdf_dir": "PDF directory",
+    "video_dir": "Video directory",
+    "out_dir": "Output directory",
+    "chunk_size": "Chunk size (characters)",
+    "chunk_overlap": "Chunk overlap (characters)",
+    "clip_seconds": "Clip length (seconds)",
+    "max_clips": "Max clips per video",
+    "materialized": "Materialized view",
+    "snapshot": "Snapshot first if missing",
+    "models": "Models to check",
+    "reset": "Reset the copy",
+    "max_concurrency": "Max concurrent requests",
+    "tpm": "Tokens per minute",
+    "rpm": "Requests per minute",
+    "run_json": "Run file",
+    "limit": "Max rows",
+}
+_ACRONYMS = {
+    "id": "ID",
+    "pdf": "PDF",
+    "json": "JSON",
+    "url": "URL",
+    "gpu": "GPU",
+    "sql": "SQL",
+}
+
+
+def field_label(param: Param) -> str:
+    """``model_id`` → ``Model ID``: a parameter's name as a form label."""
+    if param.name in FIELD_LABELS:
+        return FIELD_LABELS[param.name]
+    words = [_ACRONYMS.get(w, w) for w in param.name.split("_")]
+    first = words[0] if words[0].isupper() else words[0].capitalize()
+    return " ".join([first, *words[1:]])
+
+
+# "(blank = ViT-B-32)", "empty = three synthetic docs", "Blank = the first…".
+# The default ends at ")", ";" or a full stop, not at a dot inside it (gpt-4.1).
+_BLANK_RE = re.compile(r"\b(?:blank|empty) = (.+?)(?=\)|;|\.(?:\s|$)|$)", re.IGNORECASE)
+# "(0 = 384, MiniLM's)", "(0 = the default, 50)", "(0 = all)".
+_ZERO_RE = re.compile(r"\(0 = (?:the default, )?([^);]+)")
+
+
+def text_placeholder(param: Param) -> str:
+    """What a blank text field means, from the help text's ``blank = …``."""
+    match = _BLANK_RE.search(param.help or "")
+    if not match:
+        return "Default"
+    text = match.group(1).strip()
+    return text.removeprefix("the ").strip() or "Default"
+
+
+def zero_placeholder(param: Param) -> str | None:
+    """For a number whose 0 means "the default": what that default is.
+
+    ``None`` when 0 is an ordinary value. The field then starts blank with this
+    as its placeholder; a blank field is left off the command line, so the
+    step's own default (0) applies.
+    """
+    if param.type not in (int, float) or param.default not in (0, 0.0):
+        return None
+    match = _ZERO_RE.search(param.help or "")
+    if not match:
+        return None
+    text = match.group(1).strip()
+    head = text.split(",")[0].strip()
+    if re.fullmatch(r"[\d.,]+|all", head):
+        return head
+    return "auto"
 
 
 def common_argv(config: str = "", db_uri: str = "", log_level: str = "") -> list[str]:
@@ -130,6 +219,28 @@ def example_table_names(example: Example, prefix: str) -> list[str]:
     return names
 
 
+def table_sources(example: Example, examples: Iterable[Example]) -> dict[str, str]:
+    """Tables ``example`` reads that another example creates, by that example's label.
+
+    A table belongs to the example whose first step lists it: that step creates
+    it. The OpenAI steps copy ``fineweb_sample`` and ``products``, so those two
+    are its inputs, not tables it creates.
+    """
+    others = [e for e in examples if e.name != example.name and e.steps]
+    sources: dict[str, str] = {}
+    for step in example.steps:
+        for table in step.tables:
+            for other in others:
+                if table in other.steps[0].tables:
+                    sources.setdefault(table, nav_entry(other).label)
+    return sources
+
+
+def view_tables(examples: Iterable[Example]) -> set[str]:
+    """Tables (unprefixed) that a step creates as a view."""
+    return {v for e in examples for s in e.steps for v in s.views}
+
+
 def is_blob_field(field: pa.Field) -> bool:
     """A Blob V2 column: reading it pulls the whole payload, so it is opt-in."""
     if "blob" in str(field.type).lower():
@@ -164,6 +275,9 @@ def looks_like_image(value: Any) -> bool:
         return False
     head = bytes(value[:12])
     if head.startswith(_IMAGE_MAGIC):
+        return True
+    # "BM" alone is too weak: a BMP header also has four zero reserved bytes.
+    if head[:2] == b"BM" and head[6:10] == b"\0\0\0\0":
         return True
     return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
 
@@ -208,6 +322,38 @@ def caption_for(row: Mapping[str, Any], columns: Sequence[str]) -> str:
     return " · ".join(parts)
 
 
+# Thumbnails by a digest of the image, newest last. Keyed by digest, not by
+# the bytes: an lru_cache on the bytes would keep every original image alive.
+_THUMBNAILS: OrderedDict[tuple[bytes, int], str] = OrderedDict()
+_THUMBNAILS_MAX = 512
+_THUMBNAILS_LOCK = threading.Lock()
+
+
+def thumbnail_data_url(data: bytes, size: int = 96) -> str:
+    """A small JPEG of an encoded image as a ``data:`` URL, for a grid cell.
+
+    A grid of full PNGs would send megabytes to the browser per page of rows.
+    The last ``_THUMBNAILS_MAX`` are cached, so a rerun does not decode again.
+    """
+    key = (hashlib.blake2b(data, digest_size=16).digest(), size)
+    with _THUMBNAILS_LOCK:
+        if (cached := _THUMBNAILS.get(key)) is not None:
+            _THUMBNAILS.move_to_end(key)
+            return cached
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as img:
+        img.thumbnail((size, size))
+        out = io.BytesIO()
+        img.convert("RGB").save(out, format="JPEG", quality=80)
+    url = "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
+    with _THUMBNAILS_LOCK:
+        _THUMBNAILS[key] = url
+        while len(_THUMBNAILS) > _THUMBNAILS_MAX:
+            _THUMBNAILS.popitem(last=False)
+    return url
+
+
 def column_header(name: str, computed: Mapping[str, ComputedColumn]) -> str:
     """``ƒ name`` for a computed/Function column."""
     return f"ƒ {name}" if name in computed else name
@@ -217,13 +363,53 @@ def display_rows(
     rows: Sequence[Mapping[str, Any]],
     columns: Sequence[str],
     computed: Mapping[str, ComputedColumn],
-) -> list[dict[str, str]]:
-    """Rows as display strings (``format_cell``) under ``ƒ``-marked headers."""
+    images: Sequence[str] = (),
+) -> list[dict[str, str | None]]:
+    """Rows as display strings (``format_cell``) under ``ƒ``-marked headers.
+
+    Columns in ``images`` become thumbnail ``data:`` URLs for an image column,
+    and ``None`` (a blank cell) where a value is not an image PIL can read:
+    an image column would show any other text as a broken image.
+    """
     headers = [column_header(c, computed) for c in columns]
+
+    def cell(row: Mapping[str, Any], column: str) -> str | None:
+        value = row.get(column)
+        if column not in images:
+            return format_cell(value)
+        if not looks_like_image(value):
+            return None
+        try:
+            return thumbnail_data_url(bytes(value))
+        except Exception:  # noqa: BLE001 - undecodable (truncated, 16-bit, …)
+            return None
+
     return [
-        {h: format_cell(row.get(c)) for h, c in zip(headers, columns, strict=True)}
-        for row in rows
+        {h: cell(row, c) for h, c in zip(headers, columns, strict=True)} for row in rows
     ]
+
+
+def plural(n: int, word: str, many: str | None = None) -> str:
+    """``1 run`` / ``3 runs``."""
+    return f"{n:,} {word if n == 1 else (many or word + 's')}"
+
+
+def humanize(value: str) -> str:
+    """``function_refresh`` → ``Function refresh``, ``sql`` → ``SQL``."""
+    words = [_ACRONYMS.get(w, w) for w in str(value).strip().split("_") if w]
+    text = " ".join(words)
+    return text[:1].upper() + text[1:]
+
+
+def short_timestamp(text: str) -> str:
+    """An ISO timestamp as ``2026-10-28 17:48:46`` in UTC (as the Jobs page shows)."""
+    try:
+        moment = datetime.fromisoformat(str(text))
+    except ValueError:
+        return str(text)
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(UTC)
+    return moment.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def vector_summary(value: Sequence[float]) -> str:
@@ -317,12 +503,15 @@ def fill_fraction(rows: int, groups: Sequence[Any]) -> float | None:
     return sum(counted) / (rows * len(counted))
 
 
-def fill_state(rows: int, groups: Sequence[Any]) -> str:
-    """``empty`` / ``no ƒ columns`` / ``filled`` / ``filling`` / ``unknown``."""
+def fill_state(rows: int, groups: Sequence[Any], *, view: bool = False) -> str:
+    """``empty`` / ``view`` / ``no ƒ columns`` / ``filled`` / ``filling`` / ``unknown``.
+
+    A view's columns come from its SELECT, so it has no ƒ columns to fill.
+    """
     if not rows:
         return "empty"
     if not groups:
-        return "no ƒ columns"
+        return "view" if view else "no ƒ columns"
     fraction = fill_fraction(rows, groups)
     if fraction is None:
         return "unknown"
@@ -401,5 +590,101 @@ def example_sections(
 
 
 def step_tab_label(index: int, step: Step) -> str:
-    """``2 · image-info``: the step's CLI name, which is also its ``uv run`` command."""
-    return f"{index} · {step.key}"
+    """``3 - Embed``: the step's number in its example and its short name."""
+    return f"{index} - {step.short}"
+
+
+def run_label(example: Example, step: Step) -> str:
+    """``Images · 3 - Embed``: a step run, as the run lists show it."""
+    index = example.steps.index(step) + 1
+    return f"{nav_entry(example).label} · {step_tab_label(index, step)}"
+
+
+def tool_label(name: str) -> str:
+    """``cleanup`` → ``Cleanup``: an ops tool run, as the run lists show it."""
+    return name.replace("-", " ").capitalize()
+
+
+def log_filename(run_id: int, label: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", label).strip("-").lower()
+    return f"run-{run_id}-{slug}.log"
+
+
+def step_reference(example: Example, key: str, examples: Iterable[Example]) -> str:
+    """``step 2 (Synthesize)``, or ``FineWeb-Edu step 1 (Sample data)`` for a
+    step of another example. The key itself when no example has that step."""
+    for owner in [example, *(e for e in examples if e.name != example.name)]:
+        for i, step in enumerate(owner.steps, 1):
+            if step.key != key:
+                continue
+            ref = f"step {i} ({step.short})"
+            if owner.name != example.name:
+                ref = f"{nav_entry(owner).label} {ref}"
+            return ref
+    return key
+
+
+def ui_text(
+    text: str,
+    example: Example,
+    examples: Sequence[Example],
+    step: Step | None = None,
+) -> str:
+    """Spec text as the app shows it: names a person sees, not CLI names.
+
+    A step's descriptions and help are shared with its CLI, so they mention
+    step commands (``synthesize-audio``) and options (``--reset``). In the app
+    a step command becomes its number and label, and an option of ``step``
+    becomes its form field's label. Only hyphenated step keys are replaced:
+    ``embed`` or ``caption`` in prose is usually a column, not a step.
+    """
+    if step is not None:
+        for param in step.params:
+            flag = re.escape(param.name.replace("_", "-"))
+            label = field_label(param)
+            text = _replace_name(
+                text,
+                rf"--(no-)?{flag}",
+                lambda m, label=label: f"**{label}**" + (" off" if m.group(1) else ""),
+            )
+    keys = sorted(
+        {s.key for e in examples for s in e.steps if "-" in s.key}
+        | {s.key for s in example.steps if "-" in s.key},
+        key=len,
+        reverse=True,
+    )
+    for key in keys:
+        if key in text:
+            ref = step_reference(example, key, examples)
+            text = _replace_name(text, re.escape(key), lambda _m, ref=ref: ref)
+    return text
+
+
+# An inline code span: `uv run embed --dim 768`, or ``…`` around a backtick.
+_CODE_SPAN_RE = re.compile(r"(``[^\n]*?``|`[^`\n]*`)")
+
+
+def _replace_name(text: str, pattern: str, repl: Callable[[re.Match[str]], str]) -> str:
+    """Replace ``pattern`` in prose, and in a code span that holds only it.
+
+    ``needs --reset`` and ```--reset``` both change; a name inside a longer
+    span (```uv run embed --dim 768```, a command to copy) is left alone.
+    """
+    whole = re.compile(rf"`{pattern}`")
+    bare = re.compile(rf"(?<![`\w-]){pattern}(?![`\w-])")
+    parts = _CODE_SPAN_RE.split(text)
+    for i, part in enumerate(parts):
+        if i % 2 == 0:
+            parts[i] = bare.sub(repl, part)
+        elif match := whole.fullmatch(part):
+            parts[i] = repl(match)
+    return "".join(parts)
+
+
+def requires_text(example: Example, step: Step, examples: Sequence[Example]) -> str:
+    """``Run step 1 (Ingest images) first.``: a step's prerequisite, as a sentence."""
+    text = ui_text(step.requires, example, examples).strip()
+    if not text:
+        return ""
+    text = text[0].upper() + text[1:]
+    return text if text.endswith(".") else f"{text}."

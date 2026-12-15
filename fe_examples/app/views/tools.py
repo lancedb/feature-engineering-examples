@@ -1,9 +1,9 @@
 """Tools: Cleanup (the ops CLI, run like a step) and Delete table.
 
-One page each (Stats has its own module). Cleanup
-drops every example table, so it lists its targets and asks first, then runs
-``cleanup --yes``. Delete table drops one table, checked against a fresh read
-of the database (never the listing on screen) and confirmed in a dialog.
+One page each (Stats, a viewer, has its own module and sits under Browse).
+Cleanup drops every example table, so it lists its targets and asks first, then
+runs ``cleanup --yes``. Delete table drops one table, checked against a fresh
+read of the database (never the listing on screen) and confirmed in a dialog.
 """
 
 from __future__ import annotations
@@ -11,9 +11,15 @@ from __future__ import annotations
 import streamlit as st
 
 from fe_examples.app import data
-from fe_examples.app.model import common_argv, shell_line, tool_run_key
+from fe_examples.app.model import (
+    common_argv,
+    plural,
+    shell_line,
+    tool_label,
+    tool_run_key,
+)
 from fe_examples.app.runner import tool_command
-from fe_examples.app.widgets import confirm, require_config, run_panel
+from fe_examples.app.widgets import confirm, page_header, require_config, run_panel
 from fe_examples.core.tables import is_protected
 
 _NONCE = "delete.nonce"
@@ -23,7 +29,10 @@ def start_tool(name: str, extra: list[str]) -> None:
     t = data.target()
     argv = [*extra, *common_argv(t.config, t.db_uri, t.log_level)]
     data.registry().start(
-        name, tool_run_key(name), tool_command(name, argv), shell_line(name, argv)
+        tool_label(name),
+        tool_run_key(name),
+        tool_command(name, argv),
+        shell_line(name, argv),
     )
 
 
@@ -37,12 +46,12 @@ def tool_busy(name: str) -> bool:
 
 def cleanup() -> None:
     t, cfg = require_config()
-    st.title("Cleanup")
+    page_header("Cleanup")
     st.markdown(
         f"Drop **every** example table (prefix `{cfg.table_prefix}`) on "
         f"`{cfg.db_uri}`. The shared `fineweb_edu` is never touched. "
-        "**Dry run** lists the targets; **Cleanup** asks first, then runs "
-        "`uv run cleanup --yes`."
+        "**Dry run** lists what would be dropped. **Cleanup** asks first, then "
+        "runs `uv run cleanup --yes`."
     )
     functions = st.checkbox(
         "Also drop the example Functions (`--functions`)",
@@ -53,18 +62,21 @@ def cleanup() -> None:
     )
     extra = ["--functions"] if functions else []
     busy = tool_busy("cleanup")
-    cols = st.columns([1, 1, 4])
-    if cols[0].button(
-        "Dry run", icon=":material/list:", disabled=busy, width="stretch"
+    buttons = st.container(horizontal=True)
+    if buttons.button(
+        "Dry run",
+        icon=":material/list:",
+        type="primary",
+        disabled=busy,
+        width="content",
     ):
         start_tool("cleanup", ["--dry-run", *extra])
         st.rerun()
-    if cols[1].button(
+    if buttons.button(
         "Cleanup",
         icon=":material/delete_sweep:",
-        type="primary",
         disabled=busy,
-        width="stretch",
+        width="content",
     ):
         try:
             targets = data.deletable(t.key)
@@ -75,7 +87,7 @@ def cleanup() -> None:
             listing = ", ".join(targets) if targets else "(no tables)"
             confirm(
                 "Cleanup",
-                f"Drop {len(targets)} example tables on {cfg.db_uri}?",
+                f"Drop {plural(len(targets), 'example table')} on {cfg.db_uri}?",
                 f"{listing}."
                 + (" Also every example Function version." if functions else "")
                 + " This cannot be undone.",
@@ -91,11 +103,11 @@ def cleanup() -> None:
 
 def delete_table() -> None:
     t, cfg = require_config()
-    st.title("Delete table")
+    page_header("Delete table")
     st.markdown(
         f"Drop one example table (prefix `{cfg.table_prefix}`). Shared tables are "
-        "refused; the name is checked against the database before the "
-        "confirmation."
+        "refused, and the name is checked against the database before you "
+        "confirm."
     )
     try:
         names = data.deletable(t.key)
@@ -104,17 +116,18 @@ def delete_table() -> None:
         return
     if not names:
         st.info("No deletable example tables on this database.")
-    # A new key after each drop empties both controls: the dropped name is gone.
+    # A new key after each drop empties the control: the dropped name is gone.
     nonce = st.session_state.get(_NONCE, 0)
     picked = st.selectbox(
-        f"{len(names)} example tables",
+        "Table",
         names,
         index=None,
-        placeholder="pick a table, or type one below",
+        placeholder=f"Pick one of {plural(len(names), 'example table')}, or type a name",
+        accept_new_options=True,
         key=f"delete.pick.{nonce}",
+        width=480,
     )
-    typed = st.text_input("…or its name", key=f"delete.typed.{nonce}")
-    name = (typed or picked or "").strip()
+    name = (picked or "").strip()
     if not st.button(
         "Delete", icon=":material/delete:", type="primary", disabled=not name
     ):
@@ -136,10 +149,11 @@ def delete_table() -> None:
 def _refusal(name: str, prefix: str, names: list[str]) -> str | None:
     """Why ``name`` may not be dropped, or ``None``."""
     if is_protected(name):
-        return f"{name} is a shared table — it can't be deleted."
+        return f"{name} is a shared table, so it can't be deleted."
     if not name.startswith(prefix):
         return (
-            f"{name} is not an example table (prefix {prefix!r}); refusing to drop it."
+            f"{name} is not an example table (prefix {prefix!r}), so it can't be "
+            "deleted here."
         )
     if name not in names:
         return f"No table named {name!r} on this database."
@@ -152,5 +166,5 @@ def _drop(name: str) -> None:
     except Exception as exc:  # noqa: BLE001 - reported on the page
         data.flash(f"{name}: {data.error_text(exc)}", "error")
         return
-    data.flash(f"dropped {name}")
+    data.flash(f"Dropped {name}.")
     st.session_state[_NONCE] = st.session_state.get(_NONCE, 0) + 1

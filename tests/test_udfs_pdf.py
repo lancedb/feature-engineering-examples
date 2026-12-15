@@ -173,4 +173,4 @@ def test_pdf_example_spec() -> None:
     assert chunk_params["chunk_size"].default == 0
     assert set(chunk_params) == {"chunk_size", "chunk_overlap"}
     assert [p.name for p in ex.step("ingest-pdfs").params] == ["pdf_dir"]
-    assert "fused" in ex.description.lower() or "chaining" in ex.description.lower()
+    assert "one function does both" in ex.description.lower()

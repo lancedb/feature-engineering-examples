@@ -104,7 +104,7 @@ PNG at the same width: 20 clips come to ~14 MB.
 both are baked into the Function as literals, so each combination is its own
 content-addressed version.
 
-## Not done yet
+## Cluster runs, and what is left
 
 `ingest-videos` and `chunk-videos` **have now run against the alpha cluster**
 (2026-10-28, lancedb 0.41.0b15), which settled four of the open questions:

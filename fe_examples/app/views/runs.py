@@ -7,22 +7,28 @@ import time
 import streamlit as st
 
 from fe_examples.app import data
+from fe_examples.app.model import plural
 from fe_examples.app.runner import format_duration
-from fe_examples.app.widgets import show_run
+from fe_examples.app.widgets import page_header, show_run
 
 
 def render() -> None:
     registry = data.registry()
-    head = st.columns([5, 2], vertical_alignment="bottom")
-    head[0].title("Runs")
-    if head[1].button("Clear finished", icon=":material/clear_all:", key="runs.clear"):
+    head = page_header("Runs")
+    if head.button(
+        "Clear finished", icon=":material/clear_all:", key="runs.clear", width="content"
+    ):
         n = registry.clear_finished()
-        data.flash(f"cleared {n} finished runs" if n else "nothing to clear", "info")
+        data.flash(
+            f"Cleared {plural(n, 'finished run')}." if n else "Nothing to clear.",
+            "info",
+        )
         st.rerun()
     runs = registry.runs()
     st.caption(
-        "Steps and tools started from this app run as subprocesses of its server, "
-        "so they keep going while you browse — and are lost when the server stops."
+        "Steps and tools started from this app run as subprocesses of its server. "
+        "They keep going while you browse, and this list is lost when the server "
+        "stops."
     )
     if not runs:
         st.info("Nothing run yet. Start a step from an example page, or a tool.")
@@ -48,5 +54,4 @@ def render() -> None:
     )
     rows = list(getattr(getattr(event, "selection", None), "rows", []) or [])
     run = runs[rows[0]] if rows else runs[0]
-    st.subheader(f"#{run.id} {run.label}")
     show_run(run, key="runs.detail")

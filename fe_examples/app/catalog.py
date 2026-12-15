@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from fe_examples.app.model import short_timestamp
 from fe_examples.ops.functions import (
     function_created,
     function_image,
@@ -63,7 +64,7 @@ def function_metadata(fv: Any) -> list[dict[str, str]]:
         ("Version", _get(fv, "version")),
         ("Namespace", function_namespace(fv)),
         ("State", function_state(fv)),
-        ("Created (UTC)", function_created(fv)),
+        ("Created (UTC)", short_timestamp(function_created(fv))),
         ("Object id", _get(fv, "object_id")),
         ("Location", _get(fv, "location")),
         ("Source digest", _get(fv, "source_digest")),

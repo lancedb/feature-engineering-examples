@@ -8,7 +8,7 @@ to you.
 
 ```
 Example  (one modality, e.g. images)
- └── Step  (one CLI + one app form: key, title, description, run, params, gpu, requires)
+ └── Step  (one CLI + one app form: key, label, title, description, run, params, gpu, requires, tables, views)
       └── Param  (name, type, default, help → --kebab-case option / form field)
 ```
 
@@ -331,7 +331,12 @@ def run(cfg: Config) -> None:
 1. In the example's `__init__.py`, build a `Step` with
    `params=params_from_signature(step.run, help=_HELP)` and `tables=(...)`, and
    add it to `EXAMPLE.steps`. Set `gpu=True` if it registers a model Function (adds
-   `--gpu/--no-gpu`).
+   `--gpu/--no-gpu`). Give it a `label` of a word or two ("Embed"): the app's
+   tabs read "3 - Embed", and a blank label falls back to the full `title`. If
+   the step creates one of its `tables` as a view, list it in `views` too.
+   `requires` names other steps by key ("run ingest-images first"); the app
+   shows that as "Run step 1 (Ingest images) first." and turns this step's
+   flags in its help text into field labels.
 2. Add the console script in `pyproject.toml`:
    `my-step = "fe_examples.examples.cli:my_step"` (the attribute is the key with
    `-` → `_`; `cli.py` creates it automatically from the registry).
@@ -396,7 +401,7 @@ Rules:
 
 See `fe_examples/examples/video/` for the worked example.
 
-## 7. Not used here yet (lancedb 0.41)
+## 7. Not used here yet (lancedb 0.43)
 
 Available in the SDK, deliberately not adopted while the cluster behaviour is
 unverified. Each would simplify code this repo currently works around:
@@ -406,7 +411,7 @@ unverified. Each would simplify code this repo currently works around:
 | `function(code=[module, ...])` | helpers copied into every Function body (rule 2) |
 | `table.fetch_blobs` / `fetch_blob_files` | reading a Blob V2 column back on the *client* (the video example only streams it worker-side) |
 | `table.function_errors(...)` | reading `job.failure()` after a whole job fails |
-| `add_columns(..., auto_refresh_enabled=)` | re-running a step to pick up new rows |
+| `add_columns(..., auto_refresh_enabled=True)` | re-running a step to pick up new rows. Only the bulk embedding step sets it, and only to turn the bind-time refresh *off* |
 
 Already adopted: class Functions, initialization fields and batch `__call__`
 (§3b), a Function in a view's `FROM` position (§6), `BlobReader` inputs
@@ -449,5 +454,5 @@ arrive as `JobFailedError` instead, and `core/secrets.py` handles both. `openai-
 
 **New step**
 - [ ] `run(cfg, *, ...)` keyword-only scalars; `cfg.table(...)`; SQL before Function
-- [ ] `Step` in the example `__init__.py`; console script in `pyproject.toml`; README runbook
+- [ ] `Step` in the example `__init__.py` with a short `label` for the app's tab; console script in `pyproject.toml`; README runbook
 - [ ] `make check` green

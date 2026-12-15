@@ -73,7 +73,7 @@ def test_text_example_spec() -> None:
     assert ingest_params["rows"].default == 200
     assert ingest_params["overwrite"].type is bool
     assert {s.tables for s in ex.steps} == {("products",)}
-    assert "materialized-view" in ex.description.lower()
+    assert "only empty rows" in ex.description.lower()
 
 
 def test_embed_products_reuses_minilm_udf(cfg) -> None:

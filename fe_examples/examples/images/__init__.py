@@ -28,6 +28,7 @@ _HELP = COMMON_HELP | {
 
 INGEST = Step(
     key="ingest-images",
+    label="Ingest images",
     title="Ingest images",
     description=(
         "Create the table and stream PNG-encoded images from a Hugging Face "
@@ -43,6 +44,7 @@ INGEST = Step(
 
 INFO = Step(
     key="image-info",
+    label="Image info",
     title="Image info Function",
     description=(
         "Register a Pillow-only struct Function and expand it into sibling "
@@ -57,6 +59,7 @@ INFO = Step(
 
 EMBED = Step(
     key="embed",
+    label="Embed",
     title="OpenCLIP embeddings",
     description=(
         "Register the OpenCLIP ViT-B-32 Function (torch on the worker) and fill "
@@ -74,6 +77,7 @@ EMBED = Step(
 
 CAPTION = Step(
     key="caption",
+    label="Caption",
     title="BLIP captions",
     description=(
         "Register the BLIP captioning Function (transformers on the worker) and "
@@ -92,14 +96,14 @@ CAPTION = Step(
 
 EXAMPLE = Example(
     name="images",
-    title="Image feature pipeline",
+    title="Image metadata, embeddings and captions",
     description=(
-        "Load images from Hugging Face, then enrich them with three registered "
-        "Functions: a Pillow struct (`file_size`/`width`/`height`/`mode`), "
-        "OpenCLIP embeddings and BLIP captions. Up to three Function columns on "
-        "one table, so it probes whether the server accepts a second binding "
-        "(and the clone fallback when it does not).\n\n"
-        "Start with **Ingest images**, then run any feature step."
+        "Load pet photos from Hugging Face, then add three Function columns: "
+        "image metadata from Pillow (`file_size`, `width`, `height`, `mode`), "
+        "OpenCLIP embeddings and BLIP captions. Three Function columns on one "
+        "table test whether the server accepts a second binding; when it "
+        "refuses, the step copies the table and binds the copy.\n\n"
+        "Start with step 1. The other steps can run in any order."
     ),
     modality="image",
     steps=(INGEST, INFO, EMBED, CAPTION),

@@ -23,15 +23,23 @@ from fe_examples.app.model import (
     tool_run_key,
     vector_columns,
     vector_norms,
+    view_tables,
 )
 from fe_examples.app.views.tools import start_tool, tool_busy
-from fe_examples.app.widgets import require_config, run_panel
+from fe_examples.app.widgets import (
+    page_header,
+    refresh_button,
+    require_config,
+    run_panel,
+)
+from fe_examples.examples import all_examples
 
 _NONCE = "stats.nonce"
 _STATE_BADGES = {
     "filled": ":green-badge[:material/check: filled]",
     "filling": ":orange-badge[:material/hourglass_top: filling]",
     "no ƒ columns": ":gray-badge[no ƒ columns]",
+    "view": ":gray-badge[:material/visibility: view]",
     "empty": ":gray-badge[empty]",
     "unknown": ":gray-badge[unknown]",
 }
@@ -39,31 +47,29 @@ _STATE_BADGES = {
 
 def render() -> None:
     t, cfg = require_config()
-    head = st.columns([6, 1], vertical_alignment="bottom")
-    head[0].title("Stats")
-    if head[1].button("Refresh", icon=":material/refresh:", key="stats.refresh"):
-        data.clear_reads()
-        st.session_state[_NONCE] = st.session_state.get(_NONCE, 0) + 1
+    refresh_button(page_header("Stats"), key="stats.refresh", on_refresh=_reread)
     try:
         prefixed, shared = data.list_tables(t.key)
     except Exception as exc:  # noqa: BLE001 - shown on the page
         st.error(f"Listing tables failed: {data.error_text(exc)}")
         return
-    with_shared = st.toggle(
+    with_shared = bool(shared) and st.toggle(
         "Include shared tables",
         key="stats.shared",
         persist_state="session",
-        help="Also summarize the shared tables the examples read (fineweb_edu).",
-        disabled=not shared,
+        help="Also summarize the shared tables the examples read: "
+        + ", ".join(shared)
+        + ".",
     )
     names = prefixed + (shared if with_shared else [])
     if not names:
         st.info(
             f"No example tables (prefix `{cfg.table_prefix}`) on `{cfg.db_uri}` "
-            "yet — run an example's first step."
+            "yet. Run an example's step 1."
         )
         _command_line()
         return
+    views = {f"{cfg.table_prefix}{v}" for v in view_tables(all_examples())}
 
     statuses: list[data.TableStatus] = []
     with st.spinner(f"Reading {len(names)} tables…"):
@@ -74,14 +80,20 @@ def render() -> None:
                 st.warning(f"`{name}`: {data.error_text(exc)}")
 
     _headline(statuses, cfg.db_uri)
-    selected = _summary(statuses, cfg.table_prefix, set(shared), with_shared)
+    selected = _summary(statuses, cfg.table_prefix, set(shared), with_shared, views)
     if selected is None:
         st.caption(
             "Select a table to see its fill progress, schema, vectors and sample rows."
         )
     else:
-        _table_detail(t, selected, cfg.table_prefix)
+        _table_detail(t, selected, cfg.table_prefix, selected.name in views)
     _command_line()
+
+
+def _reread() -> None:
+    data.clear_reads()
+    # A new grid key drops the selection, which may point at another row now.
+    st.session_state[_NONCE] = st.session_state.get(_NONCE, 0) + 1
 
 
 def _short(name: str, prefix: str, shared: set[str]) -> str:
@@ -114,6 +126,7 @@ def _summary(
     prefix: str,
     shared: set[str],
     with_shared: bool,
+    views: set[str],
 ) -> data.TableStatus | None:
     """One row per table; returns the selected one."""
     rows: list[dict[str, Any]] = []
@@ -123,11 +136,10 @@ def _summary(
                 "table": _short(s.name, prefix, shared),
                 "rows": s.rows,
                 "version": f"v{s.version}" if s.version is not None else "",
-                "versions": s.n_versions,
                 "columns": s.n_columns,
                 "ƒ columns": s.n_computed,
                 "filled": fill_fraction(s.rows, s.groups),
-                "state": fill_state(s.rows, s.groups),
+                "state": fill_state(s.rows, s.groups, view=s.name in views),
             }
         )
     event = st.dataframe(
@@ -137,7 +149,6 @@ def _summary(
         height=min(420, 38 + 35 * len(rows)),
         column_config={
             "rows": st.column_config.NumberColumn(format="localized"),
-            "versions": st.column_config.NumberColumn(format="%d"),
             "filled": st.column_config.ProgressColumn(
                 min_value=0.0, max_value=1.0, format="percent"
             ),
@@ -150,9 +161,11 @@ def _summary(
     return statuses[picked[0]] if picked else None
 
 
-def _table_detail(t: data.Target, s: data.TableStatus, prefix: str) -> None:
+def _table_detail(
+    t: data.Target, s: data.TableStatus, prefix: str, is_view: bool = False
+) -> None:
     with st.container(border=True):
-        state = fill_state(s.rows, s.groups)
+        state = fill_state(s.rows, s.groups, view=is_view)
         st.subheader(s.name, anchor=False)
         st.markdown(_STATE_BADGES.get(state, ""))
         cols = st.columns(4)
@@ -166,8 +179,10 @@ def _table_detail(t: data.Target, s: data.TableStatus, prefix: str) -> None:
         cols[3].metric("ƒ columns", s.n_computed)
 
         st.markdown("**Computed columns**")
-        if not s.groups:
-            st.caption("None yet — a feature step binds them.")
+        if not s.groups and is_view:
+            st.caption("None: a view's columns come from its SELECT.")
+        elif not s.groups:
+            st.caption("None yet. A feature step adds them.")
         for g in s.groups:
             label = f"ƒ {group_label(g.columns)} ← {g.source}"
             if g.filled is None or not s.rows:
@@ -222,8 +237,8 @@ def _table_detail(t: data.Target, s: data.TableStatus, prefix: str) -> None:
                     "Blob columns not read: " + ", ".join(f"`{c}`" for c in view.hidden)
                 )
         st.caption(
-            "Every row, the image gallery and nearest neighbours: **Browse → "
-            f"Tables**, `{s.name.removeprefix(prefix)}`."
+            "Every row, the image gallery and nearest neighbours are on **Browse → "
+            f"Tables** (`{s.name}`)."
         )
 
 
@@ -236,14 +251,15 @@ def _command_line() -> None:
         with st.form("stats.form"):
             cols = st.columns(2)
             sample = cols[0].number_input(
-                "sample",
+                "Rows to sample",
                 value=5,
                 min_value=0,
                 step=1,
                 help="Rows to sample per table (0 to skip).",
             )
             all_tables = cols[1].checkbox(
-                "all tables", help="Also summarize the shared tables (fineweb_edu)."
+                "Include shared tables",
+                help="Also summarize the shared tables (fineweb_edu).",
             )
             busy = tool_busy("stats")
             go = st.form_submit_button(

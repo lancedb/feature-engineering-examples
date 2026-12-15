@@ -29,6 +29,9 @@ META_KIND = b"computed_column.kind"
 META_EXPRESSION = b"computed_column.expression"
 META_INPUTS = b"computed_column.inputs"
 META_BINDING_ID = b"computed_column.function.binding_id"
+# Refresh bookkeeping the server stamps on the same columns (1.17). Like the
+# keys above it is server-managed: create_table refuses a field that carries it.
+META_REFRESH = b"computed_refresh"
 SCHEMA_META_BINDINGS = b"lancedb::function_bindings"
 
 
@@ -215,7 +218,7 @@ def plain_field(field: pa.Field) -> pa.Field:
     meta = {
         k: v
         for k, v in (field.metadata or {}).items()
-        if not k.startswith(META_COMPUTED)
+        if not k.startswith((META_COMPUTED, META_REFRESH))
     }
     return field.with_metadata(meta) if meta else field.remove_metadata()
 

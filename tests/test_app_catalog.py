@@ -22,7 +22,7 @@ def test_metadata_of_a_hand_built_version_skips_what_it_lacks():
     assert meta["Version"] == "2"
     assert meta["Namespace"] == "fe_examples"
     assert meta["State"] == "active"
-    assert meta["Created (UTC)"] == "2026-01-01T00:00:00+00:00"
+    assert meta["Created (UTC)"] == "2026-01-01 00:00:00"
     assert meta["metadata.owner"] == "fe"
     # Unset runtime settings are left out rather than shown as "None".
     assert "Batch size" not in meta

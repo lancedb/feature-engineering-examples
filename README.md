@@ -26,12 +26,13 @@ with the key delivered as a LanceDB Secret.
 flowchart LR
   HF[("Hugging Face<br/>oxford-iiit-pet")]
   PDFS[("./data/pdfs")]
+  VIDS[("./data/videos")]
   FW[("Hugging Face<br/>fineweb-edu")]
 
   subgraph driver["Your machine (CLIs / app)"]
     ING["fineweb-sample / ingest-*"]
     SQL["fineweb-sql-features"]
-    FN["fineweb-text-stats / image-info / chunk-pdfs<br/>embed / caption / embed-products<br/>synthesize-audio / transcribe-audio<br/>openai-* (optional)"]
+    FN["fineweb-text-stats / image-info / chunk-pdfs<br/>embed / caption / embed-products<br/>synthesize-audio / transcribe-audio<br/>chunk-videos / frame-embed<br/>openai-* (optional)"]
     OPS["jobs / functions / stats / cleanup / app"]
   end
 
@@ -46,6 +47,7 @@ flowchart LR
 
   HF --> ING
   PDFS --> ING
+  VIDS --> ING
   FW -- "stream N rows" --> ING
   ING --> TABLES
   SQL -- "add_columns(computed=...)<br/>refresh_column_async" --> JOBS
@@ -84,7 +86,7 @@ fe_examples/
 │   ├── refresh.py     add_computed_columns / add_function_column (replaces Geneva's backfill runner)
 │   ├── tables.py      write_table, snapshot_table, prefix rules, computed-column metadata
 │   ├── types.py       vector / struct_out / list_of_struct / nullable_input / decision_struct schema builders
-│   ├── views.py       expanded_view_sql / create_expanded_view (a Function in FROM position, 1 → N)
+│   ├── views.py       create_expanded_view (a Function in FROM position, 1 → N) / create_function_view (a Function in the SELECT)
 │   └── jobs.py        Job/JobInfo formatting shared by the CLI, the app and the refresh flow
 ├── examples/     one subpackage per example; each exports EXAMPLE (spec) + step modules
 │   ├── fineweb/  images/  pdf/  text/  audio/  debugging/  video/
@@ -167,7 +169,7 @@ stored once as a Secret by `openai-setup` (see the [OpenAI runbook](#openai-opti
 
 ## What changed vs Geneva
 
-| Geneva v1 | Feature Engineering V2 (this repo, lancedb 0.42) |
+| Geneva v1 | Feature Engineering V2 (this repo, lancedb 0.43) |
 |---|---|
 | `@geneva.udf(data_type=, num_cpus=, num_gpus=, memory=, version=uuid4, manifest=)` | `@function(pip=, conda=, env=, python_version=, gpu: bool, code=)` (`@udf` before 0.42); versions are content-addressed |
 | Scalar, batch (`pa.Array`), and stateful class UDFs; cloudpickled | Same three shapes, shipped as **source text** rather than pickles. Every model Function here is now a **class** with a batch `__call__`. No closures, lambdas or nested definitions |
@@ -180,7 +182,7 @@ stored once as a Secret by `openai-setup` (see the [OpenAI runbook](#openai-opti
 | `on_error=skip_on_error()`, `table.get_errors()` | The policy is server-side; read what it skipped with `table.function_errors(job_id=, column=, limit=)` |
 | Drop a column and re-backfill to change the UDF | Historically the schema froze once a Function column existed. The error string behind the clone fallback is gone since 0.41 — **unverified on the cluster**, so the fallback stays for now |
 | UDF over another UDF's column | Still blocked as far as this repo has tested (computed-on-computed): the pdf Functions stay fused, audio still snapshots |
-| `@geneva.chunker` UDTFs, `create_udtf_view`, MV-hosted UDFs | A **Function in a view's `FROM` position** yields one row per element it returns, and `UNNEST(col)` expands a list column. See the [video example](fe_examples/examples/video/README.md) |
+| `@geneva.chunker` UDTFs, `create_udtf_view`, MV-hosted UDFs | A **Function in a view's `FROM` position** yields one row per element it returns, and `UNNEST(col)` expands a list column. A materialized view refuses Function columns (server 1.17): call the Function in the view's `SELECT` instead. See the [video example](fe_examples/examples/video/README.md) |
 | `--mode local` (local Lance + Ray) | Remote only |
 | — | **New:** Secrets (`db.create_secret` + `EnvVarSecret`; the OpenAI steps use them), Function namespaces, `db.pause_job`/`resume_job` |
 
@@ -203,28 +205,32 @@ Run it from the repository root: Streamlit reads the theme from
 `streamlit run`: `uv run app --server.port 8502`, or
 `make run ARGS="--server.port 8502"`.
 
-- **Overview**: the target (database, region, prefix, namespace, GPU default)
-  and a card per example with its step chain and which of its tables exist.
+- **Overview**: the Function namespace and default worker, and a card per
+  example with its numbered steps and which of its own tables exist (the
+  OpenAI card also names the examples whose tables it reads).
 - **Text · Media**: a page per example (FineWeb-Edu, Product search, OpenAI;
-  Images, PDFs, Audio, Video; the Debugging demos stay CLI only). Each
-  shows the pipeline's status (rows, and how much of each computed column is filled), a tab per step
-  with a form generated from the same `Param` spec as the CLI, and the example's
-  tables. **Run** launches the step's console script with the sidebar's
-  settings, shows the exact `uv run …` line, and streams its output.
+  Images, PDFs, Audio, Video; the Debugging demos stay CLI only). Each shows
+  the status of its tables (rows, and how much of each computed column is
+  filled; views are marked), a numbered tab per step ("1 - Ingest images")
+  with its `uv run` command and a form generated from the same `Param` spec as
+  the CLI, and the example's tables. **Run** launches the step's console
+  script with the sidebar's settings, shows the exact `uv run …` line, and
+  streams its output.
 - **Browse**: **Tables** (a SQL `where` filter, schema with `ƒ` on computed
-  columns, row detail with images, audio and the 5 nearest neighbours by a
-  vector column, an image gallery), **Jobs** (the newest 100 to 1,000 jobs,
+  columns, image thumbnails in the grid, row detail with images, audio and the
+  5 nearest neighbours by a vector column, an image gallery), **Stats** (every
+  example table's rows, version and how full its computed columns are; select
+  one for fill progress per column, its schema, vector norms and sample rows;
+  the `uv run stats` report is in an expander), **Jobs** (the newest 100 to 1,000 jobs,
   filtered by status and table, example tables only by default; follow, cancel),
   **Functions** (catalog versions; for each, a metadata table, its signature,
   and the source this repo ships for it, highlighted and marked as matching the
   version's source digest or not, since the catalog keeps only the digest; drop)
   and **Runs** (every command the app has started, with its full output to
   download).
-- **Tools**: **Stats** (every example table's rows, versions and how full its
-  computed columns are; select one for fill progress per column, its schema,
-  vector norms and sample rows; the `uv run stats` report is in an expander),
-  **Cleanup** (dry run first, then confirm) and **Delete table** (type the name;
-  refuses `fineweb_edu` and anything without the prefix).
+- **Tools**: **Cleanup** (dry run first, then confirm) and **Delete table**
+  (pick or type the name; refuses `fineweb_edu` and anything without the
+  prefix).
 
 The sidebar holds the target: the config path, a `db_uri` override and the log
 level; **Reconnect** drops the cached reads. Runs belong to the server process,
@@ -277,7 +283,7 @@ uv run chunk-pdfs                            # one fused Function → page_count
 
 ```bash
 uv run ingest-products --rows 200            # synthetic catalog (product_id, title, description, category, word_count)
-uv run embed-products                        # MiniLM embedding as a Function column (replaces the Geneva materialized view) + demo
+uv run embed-products                        # MiniLM embedding as a Function column + semantic search demo
 ```
 
 ### Audio round trip
@@ -300,9 +306,10 @@ uv run chunk-videos                              # Function in the view's FROM p
 uv run frame-embed                               # a video_frames view whose SELECT calls the shared OpenCLIP Function
 ```
 
-Not yet run against the cluster — see
-[`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md)
-for what still needs confirming.
+All three steps ran on the demos cluster on 2026-12-10: 2 videos became 33
+clips, and `video_frames` got 33 unit-length embeddings on a GPU worker. The
+[video README](fe_examples/examples/video/README.md) covers the design, the
+cluster runs and what is still open.
 
 ### Debugging
 
@@ -622,7 +629,7 @@ refuse `fineweb_edu`.
 | `StaleFunctionBinding: … is bound to openai_…@1, but this step built …@2` | The Function changed (source or pin). Re-run the OpenAI step with `--reset` |
 | `StaleFunctionBinding: … is bound with …, but this run asked for …` | A binding's settings (a model, a checkpoint) are fixed when its column is declared. Re-run with the bound settings, or start over as the message says (`--reset` for the OpenAI steps) |
 | `ProbeFailedError: the OpenAI probe did not pass` | See the `status` table in the [OpenAI runbook](#openai-optional). The Secret is stored; fix the cause and re-run `openai-setup` |
-| `404 Route not found` on a Function or Secret call | The client is older than the cluster's API. `uv sync` to lancedb 0.42 or later |
+| `404 Route not found` on a Function or Secret call | The client is older than the cluster's API. `uv sync` to the pinned lancedb (0.43.0b8 or later) |
 
 ## Bug-bash notes
 
@@ -723,7 +730,8 @@ error payload instead of a release:
   `word_count`; are all four siblings filled? The step logs per-column NULL
   counts and refreshes a still-all-NULL sibling by name.
 - **Environment bake time** — first `fineweb-embed`/`embed` registration
-  (torch + sentence-transformers / open_clip) vs the 30-min tool timeout.
+  (torch + sentence-transformers / open_clip) against `register_timeout_min`
+  (45 minutes by default).
 - **`rows_failed` semantics** — `demo-errors`: does the job fail after 3 attempts,
   how long does that take, does `job.failure()` carry the Python exception text?
 - **Raw job states** — the SDK normalizes to running/finished/failed/cancelled;
