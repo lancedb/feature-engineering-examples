@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2 (setup-uv has no floating v10 tag)
 
       # tools/build.py reads the step spec, the console scripts and the package
       # versions from the repo's own environment. No extras are needed.
