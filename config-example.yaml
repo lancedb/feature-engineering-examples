@@ -26,14 +26,6 @@ table_prefix: "fe_examples_"
 # GPU capacity, and the small demo row counts run fine on CPU.
 gpu: false
 
-# Python minor version the remote workers bake Function environments for. Must
-# be set explicitly: the SDK defaults to the *client's* interpreter version.
-python_version: "3.12"
-
-# Optional Hugging Face token, forwarded to Functions that download gated
-# models (stored in the Function catalog as an env var -- treat accordingly).
-# hf_token: "hf_..."
-
 # The OpenAI key has no setting here, on purpose: it is used once and stored on
 # the cluster as a LanceDB Secret. `OPENAI_API_KEY=sk-... uv run openai-setup`
 

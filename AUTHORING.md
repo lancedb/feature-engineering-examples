@@ -39,10 +39,10 @@ Both are incremental and safe to re-run.
 
 ## 3. The Function recipe
 
-FEv2 ships a Function as **source text**. `lancedb.function` (`udf` before 0.42) reads the
-function's source, re-emits imports of installed modules, inlines referenced
-module globals that are literals, and rejects everything else. That gives one
-shape every Function in this repo follows:
+FEv2 ships a Function as **source text**. `lancedb.function` reads the
+function's or class's source, re-emits its imports, copies in the module
+globals it references, and rejects what it cannot ship. That gives one shape
+every Function in this repo follows:
 
 ```python
 # fe_examples/examples/<example>/<name>.py
@@ -53,7 +53,7 @@ import pyarrow as pa
 from fe_examples.core.functions import package_udf
 from fe_examples.core.types import input_schema, nullable_input, struct_out
 
-MIN_LEN = 3  # literal constants: inlined into the artifact
+MIN_LEN = 3  # module constants: copied into the artifact
 
 
 def text_shape(text: str) -> dict:
@@ -86,22 +86,37 @@ Function pins `gpu=False`: with `gpu: true` in the config it would otherwise
 hold a GPU for scalar work, and lancedb 0.42.0b20 warns about exactly that
 ("GPU Function … uses a scalar callable") every time it is built.
 
-Rules (the packager raises at build time if you break them; `package_udf` adds
-friendlier messages for the common ones):
+Rules. lancedb raises at build time, with a message that names the fix, if you
+break rule 1 or 3, and warns about rule 2. `package_udf` adds no checks of its
+own; `tests/test_functions.py` asserts lancedb still rejects each rule 1 shape.
 
 1. **Module-level `def` or `class`.** No closures, lambdas, `functools.partial`,
-   decorators other than `@function`, `*args`/`**kwargs`, or parameter defaults on the
-   callable. A nested class is rejected — it would capture its enclosing scope.
+   bound methods, decorated wrappers (`functools.lru_cache`), `*args`/`**kwargs`,
+   or parameter defaults on the callable (the error points you to class
+   initialization fields). A nested class is rejected: it would capture its
+   enclosing scope.
 2. **Everything inside the body.** Imports and helper functions live in the body.
-   Modules from this package are not installed on the worker.
+   Modules from this package are not installed on the worker: lancedb turns a
+   reference to one into an import and warns ("a local module the Function's
+   environment may not be able to import"), and the worker then fails on it.
    *(`function(code=[module, ...])`, new in 0.41, ships real modules with the Function.
    Unused here so far; see §7.)*
-3. **Module globals are literals or `None`.** `MODEL_ID = "..."`, `DIM = 384`.
-   A dict, list, or loaded model at module scope is rejected. `globals_override`
-   rebinds these before packaging, so the overridden literal is inlined.
+3. **Module globals are copied by value.** lancedb 0.43 copies `None`, bool,
+   int, str, bytes and finite floats; tuples, lists, dicts, sets and frozensets
+   of those; PyArrow types, fields and schemas; and NumPy arrays and scalars of
+   bool, integer and float dtypes (up to 1 MiB of source each). A loaded model
+   or any other object at module scope is rejected ("unsupported global value of
+   type …"): create it in the body or in `__init__`. The copy is taken at build
+   time, and a worker's changes stay in its own process. `globals_override`
+   rebinds a constant before packaging, so the new value is the one copied.
    Reach for it only when the value changes the **output schema** (a vector
-   width), since that is part of the Function's identity; anything else that
-   varies per binding is an initialization field (rule 9).
+   width, a question set), since that is part of the Function's identity;
+   anything else that varies per binding is an initialization field (rule 9).
+   Some builders still override other values. `pdf/document.py` (chunk sizes)
+   and `debugging/faulty.py` (`FAIL_EVERY`) are bound as table columns and
+   could take initialization fields instead. `video/clips.py` (clip length) and
+   the CLIP checkpoint for `video` frame-embed reach the server as a view's
+   SQL, which passes no initialization values (§6).
 4. **Outputs are non-nullable.** Return a neutral value for NULL/garbage input
    (`0`, `""`, `[]`, zero vector, empty struct). A raise fails the whole refresh job.
 5. **Declare nullable inputs — always.** A bare `text: str` hint is a
@@ -146,8 +161,11 @@ friendlier messages for the common ones):
    the ranges the body reads. Read **forward** — a reader re-fetches what it has
    already passed. `video/clips.py` is the worked example; a few-MB image or PDF
    stays plain `binary`.
-7. **`python_version` is pinned by config** (3.12); never rely on the default,
-   which is the client's interpreter.
+7. **The worker runs the client's Python.** `lancedb.function` defaults
+   `python_version` to the interpreter that builds the Function, and
+   `requires-python` pins that to 3.12, so a body runs remotely under the
+   version the offline tests ran it under. Bump `requires-python` and the
+   pins in `package_specs.py` together.
 7b. **A Function name holds only alphanumerics and underscores.** The example
    prefix is a catalog *namespace*, not part of the name: `cfg.function(name)`
    is bare and `cfg.namespace_path` carries `["fe_examples"]`, which
@@ -421,12 +439,14 @@ over a Blob V2 column (rule 6b), and Secrets (§8).
 
 `config.yaml` is gitignored and holds the API key. `load_config` also accepts
 `LANCEDB_API_KEY` / `LANCEDB_HOST_OVERRIDE` from the environment. Worker-side
-environment variables go on the Function via `package_udf(env=...)`; they are
-stored in the catalog in plaintext, so `hf_token` is only forwarded when a
-builder passes `needs_hf_token=True`.
+environment variables go on the Function via `package_udf(env=...)`, layered
+over `DEFAULT_WORKER_ENV` (the model cache paths). They are stored with the
+Function in plaintext and `functions describe` shows them, so lancedb's own
+docstring says `env` is not for credentials.
 
-A credential that must not be stored in plaintext is a **Secret**
-(`fe_examples/core/secrets.py`). Store it once with `ensure_secret`, then
+A credential is a **Secret** (`fe_examples/core/secrets.py`). That includes a
+Hugging Face token, should a gated model ever need one: no example does, and
+the config has no setting for it. Store it once with `ensure_secret`, then
 register the Function with the binding:
 
 ```python
@@ -445,7 +465,7 @@ arrive as `JobFailedError` instead, and `core/secrets.py` handles both. `openai-
 ## 9. Checklists
 
 **New Function**
-- [ ] module-level plain `def`, imports/helpers inside, literal constants, `_X = None` cache
+- [ ] module-level `def` or class, imports/helpers inside, constants lancedb can copy (rule 3)
 - [ ] NULL input handled; never returns `None`; never raises for bad rows
 - [ ] `input_schema` + `output_schema` when the hint grammar does not cover the types
 - [ ] `build_*_udf(cfg, ...)` with `pip=pip_list(...)` or `conda=`; `gpu=None` for a

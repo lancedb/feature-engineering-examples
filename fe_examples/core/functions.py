@@ -1,18 +1,18 @@
-"""Package plain Python functions as Functions and register them once.
+"""Package plain Python functions and classes as Functions and register them once.
 
-Feature Engineering V2 ships a Function as *source text*: ``lancedb.function``
-reads the function's source, re-emits module-level imports, inlines referenced
-module globals that are literals, and rejects everything else (closures,
-classes, decorators, defaults, helpers defined in this package). Every example
-Function is therefore a module-level ``def`` with its helpers nested inside, and
-the only "parameters" it can take are module constants — which is what
-:func:`package_udf`'s ``globals_override`` rebinds before packaging so the
-value is inlined into the shipped source.
+Feature Engineering V2 ships a Function as *source text*. ``lancedb.function``
+reads the function's or class's source, re-emits its imports, copies in the
+module globals it references, and rejects what it cannot ship (closures,
+lambdas, ``functools.partial``, bound methods, decorated wrappers, parameter
+defaults on the callable, nested classes, unannotated ``__init__`` parameters)
+with an error that names the fix. :func:`package_udf` adds only what this repo
+needs on top: the worker environment, the GPU default, the catalog name, and
+``globals_override``, which rebinds a module constant before packaging so the
+new value is what the shipped source carries.
 """
 
 from __future__ import annotations
 
-import inspect
 import logging
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -46,77 +46,6 @@ DEFAULT_WORKER_ENV: dict[str, str] = {
 }
 
 
-def _check_packageable(target: Callable[..., Any] | type) -> None:
-    """Fail early, with a pointed message, on the shapes ``udf`` cannot ship."""
-    if inspect.isclass(target):
-        _check_packageable_class(target)
-        return
-    if not inspect.isfunction(target):
-        raise TypeError(
-            f"{target!r} is not a plain function or class; Functions cannot be "
-            "bound methods or functools.partial objects"
-        )
-    if target.__module__ == "__main__":
-        raise TypeError(
-            f"{target.__name__} is defined in __main__; move it into an importable "
-            "module so its source can be packaged"
-        )
-    if target.__closure__:
-        raise TypeError(
-            f"{target.__name__} captures closure variables; Functions must be "
-            "module-level defs (use module constants + globals_override instead)"
-        )
-    _check_no_defaults(target, target.__name__)
-
-
-def _check_no_defaults(fn: Callable[..., Any], label: str, *, skip: int = 0) -> None:
-    """Reject parameter defaults, which the Function grammar does not carry."""
-    for p in list(inspect.signature(fn).parameters.values())[skip:]:
-        if p.default is not inspect.Parameter.empty:
-            raise TypeError(
-                f"{label}: parameter {p.name!r} has a default; Function "
-                "parameters cannot have defaults"
-            )
-
-
-def _check_packageable_class(cls: type) -> None:
-    """A class Function: ``__init__`` once, ``__call__`` per row or batch.
-
-    ``__init__`` parameters become the Function's *initialization fields* —
-    per-binding constants — so unlike ``__call__`` they may carry defaults; a
-    default is what makes the field nullable (omittable at bind time).
-    """
-    if cls.__module__ == "__main__":
-        raise TypeError(
-            f"{cls.__name__} is defined in __main__; move it into an importable "
-            "module so its source can be packaged"
-        )
-    if "." in cls.__qualname__:
-        raise TypeError(
-            f"{cls.__qualname__} is not defined at module level; a nested class "
-            "would capture its enclosing scope"
-        )
-    call = cls.__dict__.get("__call__")
-    if call is None or not callable(call):
-        raise TypeError(
-            f"{cls.__name__} has no __call__; a class Function is called through it"
-        )
-    _check_no_defaults(call, f"{cls.__name__}.__call__", skip=1)
-    init = cls.__dict__.get("__init__")
-    if init is not None:
-        annotations = getattr(init, "__annotations__", {})
-        missing = [
-            p.name
-            for p in list(inspect.signature(init).parameters.values())[1:]
-            if p.name not in annotations
-        ]
-        if missing:
-            raise TypeError(
-                f"{cls.__name__}.__init__: {missing!r} lack annotations; an "
-                "initialization field needs one to get an Arrow type"
-            )
-
-
 def package_udf(
     target: Callable[..., Any] | type,
     *,
@@ -129,40 +58,51 @@ def package_udf(
     conda_channels: list[str] | tuple[str, ...] = (),
     env: Mapping[str, str] | None = None,
     gpu: bool | None = None,
-    needs_hf_token: bool = False,
     globals_override: Mapping[str, object] | None = None,
 ):
-    """Apply ``lancedb.function`` (``udf`` before 0.42) to a module-level function or class.
+    """Apply ``lancedb.function`` to a module-level function or class.
+
+    lancedb checks the shape itself, so this adds no checks of its own beyond
+    ``globals_override`` naming a constant that exists. What it adds:
+
+    - ``name`` goes through ``cfg.function`` (bare: the example prefix is the
+      ``fe_examples`` namespace, ``cfg.namespace_path``).
+    - ``env`` is layered over :data:`DEFAULT_WORKER_ENV`, which keeps the model
+      caches in the sandbox's one writable path. It is stored with the Function
+      and shown by ``functions describe``, so it is not for credentials: bind a
+      Secret instead (``fe_examples.core.secrets``).
+    - ``gpu`` defaults to ``cfg.gpu``.
+    - ``globals_override`` temporarily rebinds module-level constants the body
+      references (``DIM``, ``FAIL_EVERY``…), so lancedb copies the new value into
+      the shipped source, then restores them so local calls keep the defaults.
+      A value must be one lancedb can copy: ``None``, bool, int, str, bytes,
+      finite float, a tuple/list/dict/set of those, a PyArrow type, field or
+      schema, or a NumPy array. Each distinct value packages as its own
+      content-addressed Function version.
+
+    The worker's Python is lancedb's default, the version of the interpreter
+    that builds the Function. ``requires-python`` pins that to 3.12, so the
+    bodies run remotely under the version the offline tests run them under.
 
     A **class** is the stateful form: ``__init__`` runs once per remote
-    instance (load the model there), ``__call__`` runs per row or per batch,
-    and an optional ``close()`` runs when the instance retires. Its annotated
-    ``__init__`` parameters become *initialization fields* — constants of each
-    binding, passed alongside the column references.
-
-    ``name`` goes through ``cfg.function`` (bare: the example prefix is the
-    ``fe_examples`` namespace, ``cfg.namespace_path``);
-    ``python_version`` comes from the config so the worker bake matches;
-    ``gpu`` defaults to ``cfg.gpu``. ``globals_override`` temporarily rebinds
-    module-level constants referenced by the body (``MODEL_ID``, ``FAIL_EVERY``…)
-    so the overridden literal is inlined into the shipped source, then restores
-    them so local calls keep the defaults. Override values must be literals
-    (``None``/bool/int/float/str/bytes/tuple) — the same rule the packager applies.
+    instance, ``__call__`` runs per row or per batch, and an optional
+    ``close()`` runs when the instance retires. Its annotated ``__init__``
+    parameters become *initialization fields*: constants of each binding,
+    passed alongside the column references.
     """
     from lancedb.functions import function as lancedb_function
 
-    _check_packageable(target)
-    module = sys.modules[target.__module__]
+    # Looked up leniently: a target lancedb rejects (a builtin, a partial) may
+    # have no module, and lancedb's error is the one worth seeing.
+    module_name = getattr(target, "__module__", None) or ""
+    module = sys.modules.get(module_name)
     overrides = dict(globals_override or {})
     for key in overrides:
         if not hasattr(module, key):
             raise AttributeError(
-                f"{target.__module__} has no module constant {key!r} to override"
+                f"{module_name or target!r} has no module constant {key!r} to override"
             )
-    worker_env = dict(DEFAULT_WORKER_ENV)
-    if needs_hf_token and cfg.hf_token:
-        worker_env["HF_TOKEN"] = cfg.hf_token
-    worker_env.update(env or {})
+    worker_env = {**DEFAULT_WORKER_ENV, **(env or {})}
 
     saved = {key: getattr(module, key) for key in overrides}
     try:
@@ -177,7 +117,6 @@ def package_udf(
             conda=tuple(conda),
             conda_channels=tuple(conda_channels),
             env=worker_env,
-            python_version=cfg.python_version,
             gpu=cfg.gpu if gpu is None else bool(gpu),
         )
     finally:
