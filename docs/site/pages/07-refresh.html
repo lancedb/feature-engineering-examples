@@ -66,7 +66,7 @@
         <div class="card">
           <div class="k">Auto refresh</div>
           <h4>Refreshes nobody called</h4>
-          <p><code>auto_refresh_enabled</code> schedules refreshes, and <code>auto_refresh_interval_seconds</code> sets the least gap between them. Computed columns also need the deployment's <code>column_refresh.enabled</code>, off by default. On db://demos the bind-time refresh ran first and computed every row, so the bulk step (see {{p:p18}}), binds with it off.</p>
+          <p><code>auto_refresh_enabled</code> schedules refreshes, and <code>auto_refresh_interval_seconds</code> sets the least gap between them. Computed columns also need the deployment's <code>column_refresh.enabled</code>, off by default. A refresh the server starts at bind time can run first and compute every row, which is why the bulk step binds with it off (see {{p:p18}}).</p>
         </div>
       </div>
     </div>

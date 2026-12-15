@@ -1,7 +1,7 @@
   <div class="content">
     <p class="eyebrow rule">Media › Images · 4 steps</p>
     <h1 class="h-page">Images</h1>
-    <p class="lede" style="max-width:690px">Pet photos from the Oxford-IIIT Pet dataset, and three Function columns on one table: image facts from Pillow, OpenCLIP embeddings and BLIP captions. The example also tests whether the server accepts a second and a third Function binding on a single table.</p>
+    <p class="lede" style="max-width:690px">Pet photos from the Oxford-IIIT Pet dataset, and three Function columns on one table: image facts from Pillow, OpenCLIP embeddings and BLIP captions.</p>
 
     <div class="frame" style="margin-top:16px">
       <div class="bar"><span class="tag">App</span><span class="url">Media › Images · Status</span><span class="right">db://demos</span></div>
@@ -52,7 +52,7 @@
           <tr><td class="m">keeshond_112</td><td>a dog laying in the grass</td></tr>
           <tr><td class="m">german_shorthaired_132</td><td>a dog standing in the snow</td></tr>
         </table>
-        <p style="margin-top:10px; font-size:9.4px">All three bindings landed on <code>fe_examples_images</code> itself. Had the server refused one, the step would copy the base columns to <code>fe_examples_images__embedding</code> or <code>…__caption</code> and bind there. CLIP puts a Ragdoll, another long-haired cat, nearest the Maine Coon; next comes a keeshond, a fluffy dog.</p>
+        <p style="margin-top:10px; font-size:9.4px">If the server refuses a second or third Function column, the step copies the base columns to <code>fe_examples_images__embedding</code> or <code>…__caption</code> and binds there (see <code>on_binding_conflict</code> in {{p:p32}}). CLIP puts a Ragdoll, another long-haired cat, nearest the Maine Coon; next comes a keeshond, a fluffy dog.</p>
       </div>
     </div>
 

@@ -18,9 +18,24 @@ Functions, with the key delivered as a LanceDB Secret.
 - Adding a step or a Function? Read [`AUTHORING.md`](AUTHORING.md).
 - Chunking one row into many (video): [`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md).
 - Rather use a browser? `make run` serves the [Streamlit app](#web-app-streamlit).
-- Rather read a guide? [`docs/site/`](docs/site/README.md) builds a site about
-  Functions and the app (`make -C docs/site serve`), published to GitHub Pages
-  from `main`.
+- Rather read a guide? See [the guide](#guide) below.
+
+## Guide
+
+[**LanceDB Functions, by example**](https://lancedb.github.io/feature-engineering-examples/)
+is a guide to this repo and the feature it exercises. Part one explains
+Functions from the LanceDB Enterprise docs: where computation runs, registering,
+binding and refreshing, writing a Function, Secrets and failed rows. Part two
+walks through the app and each example page, with screenshots taken on
+`db://demos`. Part three covers the Browse viewers (tables, rows, jobs,
+Functions, stats, runs) and the tools that drop tables. Part four is reference:
+every command and step option, the `config.yaml` keys, troubleshooting and a
+glossary.
+
+The site is private: open it while signed in to a GitHub account that can
+read this repo. It is built from [`docs/site/`](docs/site/README.md)
+and redeployed when a push to `main` changes the site or the package it
+documents; `make -C docs/site serve` builds and serves it locally.
 
 ## How it works
 

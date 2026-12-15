@@ -21,7 +21,7 @@
         <ol class="callouts small">
           <li><span class="n">1</span><p><b>Versions.</b> Pick <i>(all)</i> or one Function. Each row is a version, newest first, with its state, image digest and creation time in UTC.</p></li>
           <li><span class="n">2</span><p><b>Drop version.</b> Asks first. Tables bound to the version keep their columns but can no longer refresh them.</p></li>
-          <li><span class="n">3</span><p><b>Metadata.</b> What the server stored: namespace, object id, location (masked here), source, runtime and image digests, the Python build, entrypoint and interface. <i>Requires</i> says what a worker needs, here a CPU and kernel 5.15.0 or later.</p></li>
+          <li><span class="n">3</span><p><b>Metadata.</b> What the server stored: namespace, object id, location, source, runtime and image digests, the Python build, entrypoint and interface. <i>Requires</i> says what a worker needs, here a CPU and kernel 5.15.0 or later.</p></li>
           <li><span class="n">4</span><p><b>Signature.</b> Arrow types in and out. <code>image_info</code> takes a nullable <code>binary</code> blob and returns <code>file_size</code>, <code>width</code>, <code>height</code> and <code>mode</code>.</p></li>
           <li><span class="n">5</span><p><b>Source check.</b> The app packages the repo's builder again and compares digests: matches, differs, or no digest to compare.</p></li>
           <li><span class="n">6</span><p><b>Packages.</b> The pip pins the repo registers it with, here only <code>pillow==13.0.0</code>.</p></li>
@@ -35,9 +35,9 @@ uv run functions drop image_info --version 1
     </div>
 
     <div class="section" style="margin-top:20px">
-      <p class="eyebrow rule">On db://demos</p>
+      <p class="eyebrow rule">The catalog</p>
       <div class="stats">
-        <div class="stat"><div class="fig">9 of {{n:functions}}</div><div class="desc">of the repo's Functions are registered there. The other eight belong to the OpenAI steps and the debugging demos, which this guide did not run. Each Function step registers its own.</div></div>
+        <div class="stat"><div class="fig">{{n:functions}}</div><div class="desc">Functions defined in the repo. Each appears here the first time its step runs on the database, so a new database lists none.</div></div>
         <div class="stat"><div class="fig">Immutable</div><div class="desc">A new version for each change to code, packages or a baked-in option. Registering unchanged code returns the existing one.</div></div>
         <div class="stat"><div class="fig">fe_examples</div><div class="desc">From the table prefix. The page reads only this namespace; <code>--namespace ''</code> on the CLI lists the root.</div></div>
         <div class="stat"><div class="fig">Digest only</div><div class="desc">The catalog keeps the source's digest, not the source, so the code shown is the repo's copy.</div></div>

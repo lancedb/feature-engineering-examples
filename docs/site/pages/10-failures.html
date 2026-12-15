@@ -4,7 +4,7 @@
     <p class="lede" style="max-width:690px">One bad row need not sink a job. New refreshes default to <b>error_policy="skip"</b>: a row that raises stays empty and is recorded, and the job fails only when more than <b>5%</b> of the rows it evaluated failed. Errors in initialization, infrastructure or publication still fail the job, and older deployments default to <code>fail</code>.</p>
 
     <div class="section" style="margin-top:22px">
-      <p class="eyebrow rule">Seen on db://demos · the demo-errors job</p>
+      <p class="eyebrow rule">Example · the demo-errors job</p>
       <div class="cols" style="grid-template-columns: 1.3fr 1fr; gap:20px; align-items:start; margin-top:12px">
 <pre class="codepanel" style="font-size:7.9px"><span class="label">uv run jobs describe &lt;job_id&gt;, abridged</span>state:    <span class="f">failed</span>
 type:     function_refresh

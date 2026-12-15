@@ -37,6 +37,12 @@ TEXT_RULES = [
         r"|serves as|stands as|looking ahead|despite (the )?challenges|align(s|ed)? with",
     ),
     ("unfilled", r"\{\{|\}\}|\bTODO\b|\bTBD\b|FIXME|lorem ipsum"),
+    # How the screenshots were made belongs on the Sources page, not in the text.
+    (
+        "capture narration",
+        r"this guide did(n't| not)|\bthe shot\b|the screenshot shows|(masked|unticked) here"
+        r"|seen on db://demos|, on db://demos\b",
+    ),
 ]
 # Searched in the text and in every attribute value.
 LEAK = re.compile(
