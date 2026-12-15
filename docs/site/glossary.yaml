@@ -1,0 +1,91 @@
+# Glossary terms. tools/build.py sorts them, groups them by letter, and turns
+# each `page` key into a page number from book.yaml.
+#
+# tag:  docs  the LanceDB Enterprise 1.16.1 docs (docs.lancedb.com)
+#       repo  feature-engineering-examples, its README and code
+#       app   the examples app
+# Definitions stay under 30 words. Backticks mark code.
+
+terms:
+  - {term: Adaptive execution, tag: docs, page: p07, def: "The server tuning a refresh while it runs: rows per part, the resource class of each call, executor processes per worker, and worker count."}
+  - {term: Auto refresh, tag: docs, page: p05, def: "A refresh the server schedules with no call. `add_columns` asks for one by default, so on db://demos binding a Function column starts one."}
+  - {term: Auto-refresh interval, tag: docs, page: p07, def: "`auto_refresh_interval_seconds`: the least time between two scheduled refreshes. Leave it out and the server picks."}
+  - {term: Backfill, tag: docs, page: p11, def: "Geneva's word for filling a column (`table.backfill`). Functions call it a refresh."}
+  - {term: Bake, tag: repo, page: p06, def: "Building a Function version's worker image from its packages. Steps wait up to `register_timeout_min` (45 minutes); an unchanged package set reuses its image."}
+  - {term: Batch Function, tag: docs, page: p06, def: "A Function whose parameters are all `pyarrow.Array`, called once per batch of rows. It declares both its input and output schemas."}
+  - {term: "`batch_size`", sort: batch_size, tag: docs, page: p06, def: "The most rows in one Function call. Fixed in the version; part sizing still decides how many rows a part holds."}
+  - {term: Binding, tag: docs, page: p05, def: "Applying a version to a table's columns, as in `fn(text=col(\"text\"))` inside `add_columns`. It declares the output column and computes nothing itself."}
+  - {term: Blob v2, tag: docs, page: p22, def: "LanceDB's managed type for large binary values. The video example keeps each source file in one, so a Function can read it in pieces."}
+  - {term: BlobReader, tag: docs, page: p22, def: "A seekable reader a Function receives in place of bytes, for reading a Blob v2 value a piece at a time."}
+  - {term: Capacity wait, tag: docs, page: p27, def: "The `waiting_for_capacity` status: a job is queued until the cluster has workers for it."}
+  - {term: Checkpoint, tag: docs, page: p07, def: "The started and completed events each part writes. After a worker failure the next attempt skips finished parts and redoes unfinished ones in full."}
+  - {term: Chunker, tag: docs, page: p22, def: "A Function that returns a list, used to turn one row into many. The video example's `video_clips` returns one struct per clip."}
+  - {term: Class Function, tag: docs, page: p06, def: "A Function written as a class: `__init__` runs once per instance, to load a model; `__call__` runs per row or batch."}
+  - {term: Clone fallback, tag: repo, page: p15, def: "With `on_binding_conflict: clone`, the default, a step whose second Function column the server refuses binds a copy of the table instead, such as `fe_examples_fineweb_sample__embedding`."}
+  - {term: Cold start, tag: docs, page: p07, def: "The wait before the first row: admission, placement, image preparation, Python start-up, imports, model download and model initialization."}
+  - {term: Computed column, tag: docs, page: p04, def: "A column the server fills on refresh, from a SQL expression such as `x * 2` or from a Function binding."}
+  - {term: Digest badge, tag: app, page: p28, def: "The badge over a version's source in Browse › Functions: its stored digest matches this repo's source, differs, or is missing."}
+  - {term: Eager transform, tag: docs, page: p04, def: "A SQL expression given to `add_columns` without `computed=`. Existing rows are computed at once instead of waiting for a refresh."}
+  - {term: Environment, tag: docs, page: p06, def: "A Function's `pip`, `conda`, `env`, `python_version` and GPU settings. They define the worker image and are part of the immutable version."}
+  - {term: EnvVarSecret, tag: docs, page: p09, def: "Binds a Secret to an environment variable at registration. The Function reads `os.environ` as usual; the value arrives at job start."}
+  - {term: Error policy, tag: docs, page: p10, def: "What a refresh does when a row raises: `skip` records it and carries on, `fail` stops the job. New refreshes default to skip."}
+  - {term: Example, tag: repo, page: p13, def: "One pipeline in the repo, such as FineWeb-Edu or Video: steps that build on each other's tables. There are {{n:examples}}."}
+  - {term: Executor process, tag: docs, page: p07, def: "A process on a worker that runs Function instances. Adaptive execution changes how many each worker runs."}
+  - {term: Failed-row ceiling, tag: docs, page: p10, def: "`max_failed_fraction`: the share of rows that may fail before a skip-policy refresh fails anyway. 5% on new refreshes."}
+  - {term: Filtered refresh, tag: docs, page: p05, def: "A refresh with `where=`. It recomputes every matching row, filled or not; add `AND col IS NULL` to fill only the gaps."}
+  - {term: Fragment, tag: docs, page: p07, def: "A storage unit of a Lance table, usually one data file. Refresh tracks stale rows per fragment."}
+  - {term: Function, tag: docs, page: p05, def: "A versioned Python callable registered with the database. Bound to a table, it fills a column on the cluster's workers, next to the data."}
+  - {term: Function column, tag: docs, page: p05, def: "A column bound to a Function version, NULL until a refresh fills it. On this server, SQL columns cannot be added to a table once it has one."}
+  - {term: Function version, tag: docs, page: p28, def: "One immutable revision of a Function. New code, packages or baked-in settings publish a new version; unchanged code gets the existing one back."}
+  - {term: Gallery, tag: app, page: p26, def: "A table viewer tab for tables with an image column: the images in a grid, captioned with each row's id."}
+  - {term: Geneva, tag: docs, page: p11, def: "LanceDB's earlier Python UDF framework, still available for existing pipelines. This repo began as a port of its examples."}
+  - {term: GPU class, tag: docs, page: p06, def: "A named GPU pool an operator configures, such as `h100`. List them with `db.list_gpu_classes()` or `SHOW GPU CLASSES`."}
+  - {term: Incremental refresh, tag: docs, page: p07, def: "The default refresh: fill empty rows, recompute only fragments where an input changed. Materialized views have no incremental mode."}
+  - {term: Initialization field, tag: docs, page: p06, def: "A class Function's `__init__` parameter. It is fixed per binding, where ordinary parameters change per row."}
+  - {term: Instance, tag: docs, page: p06, def: "One running copy of a class Function on a worker, with its own loaded state."}
+  - {term: Job, tag: docs, page: p27, def: "Server-side work with an ID, a status and events: a refresh, a registration, a view build. It runs on if the client exits."}
+  - {term: Job handle, tag: docs, page: p05, def: "What an `_async` method returns, with `status()`, `events()`, `wait()` and `cancel()`. Reopen a refresh later with `db.open_job(job_id)`."}
+  - {term: Job type, tag: docs, page: p27, def: "The kind of job: `function_refresh`, `computed_refresh`, `drop_object`, or `query` for SQL-backed work, which cannot be reopened."}
+  - {term: Materialized view, tag: docs, page: p22, def: "A table holding a stored query result. Its SELECT may call Functions, and each refresh rebuilds it in full."}
+  - {term: "`max_concurrency`", sort: max_concurrency, tag: docs, page: p06, def: "The most calls of one Function in flight at once within one execution. Fixed in the registered version."}
+  - {term: Module snapshot, tag: docs, page: p06, def: "What registration captures: the Function's source plus the module-level names it uses. `globals()`, `eval` and closures are refused."}
+  - {term: Namespace, tag: docs, page: p28, def: "A catalog grouping addressed by `namespace_path`. The repo registers its Functions under `fe_examples`."}
+  - {term: Nearest 5, tag: app, page: p26, def: "A row-detail button: the five rows nearest the selected one by the vector column in \"Find similar rows by\"."}
+  - {term: Neutral value, tag: repo, page: p06, def: "What a repo Function returns for NULL input, such as zeros or an empty string, so one empty row cannot fail a refresh."}
+  - {term: Param, tag: repo, page: p13, def: "A step option declared once in the spec. It becomes a CLI flag, `--model-id`, and a form field, \"Model ID\"."}
+  - {term: Part, tag: docs, page: p07, def: "A bounded range of rows, the unit of work and of checkpointing in a Function refresh. The first part is a 10-row probe."}
+  - {term: Status table, tag: app, page: p14, def: "The table at the top of each example page: rows per table, and each computed column with its source and how full it is."}
+  - {term: Probe, tag: repo, page: p17, def: "`openai-setup`'s check from a worker: a free `models.list()` call that reports whether OpenAI is reachable with the bound key."}
+  - {term: Protected table, tag: repo, page: p30, def: "A table Cleanup and Delete table never drop. `fineweb_edu`, the shared source dataset, is the only one."}
+  - {term: Publication, tag: docs, page: p07, def: "Committing finished outputs to the table while a refresh is still running, per fragment or every `publication_interval_rows` rows."}
+  - {term: Quarantine, tag: docs, page: p10, def: "`quarantine_failed`: keeping rows that keep failing out of ordinary and automatic refreshes until someone retries them."}
+  - {term: Rate limiter, tag: repo, page: p18, def: "The bulk embedding Function's per-instance pacing, which shares the account's tokens and requests per minute across worker instances."}
+  - {term: Redaction, tag: docs, page: p09, def: "Replacing each exact occurrence of a bound Secret's value with `[REDACTED]` in recorded messages. Encoded or sliced copies get through."}
+  - {term: Refresh, tag: docs, page: p05, def: "The job that fills a column, started by `refresh_column_async`. It fills empty rows and recomputes rows whose inputs changed."}
+  - {term: Registration, tag: docs, page: p05, def: "Publishing a Function with `create_function_async(fn).wait()`. The server builds an image with its packages and returns a version."}
+  - {term: Resident instance, tag: docs, page: p07, def: "An initialized Function instance kept and reused for later calls. Cached images or model files do not make one."}
+  - {term: Resource budget, tag: docs, page: p06, def: "Fleet-wide ceilings on one refresh: `total_cpu_millis`, `total_memory_bytes`, `total_gpu_count`. Set per refresh, column, Function or deployment."}
+  - {term: Resource class, tag: docs, page: p07, def: "The CPU, memory and GPU size one call runs with. A call near its memory or CPU limit moves up a class."}
+  - {term: Row error record, tag: docs, page: p10, def: "The stored record of one failed row, listed by `function_errors` and retried with `retry_failed`."}
+  - {term: "`row_timeout_seconds`", sort: row_timeout_seconds, tag: docs, page: p06, def: "The deadline for one call on one row or batch, `__init__` excluded. 300 s unless set."}
+  - {term: Rows-per-call ramp, tag: repo, page: p18, def: "The executor's call sizes in each chunk of a split: small calls that grow, then the rest up to `batch_size`. No setting skips it."}
+  - {term: Run, tag: app, page: p14, def: "A step form's submit button. It runs the step's command with the form's values on the app's machine and shows the log."}
+  - {term: Run file, tag: repo, page: p18, def: "The JSON a bulk OpenAI run writes under `reports/openai_bulk/`: plan, timeline, splits, batches, rate-limit state and samples."}
+  - {term: Scalar Function, tag: docs, page: p06, def: "A Function called once per row with plain Python values."}
+  - {term: Secret, tag: docs, page: p09, def: "A named credential stored once, encrypted with the deployment's key, and bound to Functions by name. No API returns its value."}
+  - {term: Sibling columns, tag: repo, page: p05, def: "One top-level column per field of a struct output, bound together in one binding. `text_stats` fills four this way."}
+  - {term: Snapshot table, tag: repo, page: p21, def: "A plain copy of a Function's output, so another Function can read it. The audio example copies `audio` into `audio_wav` for Whisper."}
+  - {term: Split, tag: repo, page: p18, def: "The rows one worker takes from a refresh. A bulk run file records each split."}
+  - {term: Stable row ID, tag: docs, page: p10, def: "A row identifier that survives compaction. Retrying exact rows depends on it."}
+  - {term: Stale value, tag: docs, page: p07, def: "A stored result whose input changed after it was computed. It stays until the next refresh replaces it."}
+  - {term: StaleFunctionBinding, tag: repo, page: p33, def: "The repo's error when a step's column is already bound to a different Function version or settings. Drop the table, ingest again and rerun the step."}
+  - {term: Step, tag: repo, page: p13, def: "One stage of an example, such as `chunk-videos`: a console script and, except in the debugging demos, a tab in the app. There are {{n:steps}}."}
+  - {term: Stop, tag: app, page: p14, def: "Ends the command Run started. A server job it already submitted keeps running; cancel that in Browse › Jobs."}
+  - {term: Table prefix, tag: repo, page: p32, def: "`table_prefix` in config.yaml, `fe_examples_` by default. Every table the examples create starts with it."}
+  - {term: UDF, tag: docs, page: p11, def: "User-defined function: Geneva's term. The Function docs use it mainly for SQL-level calls."}
+  - {term: UNNEST, tag: docs, page: p08, def: "SQL that yields one row per element of a list, repeating the row's other columns."}
+  - {term: Upgrade, tag: docs, page: p10, def: "`upgrade_column`: moving a column to a newer version, recomputing `failed`, `all` or `none` of its rows."}
+  - {term: Vending, tag: docs, page: p09, def: "Looking up a bound Secret's value when a job starts and setting it for every row and retry in that job."}
+  - {term: View, tag: docs, page: p04, def: "A saved query with no stored rows. Every read runs the query, so there is nothing to refresh."}
+  - {term: Worker, tag: docs, page: p07, def: "A cluster compute unit running Function instances. Adaptive execution sets how many a refresh gets; the app's Worker control picks GPU or CPU."}
+  - {term: "ƒ marker", sort: f marker, tag: app, page: p25, def: "The app's mark on computed columns, SQL or Function, in headers, schemas and the Status table."}

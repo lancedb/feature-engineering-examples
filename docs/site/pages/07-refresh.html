@@ -1,0 +1,75 @@
+  <div class="content">
+    <p class="eyebrow rule">How a refresh works</p>
+    <h1 class="h-page">Inside a refresh</h1>
+    <p class="lede" style="max-width:690px">A refresh is a job on the cluster. It works out which rows need computing, cuts them into <b>parts</b> and runs the Function on workers. Each finished part is checkpointed, so when a worker dies the next attempt redoes only the part that was in flight.</p>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Which rows a refresh computes</p>
+      <table class="data" style="margin-top:10px">
+        <tr><th style="width:228px">Call</th><th>Rows it computes</th></tr>
+        <tr><td class="m">refresh_column_async("c")</td><td>Empty rows, plus the fragments where an input changed. Staleness is tracked per fragment, so unchanged rows in a changed fragment are computed again.</td></tr>
+        <tr><td class="m">refresh_column_async("c", where="…")</td><td>Every live row that matches, filled or not. Add <code>AND c IS NULL</code> to fill only the gaps.</td></tr>
+        <tr><td class="m">the same, with nothing new</td><td>No rows, but it is still a job. It can wait for workers like any other before it reports <code>rows_assigned</code> 0.</td></tr>
+        <tr><td class="m">a materialized view refresh</td><td>The whole view, rebuilt from its query.</td></tr>
+      </table>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Parts and checkpoints</p>
+      <div class="cols" style="grid-template-columns: 1fr 1.15fr; gap:22px; align-items:start; margin-top:12px">
+        <ol class="callouts small">
+          <li><span class="n">1</span><p><b>A probe first.</b> The first part is 10 rows. Its speed sets the size of the parts after it, each aimed at about 45 s of work.</p></li>
+          <li><span class="n">2</span><p><b>Logged per part.</b> Each part writes a started and a completed event. A retry skips completed parts and redoes a started one in full, so a part's outside effects, such as API calls, can happen twice.</p></li>
+          <li><span class="n">3</span><p><b>Checked at the end.</b> Finalizing compares the assembled file's checksum with what the parts wrote.</p></li>
+        </ol>
+        <div>
+          <div class="parts">
+            <div class="rl">Attempt 1</div>
+            <div class="bar">
+              <div class="probe" style="flex:0.55">10</div>
+              <div class="done" style="flex:1.2">part 2</div>
+              <div class="done" style="flex:1.7">part 3</div>
+              <div class="fail" style="flex:2.3">part 4 · lost</div>
+              <div style="flex:2.1">part 5</div>
+            </div>
+            <div class="rl">Attempt 2</div>
+            <div class="bar">
+              <div class="probe skip" style="flex:0.55">10</div>
+              <div class="done skip" style="flex:1.2">skipped</div>
+              <div class="done skip" style="flex:1.7">skipped</div>
+              <div class="redo" style="flex:2.3">part 4 · redone</div>
+              <div class="done" style="flex:2.1">part 5</div>
+            </div>
+          </div>
+          <p style="font-size:8.6px; color:var(--muted); margin-top:9px; padding-left:70px">Lavender: the probe. Orange: completed parts. Part widths illustrate parts growing after the probe.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Adaptive execution · resource classes</p>
+      <div class="stats" style="margin-top:12px">
+        <div class="stat"><div class="fig">Memory</div><div class="desc">Using more than 70% of the class limit, or running out, moves a task up to a bigger class.</div></div>
+        <div class="stat"><div class="fig">CPU</div><div class="desc">Holding 85% of the class's CPU for 5 seconds also moves a task up.</div></div>
+        <div class="stat"><div class="fig">Light tasks</div><div class="desc">A task done in under 30 s on at most 25% of its CPU budget drops one class, never below a floor.</div></div>
+        <div class="stat"><div class="fig">batch_size</div><div class="desc">Caps the rows in one Function call. Part sizing still decides the rows in a part.</div></div>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <div class="cardgrid g2">
+        <div class="card">
+          <div class="k">Budgets</div>
+          <h4>Who sets the ceiling</h4>
+          <p><code>total_cpu_millis</code> (1,000 is one core), <code>total_memory_bytes</code> and <code>total_gpu_count</code> cap the whole worker fleet. The refresh call's value wins, then the column's or view's, then the Function's, then the deployment default. <code>gpu_class</code> follows the same order, minus the deployment.</p>
+        </div>
+        <div class="card">
+          <div class="k">Auto refresh</div>
+          <h4>Refreshes nobody called</h4>
+          <p><code>auto_refresh_enabled</code> schedules refreshes, and <code>auto_refresh_interval_seconds</code> sets the least gap between them. Computed columns also need the deployment's <code>column_refresh.enabled</code>, off by default. On db://demos the bind-time refresh ran first and computed every row, so the bulk step (see {{p:p18}}), binds with it off.</p>
+        </div>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Docs</b> · Refreshing a column · Incremental refresh · Checkpointing · Adaptive execution · Auto refresh · Creating a Function · <b>Repo</b> · README run records</p>
+  </div>

@@ -1,0 +1,70 @@
+  <div class="content">
+    <p class="eyebrow rule">Authoring</p>
+    <h1 class="h-page">Writing a Function</h1>
+    <p class="lede" style="max-width:690px">A Function is a Python function or class marked with <code>@function</code>. The SDK turns its type annotations into an Arrow signature and snapshots the source along with the module-level names it uses. The server builds a <b>worker image</b> from the packages the Function declares, and that image belongs to the version.</p>
+
+    <div class="steps" style="margin-top:20px">
+      <div class="step">
+        <div class="head"><span class="num">1</span><span class="lab">Scalar</span></div>
+        <h4>Once per row</h4>
+        <p>Takes and returns Python values. Mark a nullable input <code>Optional[T]</code> or <code>T | None</code>; a plain output type cannot be NULL. <code>image_info</code> and <code>text_stats</code> are scalar.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">2</span><span class="lab">Batch</span></div>
+        <h4>Once per batch</h4>
+        <p>Every parameter is annotated <code>pyarrow.Array</code>, and the Function declares <code>input_schema</code> and <code>output_schema</code>. Use it when the work vectorizes or a model wants a batch.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">3</span><span class="lab">Class</span></div>
+        <h4 class="hot">State that lasts</h4>
+        <p><code>__init__</code> runs once per instance, <code>__call__</code> per row or batch, <code>close()</code> on retirement. Every model Function in the repo is a class whose batch <code>__call__</code> loads the checkpoint on first use.</p>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">In the repo · images/imageinfo.py</p>
+      <div class="cols" style="grid-template-columns: 1.22fr 1fr; gap:18px; align-items:start; margin-top:12px">
+<pre class="codepanel" style="font-size:7.9px"><span class="label">the image_info Function, abridged</span>def image_info(image: bytes) -&gt; dict:
+    from io import BytesIO          <span class="c"># imported on the worker</span>
+    if image is <span class="f">None</span>:               <span class="c"># NULL in, zeros out</span>
+        return {"file_size": 0, "width": 0, "height": 0, "mode": ""}
+    raw = bytes(image)
+    try:
+        from PIL import Image
+        with Image.open(BytesIO(raw)) as img:
+            width, height = img.size
+            mode = str(img.mode)
+    except Exception:               <span class="c"># bad bytes are data, not a failure</span>
+        return {"file_size": len(raw), "width": 0, "height": 0, "mode": ""}
+    return {"file_size": len(raw), "width": int(width),
+            "height": int(height), "mode": mode}
+
+<span class="f">package_udf</span>(image_info, cfg=cfg, name="image_info",
+    input_schema=input_schema(nullable_input("image", pa.binary())),
+    output_schema=struct_out(file_size=pa.int64(), width=pa.int32(),
+                             height=pa.int32(), mode=pa.string()),
+    pip=imageinfo_pip(), gpu=<span class="f">False</span>)
+<span class="c"># package_udf passes these, python_version and env to function()</span></pre>
+        <ol class="callouts small">
+          <li><span class="n">1</span><p><b>What can't be shipped.</b> Registration rejects <code>globals()</code>, <code>eval</code>, <code>sys.modules</code> and closures. <code>code=[module]</code> ships helper modules alongside; the repo nests its helpers inside each body instead.</p></li>
+          <li><span class="n">2</span><p><b>One struct, four columns.</b> <code>image_info</code> returns a struct, and the step binds its fields as sibling columns <code>file_size</code>, <code>width</code>, <code>height</code> and <code>mode</code>. One refresh fills all four.</p></li>
+          <li><span class="n">3</span><p><b>Return a neutral value.</b> A row that raises stays empty and counts toward the refresh's failed-row ceiling (see {{p:p10}}). The repo's Functions return zeros or a status string instead.</p></li>
+          <li><span class="n">4</span><p><b>Initialization fields.</b> Annotated <code>__init__</code> parameters are constants of each binding. <code>--model-id</code> picks a checkpoint without publishing a new version.</p></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Settings on @function</p>
+      <table class="data tight" style="margin-top:10px">
+        <tr><th style="width:196px">Setting</th><th>What it controls</th></tr>
+        <tr><td class="m">pip · conda · conda_channels</td><td>Packages baked into the worker image. They are part of the immutable version, so a new pin means a new version. The docs advise pinning numpy, torch, pyarrow, attrs and pydantic.</td></tr>
+        <tr><td class="m">python_version · env</td><td>The worker's Python and environment variables. Set <code>python_version</code> explicitly: the SDK otherwise sends your own interpreter's version.</td></tr>
+        <tr><td class="m">gpu · gpu_class · gpu_count</td><td>GPU workers. <code>db.list_gpu_classes()</code> or <code>SHOW GPU CLASSES</code> lists the classes; <code>any</code> and <code>default</code> are special values. The repo passes only <code>gpu</code>, from <code>--gpu/--no-gpu</code> or the config.</td></tr>
+        <tr><td class="m">batch_size · max_concurrency · row_timeout_seconds</td><td>Rows per call, calls in flight, and a deadline for each call: 300 s by default, with <code>__init__</code> not counted. A refresh can pass its own values.</td></tr>
+        <tr><td class="m">secrets</td><td>Credentials the Function reads from environment variables at job start (see {{p:p09}}).</td></tr>
+      </table>
+    </div>
+
+    <p class="srcline"><b>Docs</b> · Functions · Creating a Function · Choosing how to compute a column · <b>Repo</b> · images/imageinfo.py · core/functions.py</p>
+  </div>

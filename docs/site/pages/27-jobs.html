@@ -1,0 +1,48 @@
+  <div class="content">
+    <p class="eyebrow rule">Browse › Jobs</p>
+    <h1 class="h-page">Jobs</h1>
+    <p class="lede" style="max-width:690px">Every job the server ran on the example tables, newest first, in any state. Select one to read its whole record: the spec it was given, the result or failure, and every event. The page makes the same reads as <code>uv run jobs</code>.</p>
+
+    <div class="cols" style="grid-template-columns: 452px 1fr; gap:20px; margin-top:16px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Browse › Jobs</span><span class="right">newest 100</span></div>
+        <div class="shot">
+          <img src="img/jobs-list.jpg" alt="The Jobs page: Show newest, Status, Table and Example tables only in one row, the tally by state, and the job grid with coloured status text">
+          <span class="pin" style="left:1%; top:14.2%">1</span>
+          <span class="pin" style="left:1%; top:27.6%">2</span>
+          <span class="pin" style="left:20.3%; top:14.2%">3</span>
+          <span class="pin" style="left:72.2%; top:20.2%">4</span>
+          <span class="pin" style="left:1%; top:37.0%">5</span>
+        </div>
+      </div>
+      <ol class="callouts small">
+        <li><span class="n">1</span><p><b>Show newest.</b> 100, 200, 500 or 1,000 jobs. The listing is paged, and on a busy cluster reading the whole history takes minutes.</p></li>
+        <li><span class="n">2</span><p><b>Tally.</b> A caption under the filters counts every job read by state, before any filter applies.</p></li>
+        <li><span class="n">3</span><p><b>Status and Table.</b> Pick any of running, finished, failed and cancelled, and one table from the listing, named without the prefix.</p></li>
+        <li><span class="n">4</span><p><b>Example tables only.</b> On by default. A shared cluster runs its own jobs too; turn it off to list them.</p></li>
+        <li><span class="n">5</span><p><b>Grid.</b> Status, type, age, creation time in UTC, table and job id. A failed job reads red, a running one blue. Function refresh fills a Function column and Computed refresh a SQL one; Cleanup jobs are maintenance the server starts by itself.</p></li>
+      </ol>
+    </div>
+
+    <div class="cols" style="grid-template-columns: 1fr 360px; gap:20px; margin-top:18px; align-items:start">
+      <ol class="callouts small">
+        <li><span class="n">6</span><p><b>Follow.</b> Re-reads the job every 3 seconds while it runs, as <code>jobs tail</code> does, and stops once it ends.</p></li>
+        <li><span class="n">7</span><p><b>Head.</b> State, job id, target column and age. A running job also gets <b>Cancel job</b>, which asks first; rows already written stay.</p></li>
+        <li><span class="n">8</span><p><b>Progress.</b> From the result once the job ends: the rows assigned, filled, failed and remaining, as far as it reports them. While it runs, completed claims and rows processed.</p></li>
+        <li><span class="n">9</span><p><b>Record.</b> The spec names the Function by namespace, name, version and manifest digest. Below it come the result, any failure, and every event, up to the server's cap of 1,000.</p></li>
+        <li><span class="n">·</span><p>The CLI prints the same record with <code>uv run jobs describe &lt;job-id&gt;</code>, newest events only; <code>--full-events</code> prints them all. For a failed one, see {{p:p10}}.</p></li>
+      </ol>
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">one job</span><span class="right">fineweb_sample.word_count</span></div>
+        <div class="shot">
+          <img src="img/jobs-detail.jpg" alt="One job's record: finished, the job id and target, progress, and the spec with the Function's name, namespace and version">
+          <span class="pin" style="left:1%; top:2.3%">6</span>
+          <span class="pin" style="left:1%; top:10.1%">7</span>
+          <span class="pin" style="left:1%; top:22.6%">8</span>
+          <span class="pin" style="left:1%; top:29.9%">9</span>
+        </div>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · fe_examples/app/views/jobs.py · core/jobs.py · <b>Screens</b> · {{captured}}</p>
+  </div>

@@ -1,0 +1,58 @@
+  <div class="content">
+    <p class="eyebrow rule">Text › FineWeb-Edu · 4 steps</p>
+    <h1 class="h-page">FineWeb-Edu</h1>
+    <p class="lede" style="max-width:690px">The cheapest full pass through the system, and the place to start. It samples web pages from Hugging Face, declares three SQL computed columns, then adds two Function columns to the same table: a pure-Python struct and MiniLM embeddings.</p>
+
+    <div class="frame" style="margin-top:16px">
+      <div class="bar"><span class="tag">App</span><span class="url">Text › FineWeb-Edu · Status</span><span class="right">db://demos</span></div>
+      <div class="shot"><img src="img/fineweb-status.jpg" alt="The Status table: the computed columns on fineweb_sample, each filled to 100%"></div>
+    </div>
+
+    <div class="steps" style="margin-top:16px">
+      <div class="step">
+        <div class="head"><span class="num">1</span><span class="lab">fineweb-sample</span></div>
+        <h4>Sample the corpus</h4>
+        <p>Streams <code>--rows</code> documents (2,000 by default, 200 to 2,000 tokens each) from <code>HuggingFaceFW/fineweb-edu</code> into <code>fineweb_sample</code>, replacing it.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">2</span><span class="lab">fineweb-sql-features</span></div>
+        <h4>SQL goes first</h4>
+        <p><code>char_count</code>, <code>tokens_per_kchar</code> and <code>is_long</code>, one <code>computed_refresh</code> job each. Nothing can be added once a Function column exists.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">3</span><span class="lab">fineweb-text-stats</span></div>
+        <h4 class="hot">One struct, four columns</h4>
+        <p><code>text_stats</code> needs no packages. Its struct becomes <code>word_count</code>, <code>sentence_count</code>, <code>avg_word_len</code> and <code>type_token_ratio</code>.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">4</span><span class="lab">fineweb-embed</span></div>
+        <h4>MiniLM embeddings</h4>
+        <p><code>all-MiniLM-L6-v2</code>, 384 dimensions, torch on the worker. Then a search by one row's own vector.</p>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:16px">
+      <p class="eyebrow rule">What the steps wrote, on db://demos</p>
+      <div class="cols" style="grid-template-columns: 1.15fr 1fr; gap:20px; margin-top:10px; align-items:start">
+        <div>
+          <table class="data tight small">
+            <tr><th>token_count</th><th>char_count</th><th>word_count</th><th>sentence_count</th><th>avg_word_len</th><th>type_token_ratio</th></tr>
+            <tr><td class="m">845</td><td class="m">3,665</td><td class="m">651</td><td class="m">37</td><td class="m">4.49</td><td class="m">0.48</td></tr>
+            <tr><td class="m">1,055</td><td class="m">5,255</td><td class="m">869</td><td class="m">37</td><td class="m">4.92</td><td class="m">0.52</td></tr>
+          </table>
+          <p style="margin-top:7px; font-size:9.2px"><code>token_count</code> comes with the dataset, <code>char_count</code> is SQL, and the other four come from one Function; each row holds all six. Step 3 refreshes the SQL columns too, and finds nothing new for them. Most of its time goes on registering <code>text_stats@1</code>, which builds a worker image.</p>
+        </div>
+        <div>
+          <table class="data tight small">
+            <tr><th>Nearest by MiniLM, to row 0</th><th style="width:58px">distance</th></tr>
+            <tr><td>The Independent Jane …</td><td class="m">0</td></tr>
+            <tr><td>Thomas Nelson Publishers has a new line …</td><td class="m">0.99</td></tr>
+            <tr><td>Women's rights, the unfinished struggle …</td><td class="m">1.17</td></tr>
+          </table>
+          <p style="margin-top:7px; font-size:9.2px"><code>minilm_embedding@1</code> filled every row. Row 0 comes back first, at distance 0, because the search uses its own vector. The second Function column landed on <code>fineweb_sample</code> itself, so the clone fallback did not fire.</p>
+        </div>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · examples/fineweb · README, fineweb-edu runbook · <b>Cluster</b> · run logs, {{captured}}</p>
+  </div>

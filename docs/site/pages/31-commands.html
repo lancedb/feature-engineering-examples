@@ -1,0 +1,49 @@
+  <div class="content">
+    <p class="eyebrow rule">Reference</p>
+    <h1 class="h-page">The command line</h1>
+    <p class="lede" style="max-width:690px">Every step is a console script, and so are the tools behind Jobs, Functions, Stats, Cleanup and Delete table: <b>{{n:scripts}} commands</b>, all run with <code>uv run</code>. <code>--help</code> lists a command's options; a step's form has the same ones under plain labels.</p>
+
+    <div class="section" style="margin-top:20px">
+      <p class="eyebrow rule">All {{n:scripts}} scripts · generated from pyproject.toml and the step spec</p>
+      <div style="margin-top:12px">{{script_list}}</div>
+    </div>
+
+    <div class="section" style="margin-top:16px">
+      <p class="eyebrow rule">Options every command takes</p>
+      <table class="data tight" style="margin-top:8px">
+        <tr><th style="width:150px">Option</th><th>Meaning</th></tr>
+        <tr><td class="m">--config PATH</td><td>The config file; <code>./config.yaml</code> by default.</td></tr>
+        <tr><td class="m">--db-uri TEXT</td><td>Use another database for this command only.</td></tr>
+        <tr><td class="m">--log-level TEXT</td><td>Python logging level: <code>INFO</code> for the steps and <code>cleanup</code>, <code>WARNING</code> for the other tools. The app passes the sidebar's level.</td></tr>
+        <tr><td class="m">--gpu / --no-gpu</td><td>Model steps only: override <code>gpu:</code> from the config for this run. The app's Worker control sets it.</td></tr>
+      </table>
+    </div>
+
+    <div class="section" style="margin-top:16px">
+      <p class="eyebrow rule">The tools' own subcommands</p>
+      <div class="cols c2" style="gap:16px; margin-top:12px">
+<pre class="codepanel" style="font-size:7.8px"><span class="label">jobs and functions</span>uv run <span class="f">jobs</span>                  <span class="c"># running jobs; --all for every state</span>
+    --status failed --table T --type function_refresh
+uv run <span class="f">jobs describe</span> &lt;id&gt;     <span class="c"># spec, result, failure, events</span>
+uv run <span class="f">jobs events</span> &lt;id&gt; --filter "state = 'claim_complete'"
+uv run <span class="f">jobs tail</span> &lt;id&gt;         <span class="c"># follow until it ends</span>
+uv run <span class="f">jobs cancel</span> &lt;id&gt;       <span class="c"># asks first; -y skips</span>
+
+uv run <span class="f">functions</span>             <span class="c"># the catalog</span>
+uv run <span class="f">functions describe</span> image_info --version 1
+uv run <span class="f">functions drop</span> image_info --version 1</pre>
+<pre class="codepanel" style="font-size:7.8px"><span class="label">stats, cleanup, delete-table, app</span>uv run <span class="f">stats</span>                 <span class="c"># the example tables</span>
+    --table T --sample 5 --all-tables
+uv run <span class="f">cleanup --dry-run</span>     <span class="c"># what would be dropped</span>
+uv run <span class="f">cleanup</span> --functions   <span class="c"># and the Functions; asks first</span>
+uv run <span class="f">delete-table</span>          <span class="c"># pick one from a list</span>
+
+<span class="c"># cleanup and delete-table refuse any table without</span>
+<span class="c"># the prefix, and always refuse fineweb_edu</span>
+
+uv run <span class="f">app</span> --server.port 8502</pre>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · pyproject.toml · CLI_ARCHITECTURE.md · each command's --help</p>
+  </div>

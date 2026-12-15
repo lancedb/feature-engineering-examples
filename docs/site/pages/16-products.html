@@ -1,0 +1,52 @@
+  <div class="content">
+    <p class="eyebrow rule">Text › Product search · 2 steps</p>
+    <h1 class="h-page">Product search</h1>
+    <p class="lede" style="max-width:690px">A synthetic product catalog with a semantic search over it. The vectors live on the catalog table as a Function column. A refresh computes only empty rows, so products added later are embedded without recomputing the rest.</p>
+
+    <div class="cols" style="grid-template-columns: 372px 1fr; gap:20px; margin-top:16px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Text › Product search · 2 - Embed</span><span class="right">embed-products</span></div>
+        <div class="shot"><img src="img/products-embed.jpg" alt="The Embed step: the Worker control, Model ID, Dimensions, Search query and Run search demo"></div>
+      </div>
+      <div>
+        <div class="steps" style="grid-template-columns: 1fr; gap:12px">
+          <div class="step">
+            <div class="head"><span class="num">1</span><span class="lab">ingest-products</span></div>
+            <h4>Generate the catalog</h4>
+            <p>200 rows by default: <code>product_id</code>, <code>title</code>, <code>description</code>, <code>category</code> and <code>word_count</code>, written on your machine from per-category word lists. No download, no credentials. Overwrite off (<code>--no-overwrite</code>) appends instead.</p>
+          </div>
+          <div class="step">
+            <div class="head"><span class="num">2</span><span class="lab">embed-products</span></div>
+            <h4 class="hot">Bind MiniLM to the descriptions</h4>
+            <p>The same <code>minilm_embedding@1</code> the FineWeb-Edu example binds, here on <code>description</code>. Then a search: for the text in Search query (<code>--query-text</code>) if the <code>[search]</code> extra is installed, or else by the first row's own vector.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:18px">
+      <p class="eyebrow rule">Nearest neighbours on db://demos</p>
+      <div class="cols c2" style="gap:20px; margin-top:10px">
+        <table class="data tight small">
+          <tr><th>Nearest to prod-00000, Merino Wool Jacket</th><th style="width:60px">category</th></tr>
+          <tr><td>Merino Wool Vest</td><td>apparel</td></tr>
+          <tr><td>Merino Wool Base Layer</td><td>apparel</td></tr>
+          <tr><td>Brushed Fleece Jacket</td><td>apparel</td></tr>
+        </table>
+        <table class="data tight small">
+          <tr><th>Nearest to prod-00003, Cedar Pruning Shears</th><th style="width:60px">category</th></tr>
+          <tr><td>Cedar Pruning Shears</td><td>garden</td></tr>
+          <tr><td>Cedar Pruning Shears</td><td>garden</td></tr>
+          <tr><td>Terracotta Pruning Shears</td><td>garden</td></tr>
+        </table>
+      </div>
+      <p style="margin-top:8px; font-size:9.2px">Read from the stored vectors, the way <b>Nearest 5</b> in the data viewer reads them. The generator reuses titles with different descriptions, so the nearest shears are other shears.</p>
+    </div>
+
+    <div class="frame" style="margin-top:16px">
+      <div class="bar"><span class="tag">App</span><span class="url">Text › Product search · Data</span><span class="right">fe_examples_products</span></div>
+      <div class="shot"><img src="img/products-rows.jpg" alt="The products table in the Data section: product_id, title, description and category"></div>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · examples/text · examples/_shared/minilm.py · <b>Cluster</b> · fe_examples_products, read {{captured}}</p>
+  </div>

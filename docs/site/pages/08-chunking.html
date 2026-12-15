@@ -1,0 +1,82 @@
+  <div class="content">
+    <p class="eyebrow rule">Chunking</p>
+    <h1 class="h-page">One row in, many rows out</h1>
+    <p class="lede" style="max-width:690px">A Function column holds one value per row. To turn one document into many passages, or one video into many clips, the Function returns a <b>list</b> and a query expands it into rows. The docs call such a Function a <b>chunker</b>. Each child row repeats the parent's other columns.</p>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">A list column becomes rows · fe_examples_pdfs</p>
+      <div style="display:grid; grid-template-columns: 228px 74px 1fr; align-items:center; margin-top:12px">
+        <div class="colstate" style="grid-template-columns:1fr">
+          <div class="tbl">
+            <div class="cap"><span>pdfs</span><b>3 rows</b></div>
+            <table>
+              <tr><th>doc_id</th><th class="f">ƒ chunks</th></tr>
+              <tr><td>lancedb-overview</td><td class="val">[3 structs]</td></tr>
+              <tr><td>feature-engineering</td><td class="val">[3 structs]</td></tr>
+              <tr><td>pdf-chunking</td><td class="val">[2 structs]</td></tr>
+            </table>
+          </div>
+        </div>
+        <div style="text-align:center">
+          <div style="font:400 6.8px/1.2 var(--mono); letter-spacing:0.6px; color:var(--muted); text-transform:uppercase; margin-bottom:4px">UNNEST</div>
+          <svg width="44" height="10" viewBox="0 0 44 10"><path d="M2 5h38M36 1l4 4-4 4" stroke="#FF734A" stroke-width="1.2" fill="none"/></svg>
+        </div>
+        <div class="colstate" style="grid-template-columns:1fr">
+          <div class="tbl">
+            <div class="cap"><span>one row per chunk</span><b>8 rows</b></div>
+            <table>
+              <tr><th>doc_id</th><th>page</th><th>chunk</th></tr>
+              <tr><td>lancedb-overview</td><td>0</td><td class="val">LanceDB is a database for multimodal AI…</td></tr>
+              <tr><td>lancedb-overview</td><td>1</td><td class="val">Queries combine vector search, full-text…</td></tr>
+              <tr><td>lancedb-overview</td><td>2</td><td class="val">LanceDB Enterprise adds a managed control…</td></tr>
+              <tr><td>feature-engineering</td><td>0</td><td class="val">Feature engineering turns raw rows into…</td></tr>
+              <tr><td>feature-engineering</td><td>1</td><td class="val">A Function is plain Python source shipped…</td></tr>
+              <tr><td>feature-engineering</td><td>2</td><td class="val">Because outputs are typed Arrow columns…</td></tr>
+              <tr><td>pdf-chunking</td><td>0</td><td class="val">Retrieval systems rarely index whole…</td></tr>
+              <tr><td>pdf-chunking</td><td>1</td><td class="val">This example fuses extraction and…</td></tr>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Two ways to write the expansion</p>
+      <div class="cols c2" style="gap:16px; margin-top:12px">
+<pre class="codepanel" style="font-size:8.1px"><span class="label">UNNEST a list column · a sketch over the pdfs table</span><span class="c">-- one row per chunk; doc_id repeats on each</span>
+WITH exploded AS (
+  SELECT doc_id, <span class="f">UNNEST</span>(chunks) AS c
+  FROM fe_examples_pdfs
+)
+SELECT doc_id, c.page_number, c.chunk
+FROM exploded</pre>
+<pre class="codepanel" style="font-size:8.1px"><span class="label">A Function in FROM · the form core/views.py writes</span><span class="c">-- each element the Function returns is a row;</span>
+<span class="c">-- the alias exposes that element's fields</span>
+SELECT columns
+FROM [ns.]table,
+     <span class="f">function</span>(args) AS alias
+[WHERE predicate] [LIMIT n]
+<span class="c">-- chunk-videos: FROM videos, video_clips(video) AS clip</span></pre>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Rules for materialized views</p>
+      <ol class="callouts small" style="display:grid; grid-template-columns:1fr 1fr; gap:9px 24px; margin-top:12px">
+        <li style="margin:0"><span class="n">1</span><p><b>One expansion.</b> A single <code>UNNEST</code> is the only lateral expansion a materialized view allows, and it cannot be combined with <code>GROUP BY</code>.</p></li>
+        <li style="margin:0"><span class="n">2</span><p><b>Children follow parents.</b> Deleting a source row removes its child rows; changing one replaces its children at the next refresh.</p></li>
+        <li style="margin:0"><span class="n">3</span><p><b>No Function columns on the view.</b> <code>view.table.add_columns</code> with a Function binding is rejected, so <code>frame-embed</code> calls CLIP inside its view's <code>SELECT</code> (see {{p:p22}}).</p></li>
+        <li style="margin:0"><span class="n">4</span><p><b>Match the SDK.</b> The docs pair 1.16.1 with SDK 0.42.0-beta.38: stable 0.42.0 and 0.42.1 report a false missing-column error when creating one.</p></li>
+      </ol>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <div class="card">
+        <div class="k">Large inputs · Blob v2</div>
+        <h4>Read a file in pieces</h4>
+        <p>A <code>bytes</code> parameter puts the whole value in the Function's input row, which the repo found holds about 133 MB. A <code>BlobReader</code> parameter reads a Blob v2 column in pieces instead; <code>lancedb.blob(...)</code> declares a Blob output and <code>BlobWriter</code> streams one out. The video chunker takes a reader, fetches only the byte ranges it decodes, and stops at <code>max_clips</code>, 20 by default.</p>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Docs</b> · Chunking records into rows · Materialized views · Views · Creating a Function · <b>Repo</b> · core/views.py · examples/video</p>
+  </div>

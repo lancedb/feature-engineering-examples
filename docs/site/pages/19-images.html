@@ -1,0 +1,60 @@
+  <div class="content">
+    <p class="eyebrow rule">Media › Images · 4 steps</p>
+    <h1 class="h-page">Images</h1>
+    <p class="lede" style="max-width:690px">Pet photos from the Oxford-IIIT Pet dataset, and three Function columns on one table: image facts from Pillow, OpenCLIP embeddings and BLIP captions. The example also tests whether the server accepts a second and a third Function binding on a single table.</p>
+
+    <div class="frame" style="margin-top:16px">
+      <div class="bar"><span class="tag">App</span><span class="url">Media › Images · Status</span><span class="right">db://demos</span></div>
+      <div class="shot"><img src="img/images-status.jpg" alt="Status: the images table with its three Function columns and their versions, each 100% filled"></div>
+    </div>
+
+    <div class="steps" style="margin-top:16px">
+      <div class="step">
+        <div class="head"><span class="num">1</span><span class="lab">ingest-images</span></div>
+        <h4>Load the photos</h4>
+        <p>PNG bytes in <code>image</code>, with <code>image_id</code>, <code>label</code> and <code>label_cat_dog</code>. <code>--num-images</code>, 75 by default.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">2</span><span class="lab">image-info</span></div>
+        <h4>Pillow only</h4>
+        <p>One struct, four columns: <code>file_size</code>, <code>width</code>, <code>height</code>, <code>mode</code>. Pillow only, with no model to load.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">3</span><span class="lab">embed</span></div>
+        <h4 class="hot">OpenCLIP, 512-d</h4>
+        <p>ViT-B-32 with torch on the worker, then a search by one image's own vector. The vectors come out L2-normalised.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">4</span><span class="lab">caption</span></div>
+        <h4>BLIP captions</h4>
+        <p>A short caption per photo. If <code>blip_caption@1</code> is already registered, the step reuses it and skips the environment build.</p>
+      </div>
+    </div>
+
+    <div class="cols" style="grid-template-columns: 330px 1fr; gap:20px; margin-top:18px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Browse › Tables · Gallery</span><span class="right">image, caption</span></div>
+        <div class="shot"><img src="img/images-gallery.jpg" alt="The Gallery tab: pet photos, each labelled with its image id and BLIP caption"></div>
+      </div>
+      <div>
+        <p class="eyebrow rule">Results</p>
+        <table class="data tight small" style="margin-top:8px">
+          <tr><th>Nearest to Maine_Coon_204 by CLIP</th><th style="width:58px">cat or dog</th></tr>
+          <tr><td>Ragdoll_18</td><td class="m">cat</td></tr>
+          <tr><td>keeshond_164</td><td class="m">dog</td></tr>
+          <tr><td>Russian_Blue_100</td><td class="m">cat</td></tr>
+          <tr><td>keeshond_112</td><td class="m">dog</td></tr>
+        </table>
+        <table class="data tight small" style="margin-top:12px">
+          <tr><th style="width:136px">Photo</th><th>BLIP caption</th></tr>
+          <tr><td class="m">Maine_Coon_204</td><td>a fluffy white cat</td></tr>
+          <tr><td class="m">american_bulldog_138</td><td>a white dog playing with a ball</td></tr>
+          <tr><td class="m">keeshond_112</td><td>a dog laying in the grass</td></tr>
+          <tr><td class="m">german_shorthaired_132</td><td>a dog standing in the snow</td></tr>
+        </table>
+        <p style="margin-top:10px; font-size:9.4px">All three bindings landed on <code>fe_examples_images</code> itself. Had the server refused one, the step would copy the base columns to <code>fe_examples_images__embedding</code> or <code>…__caption</code> and bind there. CLIP puts a Ragdoll, another long-haired cat, nearest the Maine Coon; next comes a keeshond, a fluffy dog.</p>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · examples/images · examples/_shared · <b>Cluster</b> · run logs, {{captured}}</p>
+  </div>

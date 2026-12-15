@@ -1,0 +1,45 @@
+  <div class="content">
+    <p class="eyebrow rule">Text › OpenAI, steps 6 to 8 · bulk embeddings</p>
+    <h1 class="h-page">OpenAI: bulk embeddings, measured</h1>
+    <p class="lede" style="max-width:690px">Three steps embed up to 100,000 FineWeb-Edu documents in one refresh, as fast as the account's rate limit allows, and keep a record of the run. The largest run embedded <b>100,000 rows in just over seven minutes</b>. OpenAI's token limit set the pace; the cluster had capacity to spare.</p>
+
+    <div class="cols" style="grid-template-columns: 340px 1fr; gap:20px; margin-top:16px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Text › OpenAI · 7 - Bulk embed</span><span class="right">openai-bulk-embed</span></div>
+        <div class="shot"><img src="img/openai-bulk-embed.jpg" alt="The Bulk embed form: Model, Dimensions, Instances, Tokens per minute, Requests per minute, Max concurrent requests and Run search demo"></div>
+      </div>
+      <ol class="callouts small">
+        <li><span class="n">6</span><p><b>openai-bulk-ingest.</b> Once: 10,000 documents into <code>openai_bulk_text</code>, a plain table that is never bound. <code>--rows</code> goes up to 100,000.</p></li>
+        <li><span class="n">7</span><p><b>openai-bulk-embed.</b> Each run copies the text into a fresh <code>openai_bulk_embed</code>, binds with automatic refresh off, and submits one refresh sized to the cluster: the most workers recent jobs launched, one executor process each, and a <code>batch_size</code> that gives every instance at least two calls. Each row gets its vector, token count and per-call timings, and the run is written to <code>reports/openai_bulk/</code> as JSON.</p></li>
+        <li><span class="n">8</span><p><b>openai-bulk-report.</b> Turns the newest run file into a one-page PDF, offline, with the <code>[report]</code> extra.</p></li>
+      </ol>
+    </div>
+
+    <div class="stats" style="margin-top:18px; grid-template-columns: repeat(3, 1fr)">
+      <div class="stat"><div class="fig">7.3 min</div><div class="desc">for the refresh job: 100,000 rows and about 70M tokens</div></div>
+      <div class="stat"><div class="fig">At the limit</div><div class="desc">tokens a minute averaged just over the account's 10M, since OpenAI's bucket starts full</div></div>
+      <div class="stat"><div class="fig">$1.41</div><div class="desc">about, at October 2026 prices; no retries, every row <code>ok</code></div></div>
+    </div>
+
+    <div class="cols" style="grid-template-columns: 1fr 1fr; gap:20px; margin-top:18px; align-items:start">
+      <div>
+        <p class="eyebrow rule">Inside the 100,000-row run</p>
+        <table class="data tight small" style="margin-top:8px">
+          <tr><td class="h" style="width:118px">Execution</td><td>Nearly the whole job: about the time its tokens need at exactly 10M a minute</td></tr>
+          <tr><td class="h">Scheduling, publish</td><td>Seconds each, before the first split and after the last</td></tr>
+          <tr><td class="h">Around the job</td><td>Copying the source, registering and reading back add minutes outside the job</td></tr>
+          <tr><td class="h">Rate limit</td><td>OpenAI's remaining tokens fell to the 15% reserve and no lower</td></tr>
+        </table>
+      </div>
+      <div>
+        <p class="eyebrow rule">What the earlier runs found</p>
+        <ol class="callouts small" style="margin-top:10px">
+          <li><span class="n">a</span><p><b>Automatic refresh raced the step.</b> The bind started a server refresh just before the step's own, and that job did all the work with default sizing. The step now binds with <code>auto_refresh_enabled=False</code>.</p></li>
+          <li><span class="n">b</span><p><b>A fixed share was too strict.</b> Each instance held to an even share of 85% of the limit, so calls spent most of their time waiting while OpenAI's bucket stayed nearly full. The limiter now follows the headroom OpenAI reports.</p></li>
+          <li><span class="n">c</span><p><b>Calls ramp up.</b> Rows per call start small and grow through each chunk of a split, so small tables never reach <code>batch_size</code>.</p></li>
+        </ol>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · README, Bulk embeddings and run records (lancedb 0.42.0b9, openai 3.46.0, tiktoken 0.14.0)</p>
+  </div>

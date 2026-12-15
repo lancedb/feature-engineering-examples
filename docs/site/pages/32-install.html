@@ -1,0 +1,64 @@
+  <div class="content">
+    <p class="eyebrow rule">Reference</p>
+    <h1 class="h-page">Install and configure</h1>
+    <p class="lede" style="max-width:690px">The repo needs Python 3.12 and <b>uv</b>. <code>lancedb</code> comes from the LanceDB Gemfury index, where betas appear before PyPI, and the project pins that index for <code>lancedb</code> alone. Everything else about a run lives in one <code>config.yaml</code>.</p>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Install</p>
+      <div class="cols" style="grid-template-columns: 1fr 1fr; gap:20px; align-items:start; margin-top:12px">
+<pre class="codepanel" style="font-size:8.2px"><span class="label">from the repository root</span>uv sync --group dev                <span class="c"># the base install</span>
+uv sync --group dev --all-extras   <span class="c"># every extra at once</span>
+
+cp config-example.yaml config.yaml <span class="c"># git ignores it</span>
+make run                           <span class="c"># or: uv run app</span>
+
+<span class="c"># pyproject.toml</span>
+[[tool.uv.index]]
+name = "fury"
+url = "https://pypi.fury.io/lancedb/"</pre>
+        <table class="data small">
+          <tr><th style="width:62px">Extra</th><th>What it adds, and who needs it</th></tr>
+          <tr><td class="m">search</td><td>torch and the model packages, to encode a text query locally for <code>--query-text</code> in the search demos. Without it the demos compare rows to rows.</td></tr>
+          <tr><td class="m">openai</td><td>The openai SDK, for <code>openai-embed --query-text</code> only. The other OpenAI steps run entirely on workers.</td></tr>
+          <tr><td class="m">report</td><td>matplotlib, which <code>openai-bulk-report</code> draws with. The dev group has it.</td></tr>
+          <tr><td class="m">app</td><td>Streamlit. The dev group has it, and <code>make run</code> adds the extra itself.</td></tr>
+        </table>
+      </div>
+      <p style="margin-top:10px; font-size:10px"><b>Pass every extra in one command.</b> <code>uv sync</code> removes whatever the flags leave out, so a later bare <code>uv sync --group dev</code> uninstalls the extras you added. Use <code>--all-extras</code>, or <code>uv run --no-sync</code> to run without syncing.</p>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">config.yaml · every key</p>
+      <table class="data tight" style="margin-top:10px">
+        <tr><th style="width:178px">Key</th><th style="width:96px">Default</th><th>Meaning</th></tr>
+        <tr><td class="m">lancedb_api_key</td><td class="m">none</td><td>API key, or the environment variable <code>LANCEDB_API_KEY</code></td></tr>
+        <tr><td class="m">host_override</td><td class="m">none</td><td>The cluster endpoint, or <code>LANCEDB_HOST_OVERRIDE</code></td></tr>
+        <tr><td class="m">lancedb_region</td><td class="m">us-west-2</td><td>Region</td></tr>
+        <tr><td class="m">db_uri</td><td class="m">db://demos</td><td>The database. <code>--db-uri</code> overrides it per command, and so does the app's sidebar</td></tr>
+        <tr><td class="m">table_prefix</td><td class="m">fe_examples_</td><td>Prefix for every example table, and (as <code>fe_examples</code>) the Function namespace</td></tr>
+        <tr><td class="m">create_database_if_missing</td><td class="m">true</td><td>Create the database and namespace if absent; <code>false</code> makes a typo an error</td></tr>
+        <tr><td class="m">gpu</td><td class="m">false</td><td>Register model Functions with <code>gpu=True</code>. Model steps also take <code>--gpu/--no-gpu</code></td></tr>
+        <tr><td class="m">python_version</td><td class="m">"3.12"</td><td>The worker's Python. Must be set: the SDK otherwise sends the client's version</td></tr>
+        <tr><td class="m">hf_token</td><td class="m">none</td><td>Passed only to Functions that ask for it, and stored in the catalog as an environment variable</td></tr>
+        <tr><td class="m">register_timeout_min · refresh_timeout_min</td><td class="m">45 · 240</td><td>How long a step waits for a registration (the image build) and for a refresh job</td></tr>
+        <tr><td class="m">on_binding_conflict</td><td class="m">clone</td><td>If the server refuses a second Function column: copy the table to <code>&lt;table&gt;__&lt;column&gt;</code> and bind there, or <code>fail</code></td></tr>
+      </table>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <div class="cardgrid g2">
+        <div class="card">
+          <div class="k">Client version</div>
+          <h4>lancedb 0.43.0b8 or later</h4>
+          <p>Before 0.42, every Function and Secret call gets <code>404 Route not found</code>. With 0.42, <code>get_function</code> and <code>describe_secret</code> fail on a missing column in the SQL result, so registering a Function or checking a Secret breaks.</p>
+        </div>
+        <div class="card">
+          <div class="k">Never in config</div>
+          <h4>The OpenAI key</h4>
+          <p>It is not a setting. <code>openai-setup</code> reads it from your shell once and stores it as a Secret (see {{p:p09}}). <code>hf_token</code> is different: it is stored in the catalog, so use a token with read access only.</p>
+        </div>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · README, Install and Configure · pyproject.toml · config-example.yaml</p>
+  </div>

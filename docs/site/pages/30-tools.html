@@ -1,0 +1,56 @@
+  <div class="content">
+    <p class="eyebrow rule">Browse › Runs · Tools › Cleanup · Tools › Delete table</p>
+    <h1 class="h-page">Runs, Cleanup, Delete table</h1>
+    <p class="lede" style="max-width:690px">The run history of the app's own subprocesses, and the two tools that drop things. Both tools refuse the shared <code>fineweb_edu</code> and any table without the example prefix, and both ask before they drop.</p>
+
+    <div class="cols" style="grid-template-columns: 420px 1fr; gap:20px; margin-top:16px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Browse › Runs</span><span class="right">this server</span></div>
+        <div class="shot">
+          <img src="img/runs.jpg" alt="The Runs page: FineWeb-Edu · 3 - Text stats, Stats and a Cleanup dry run, all finished with exit 0, and the newest run's command and log">
+          <span class="pin" style="left:1%; top:26.1%">1</span>
+          <span class="pin" style="left:83%; top:4.6%">2</span>
+          <span class="pin" style="left:1%; top:42.3%">3</span>
+        </div>
+      </div>
+      <ol class="callouts small">
+        <li><span class="n">1</span><p><b>History.</b> Every step and tool started from this app: number, label, status, start time, duration and exit code. They are subprocesses of the app's server, so they keep going while you browse and are lost when the server stops.</p></li>
+        <li><span class="n">2</span><p><b>Clear finished.</b> Takes finished runs off the list. The database is not touched.</p></li>
+        <li><span class="n">3</span><p><b>One run.</b> The selected run, or the newest, in the panel a step's form shows: the command, the log tail and, for a long log, Full output with Download log.</p></li>
+      </ol>
+    </div>
+
+    <div class="cols" style="grid-template-columns: 420px 1fr; gap:20px; margin-top:18px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Tools › Cleanup</span><span class="right">Dry run</span></div>
+        <div class="shot">
+          <img src="img/cleanup.jpg" alt="The Cleanup page after a dry run: the --functions checkbox, Dry run as the primary button beside Cleanup, and the example tables listed with nothing dropped">
+          <span class="pin" style="left:1%; top:22.6%">4</span>
+          <span class="pin" style="left:1%; top:29.6%">5</span>
+          <span class="pin" style="left:1%; top:55.0%">6</span>
+        </div>
+      </div>
+      <ol class="callouts small">
+        <li><span class="n">4</span><p><b>--functions.</b> Also drops every catalog entry in the <code>fe_examples</code> namespace, every version of every example Function. Unticked here.</p></li>
+        <li><span class="n">5</span><p><b>Dry run and Cleanup.</b> Dry run, the primary button, lists what would go. Cleanup reads the list again, names each table in a confirmation, and only then runs <code>uv run cleanup --yes</code>.</p></li>
+        <li><span class="n">6</span><p><b>Output.</b> Each table that would go, then <i>dry run, nothing dropped</i>.</p></li>
+      </ol>
+    </div>
+
+    <div class="cols" style="grid-template-columns: 420px 1fr; gap:20px; margin-top:18px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Tools › Delete table</span></div>
+        <div class="shot">
+          <img src="img/delete-table.jpg" alt="The Delete table page: one Table select box for the example tables, and the Delete button">
+          <span class="pin" style="left:1%; top:66.2%">7</span>
+          <span class="pin" style="left:1%; top:85.5%">8</span>
+        </div>
+      </div>
+      <ol class="callouts small">
+        <li><span class="n">7</span><p><b>Table.</b> One select box: pick an example table, or type a name. The name is checked against the database before the confirmation; a shared table, a name without the prefix or a table that does not exist is refused with the reason.</p></li>
+        <li><span class="n">8</span><p><b>Delete.</b> Asks first, then drops the table and every row in it. From a terminal: <code>uv run delete-table</code>, which also asks unless given <code>-y</code>.</p></li>
+      </ol>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · fe_examples/app/views/runs.py · views/tools.py · ops/cleanup.py · <b>Screens</b> · {{captured}}</p>
+  </div>

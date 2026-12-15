@@ -1,0 +1,88 @@
+  <div class="content">
+    <p class="eyebrow rule">How a Function runs</p>
+    <h1 class="h-page">Register, bind, refresh</h1>
+    <p class="lede" style="max-width:660px">Three calls take a Python function from your machine to a filled column. <b>Registering</b> publishes an immutable version, <b>binding</b> declares an empty column on a table, and <b>refreshing</b> starts a job on the cluster's workers that fills it.</p>
+
+    <div class="steps" style="margin-top:22px">
+      <div class="step">
+        <div class="head"><span class="num">1</span><span class="lab">Register</span></div>
+        <h4 class="hot">Publish a version</h4>
+        <code class="call">db.create_function_async(fn).wait()</code>
+        <p>The SDK snapshots the source and the module-level names it uses. The server builds a worker image with the declared packages and returns a version that never changes.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">2</span><span class="lab">Bind</span></div>
+        <h4>Declare the column</h4>
+        <code class="call">table.add_columns({"stats": fn(text=col("text"))})</code>
+        <p>Ties the version to input columns and declares the output column. Every row reads NULL until a refresh fills it; the app's Status table marks it ƒ.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">3</span><span class="lab">Refresh</span></div>
+        <h4 class="hot">Fill it on the cluster</h4>
+        <code class="call">table.refresh_column_async("stats")</code>
+        <p>Starts a <code>function_refresh</code> job. Workers fill empty rows and recompute rows whose inputs changed, committing finished parts as they go.</p>
+      </div>
+    </div>
+
+    <div class="section">
+      <p class="eyebrow rule">In the repo · fineweb-text-stats</p>
+      <div class="cols wide-left" style="gap:18px; align-items:start">
+<pre class="codepanel"><span class="label">fineweb/text_stats.py and core/, abridged</span>def text_stats(text: str) -&gt; dict:
+    if text is <span class="f">None</span>:                  <span class="c"># NULL in, neutral value out</span>
+        return {"word_count": 0, "sentence_count": 0,
+                "avg_word_len": 0.0, "type_token_ratio": 0.0}
+    words = re.findall(r"[A-Za-z0-9']+", str(text))
+    ...
+
+<span class="c"># register (core/functions.py)</span>
+job = conn<span class="f">.create_function_async</span>(udf_def, namespace_path=ns)
+created = job<span class="f">.wait</span>(timeout=timeout)
+fn = conn<span class="f">.get_function</span>(created.name, version=created.version)
+
+<span class="c"># bind four sibling columns, then refresh (core/refresh.py)</span>
+app = fn(text=col("text"))<span class="f">.rename</span>(columns=output)
+table<span class="f">.add_columns</span>(app)
+job = table<span class="f">.refresh_column_async</span>("word_count")</pre>
+        <div class="colstate" style="grid-template-columns:1fr; gap:8px">
+          <div class="tbl">
+            <div class="cap"><span>After register</span><b>catalog</b></div>
+            <div class="ver">fe_examples.text_stats · v1 · active<div>A version exists. The table has no new column yet.</div></div>
+          </div>
+          <div class="tbl">
+            <div class="cap"><span>After bind</span><b>4 ƒ columns, empty</b></div>
+            <table>
+              <tr><th>text</th><th class="f">ƒ word_count</th><th class="f">ƒ type_token_ratio</th></tr>
+              <tr><td>The water cycle …</td><td class="null">NULL</td><td class="null">NULL</td></tr>
+              <tr><td>Fractions name …</td><td class="null">NULL</td><td class="null">NULL</td></tr>
+            </table>
+          </div>
+          <div class="tbl">
+            <div class="cap"><span>After refresh</span><b>filled</b></div>
+            <table>
+              <tr><th>text</th><th class="f">ƒ word_count</th><th class="f">ƒ type_token_ratio</th></tr>
+              <tr><td>The water cycle …</td><td class="val">412</td><td class="val">0.53</td></tr>
+              <tr><td>Fractions name …</td><td class="val">268</td><td class="val">0.61</td></tr>
+            </table>
+          </div>
+          <div class="mono-label" style="text-align:right; font-size:7px">Values illustrative</div>
+        </div>
+      </div>
+
+      <ol class="callouts" style="display:grid; grid-template-columns:1fr 1fr; gap:12px 26px; margin-top:16px">
+        <li style="margin:0"><span class="n">1</span><p><b>Same code, same version.</b> Registering unchanged code returns the existing version, so a step can run twice without piling up versions. A new package pin, or a setting baked into the source, publishes a new one.</p></li>
+        <li style="margin:0"><span class="n">2</span><p><b>Binding can start a refresh.</b> <code>add_columns</code> defaults to <code>auto_refresh_enabled=True</code>, so on db://demos the server begins its own refresh at bind time. The bulk OpenAI step passes <code>False</code> to size its own.</p></li>
+        <li style="margin:0"><span class="n">3</span><p><b>Refresh is incremental.</b> A second refresh with nothing new computes no rows. A <code>where=</code> refresh is the exception: it recomputes every matching row, so add <code>AND col IS NULL</code> to fill only the gaps.</p></li>
+        <li style="margin:0"><span class="n">4</span><p><b>The job outlives the client.</b> Reopen it with <code>db.open_job(job_id)</code> or follow it in Browse › Jobs (see {{p:p27}}). Stop in the app's run panel ends only the local command; the job keeps running.</p></li>
+      </ol>
+    </div>
+
+    <div class="section">
+      <p class="eyebrow rule">Defaults worth knowing</p>
+      <div class="stats">
+        <div class="stat"><div class="fig">300 s</div><div class="desc">Default <code>row_timeout_seconds</code> for one call; <code>__init__</code> is not counted. See {{p:p06}}.</div></div>
+        <div class="stat"><div class="fig">5%</div><div class="desc">Failed rows a new refresh may skip before the job fails. See {{p:p10}}.</div></div>
+        <div class="stat"><div class="fig">10 rows</div><div class="desc">The first part of a refresh, a probe that sizes the parts after it. See {{p:p07}}.</div></div>
+        <div class="stat"><div class="fig">~45 s</div><div class="desc">The work adaptive execution aims to put in each later part. See {{p:p07}}.</div></div>
+      </div>
+    </div>
+  </div>
