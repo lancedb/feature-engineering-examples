@@ -8,17 +8,19 @@
         <div class="bar"><span class="tag">App</span><span class="url">Browse › Stats</span><span class="right">db://demos</span></div>
         <div class="shot">
           <img src="img/stats-list.jpg" alt="The Stats page: the Tables, Rows, Computed columns and Filled metrics, one row per table, and the Command line expander">
-          <span class="pin" style="left:1%; top:19.5%">2</span>
-          <span class="pin" style="left:1%; top:38.1%">3</span>
-          <span class="pin" style="left:1%; top:95.3%">4</span>
+          <span class="pin" style="left:1%; top:19.5%">1</span>
+          <span class="pin" style="left:1%; top:38.1%">2</span>
+          <span class="pin" style="left:1%; top:95.3%">3</span>
         </div>
       </div>
-      <ol class="callouts small">
-        <li><span class="n">1</span><p><b>Include shared tables.</b> A toggle above the metrics that adds <code>fineweb_edu</code>, the table Cleanup and Delete table refuse to drop. It appears only when the database has that table. db://demos does not, so the shot lacks it.</p></li>
-        <li><span class="n">2</span><p><b>Headline.</b> Tables, Rows, Computed columns (SQL and Function alike, counted one by one) and Filled, the share of computed cells filled across every table.</p></li>
-        <li><span class="n">3</span><p><b>One row per table.</b> Rows, current version, columns, ƒ columns, a fill bar and a state: filled, filling, <i>view</i> or <i>no ƒ columns</i>. The video tables show the last two: <code>videos</code> has no Function, and its two views call theirs in FROM and in SELECT (see {{p:p22}}).</p></li>
-        <li><span class="n">4</span><p><b>Command line.</b> An expander that runs <code>uv run stats</code>: Rows to sample sets <code>--sample</code>, Include shared tables adds <code>--all-tables</code>. The text adds id values and text previews.</p></li>
-      </ol>
+      <div>
+        <ol class="callouts small">
+          <li><span class="n">1</span><p><b>Headline.</b> Tables, Rows, Computed columns (SQL and Function alike, counted one by one) and Filled, the share of computed cells filled across every table.</p></li>
+          <li><span class="n">2</span><p><b>One row per table.</b> Rows, current version, columns, ƒ columns, a fill bar and a state: filled, filling, <i>view</i> or <i>no ƒ columns</i>. The video tables show the last two: <code>videos</code> has no Function, and its two views call theirs in FROM and in SELECT (see {{p:p22}}).</p></li>
+          <li><span class="n">3</span><p><b>Command line.</b> An expander that runs <code>uv run stats</code>: Rows to sample sets <code>--sample</code>, Include shared tables adds <code>--all-tables</code>. The text adds id values and text previews.</p></li>
+        </ol>
+        <p style="margin-top:10px; font-size:9.4px">When the database holds a shared table such as <code>fineweb_edu</code>, a toggle above the metrics, <b>Include shared tables</b>, adds it to the report. Cleanup and Delete table refuse to drop it.</p>
+      </div>
     </div>
 
     <div class="cols" style="grid-template-columns: 340px 1fr; gap:20px; margin-top:18px; align-items:start">
@@ -26,18 +28,18 @@
         <div class="bar"><span class="tag">App</span><span class="url">one table</span><span class="right">fe_examples_images</span></div>
         <div class="shot">
           <img src="img/stats-detail.jpg" alt="Stats for fe_examples_images: the filled badge, rows, version and column counts, a fill bar for each Function, the schema, vector norms and a sample">
-          <span class="pin" style="left:1%; top:6.6%">5</span>
-          <span class="pin" style="left:1%; top:26.6%">6</span>
-          <span class="pin" style="left:1%; top:49.2%">7</span>
-          <span class="pin" style="left:72%; top:49.2%">8</span>
+          <span class="pin" style="left:1%; top:6.6%">4</span>
+          <span class="pin" style="left:1%; top:26.6%">5</span>
+          <span class="pin" style="left:1%; top:49.2%">6</span>
+          <span class="pin" style="left:72%; top:49.2%">7</span>
         </div>
       </div>
       <div>
         <ol class="callouts small">
-          <li><span class="n">5</span><p><b>Head.</b> Rows, version, columns and ƒ columns, under a badge for the fill state.</p></li>
-          <li><span class="n">6</span><p><b>Computed columns.</b> One bar per source, with filled over total. <code>image_info@1</code> writes four columns, so it gets one bar.</p></li>
-          <li><span class="n">7</span><p><b>Schema.</b> Each column's type and, if computed, its kind and source.</p></li>
-          <li><span class="n">8</span><p><b>Vectors.</b> Dimension and the smallest, mean and largest norm over the sampled rows. Every norm is 1 here: the CLIP Function normalises its output.</p></li>
+          <li><span class="n">4</span><p><b>Head.</b> Rows, version, columns and ƒ columns, under a badge for the fill state.</p></li>
+          <li><span class="n">5</span><p><b>Computed columns.</b> One bar per source, with filled over total. <code>image_info@1</code> writes four columns, so it gets one bar.</p></li>
+          <li><span class="n">6</span><p><b>Schema.</b> Each column's type and, if computed, its kind and source.</p></li>
+          <li><span class="n">7</span><p><b>Vectors.</b> Dimension and the smallest, mean and largest norm over the sampled rows. Every norm is 1 here: the CLIP Function normalises its output.</p></li>
         </ol>
         <div class="frame" style="margin-top:12px">
           <div class="bar"><span class="tag">App</span><span class="url">Command line: uv run stats</span><span class="right">finished</span></div>

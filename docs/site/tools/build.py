@@ -335,9 +335,15 @@ class Book:
             (
                 "Runs",
                 f"On {capture}, from the command line: fineweb-embed and the Product search, Images, PDFs, Audio and Video steps. "
-                "From the app: fineweb-text-stats, stats and a cleanup dry run",
+                "From the app: fineweb-text-stats, stats and a cleanup dry run. "
+                "Not run: the OpenAI steps and the debugging demos, whose pages use the README's "
+                "run records and a job record from 2026-11-21",
             ),
-            ("Screens", f"the app, 1440 px wide at 2x, captured {capture}"),
+            (
+                "Screens",
+                f"the app, 1440 px wide at 2x, captured {capture}, with hostnames, bucket paths "
+                "and job owners masked",
+            ),
             (
                 "Recorded runs",
                 "OpenAI figures from the README's run records, 2026-11-10 (lancedb 0.42.0b9, openai 3.46.0)",

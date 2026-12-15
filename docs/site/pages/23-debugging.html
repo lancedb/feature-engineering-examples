@@ -15,7 +15,6 @@ def faulty_score(value: int) -&gt; float:
         <span class="f">raise ValueError</span>(f"synthetic failure for value {value}")
     return float(value) / 10</pre>
         <p style="margin-top:10px; font-size:9.6px">The step seeds 40 rows with <code>value</code> equal to <code>id</code>, binds <code>score</code> and refreshes it. Every seventh row raises, five in all, which is over the 5% ceiling, so the job fails. The step then prints the job id, <code>job.failure()</code>, up to 50 events, an <code>open_job</code> round trip and the count of NULL scores. <code>--fail-every 0</code> runs the passing version.</p>
-        <p style="margin-top:7px; font-size:9.6px">The repo's comments describe an older server with no skip policy, where any raising row failed the job. The outcome is the same either way.</p>
       </div>
       <div>
         <div class="frame">
