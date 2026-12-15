@@ -1,0 +1,46 @@
+  <div class="content">
+    <p class="eyebrow rule">Browse › Functions</p>
+    <h1 class="h-page">Functions</h1>
+    <p class="lede" style="max-width:670px">Every Function the examples registered, as the catalog holds it: each version's metadata, signature and image, and a check that the code this repo ships still matches what the workers run.</p>
+
+    <div class="cols" style="grid-template-columns: 432px 1fr; gap:20px; margin-top:20px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Browse › Functions</span><span class="right">image_info@1</span></div>
+        <div class="shot">
+          <img src="img/functions-detail.jpg" alt="The Functions page with image_info version 1 selected: its metadata, signature, source check and packages">
+          <span class="pin" style="left:12px; top:21.8%">1</span>
+          <span class="pin" style="left:73.6%; top:25.9%">2</span>
+          <span class="pin" style="left:12px; top:28.7%">3</span>
+          <span class="pin" style="left:51.4%; top:28.7%">4</span>
+          <span class="pin" style="left:12px; top:65.4%">5</span>
+          <span class="pin" style="left:12px; top:69.6%">6</span>
+          <span class="pin" style="left:12px; top:74.6%">7</span>
+        </div>
+      </div>
+      <div style="align-self:stretch; display:flex; flex-direction:column; justify-content:space-between">
+        <ol class="callouts small">
+          <li><span class="n">1</span><p><b>Versions.</b> Pick <i>(all)</i> or one Function. Each row is a version, newest first, with its state, image digest and creation time in UTC.</p></li>
+          <li><span class="n">2</span><p><b>Drop version.</b> Asks first. Tables bound to the version keep their columns but can no longer refresh them.</p></li>
+          <li><span class="n">3</span><p><b>Metadata.</b> What the server stored: namespace, object id, location (masked here), source, runtime and image digests, the Python build, entrypoint and interface. <i>Requires</i> says what a worker needs, here a CPU and kernel 5.15.0 or later.</p></li>
+          <li><span class="n">4</span><p><b>Signature.</b> Arrow types in and out. <code>image_info</code> takes a nullable <code>binary</code> blob and returns <code>file_size</code>, <code>width</code>, <code>height</code> and <code>mode</code>.</p></li>
+          <li><span class="n">5</span><p><b>Source check.</b> The app packages the repo's builder again and compares digests: matches, differs, or no digest to compare.</p></li>
+          <li><span class="n">6</span><p><b>Packages.</b> The pip pins the repo registers it with, here only <code>pillow==13.0.0</code>.</p></li>
+          <li><span class="n">7</span><p><b>Shipped source.</b> What the worker runs: the repo's code with module constants inlined and imports re-emitted.</p></li>
+        </ol>
+<pre class="codepanel" style="margin-top:14px; font-size:7.7px; padding:11px 12px 12px"><span class="label">The same catalog from a terminal</span>uv run functions
+uv run functions describe image_info --version 1
+uv run functions drop image_info --version 1
+<span class="c"># drop asks first; -y skips the question</span></pre>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:20px">
+      <p class="eyebrow rule">On db://demos</p>
+      <div class="stats">
+        <div class="stat"><div class="fig">9 of {{n:functions}}</div><div class="desc">of the repo's Functions are registered there. The other eight belong to the OpenAI steps and the debugging demos, which this guide did not run. Each Function step registers its own.</div></div>
+        <div class="stat"><div class="fig">Immutable</div><div class="desc">A new version for each change to code, packages or a baked-in option. Registering unchanged code returns the existing one.</div></div>
+        <div class="stat"><div class="fig">fe_examples</div><div class="desc">From the table prefix. The page reads only this namespace; <code>--namespace ''</code> on the CLI lists the root.</div></div>
+        <div class="stat"><div class="fig">Digest only</div><div class="desc">The catalog keeps the source's digest, not the source, so the code shown is the repo's copy.</div></div>
+      </div>
+    </div>
+  </div>

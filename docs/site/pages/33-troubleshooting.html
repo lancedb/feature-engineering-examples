@@ -1,0 +1,39 @@
+  <div class="content">
+    <p class="eyebrow rule">Reference</p>
+    <h1 class="h-page">Troubleshooting</h1>
+    <p class="lede" style="max-width:690px">Most failures name their cause in the message. Search this page for the message's first words; each fix comes from the README's troubleshooting table. When a refresh fails, start with the <b>job record</b>: it keeps the failure, the failed rows and the events.</p>
+
+    <div class="section" style="margin-top:18px">
+      <table class="data tight small" style="margin-top:4px">
+        <tr><th style="width:272px">Message or symptom</th><th>Cause and fix</th></tr>
+        <tr><td class="m">@function cannot package functions that capture closure values</td><td>The Function is defined inside another function or reads a global that is not a literal. Make it module-level and keep state in a module variable set with <code>global</code>.</td></tr>
+        <tr><td class="m">Function source references module … that does not import</td><td>The body calls a helper from this package. Inline the helper into the body.</td></tr>
+        <tr><td class="m">… not supported on a table with registered Function bindings</td><td>A column was added, dropped or altered after a Function column existed. Declare SQL columns first, or drop the table and ingest again (<code>--reset</code> for the OpenAI steps).</td></tr>
+        <tr><td class="m">Function input 'x' is computed; computed-on-computed …</td><td>The input is itself a SQL or Function column. Snapshot it into a plain table first, as the audio example does (see {{p:p21}}).</td></tr>
+        <tr><td class="m">the create_function job times out</td><td>The first image build for torch can be slow. Raise <code>register_timeout_min</code> (default 45); builds are cached by package set.</td></tr>
+        <tr><td class="m">JobFailedError on a refresh</td><td>Rows raised. <code>uv run jobs describe &lt;id&gt;</code> shows the failure and events; fix the body's handling of NULL and bad input (see {{p:p10}}).</td></tr>
+        <tr><td class="m">refresh_column is not supported</td><td>The synchronous refresh is for local tables. The repo always calls <code>refresh_column_async</code>.</td></tr>
+        <tr><td class="m">version mismatch on the worker</td><td><code>python_version</code> must equal the cluster's Python minor version, 3.12 here.</td></tr>
+        <tr><td class="m">404 Route not found on a Function or Secret call</td><td>The client is older than the cluster's API. Run <code>uv sync</code> for lancedb 0.43.0b8 or later (see {{p:p32}}).</td></tr>
+        <tr><td class="m">StaleFunctionBinding: … is bound to …@1, but this step built …@2</td><td>The Function changed, in source or in a pin, since its column was bound. Re-run the OpenAI step with <code>--reset</code>; for other steps, drop the table and ingest again.</td></tr>
+        <tr><td class="m">StaleFunctionBinding: … is bound with …, but this run asked for …</td><td>A binding's settings, such as a model, are fixed when its column is declared. Re-run with the bound settings, or start over as the message says.</td></tr>
+        <tr><td class="m">MissingSecretError: Secret fe_examples/openai_api_key does not exist</td><td>Store it: <code>OPENAI_API_KEY=sk-... uv run openai-setup</code>.</td></tr>
+        <tr><td class="m">ProbeFailedError: the OpenAI probe did not pass</td><td>Read the probe's <code>status</code> (see {{p:p09}}). The Secret is stored either way; fix the cause and run <code>openai-setup</code> again.</td></tr>
+        <tr><td class="m">OpenAI refused the request: HTTP 401 (or 403, 404, insufficient_quota)</td><td>The stored key is wrong, cannot use the model, or has no quota. Fix the account, then run <code>openai-setup</code> with the key again.</td></tr>
+        <tr><td class="m">RateLimitError in an OpenAI step</td><td>A 429 after the SDK's retries; those rows stay NULL. Re-run later, since a refresh fills only NULL rows, or lower <code>--max-concurrency</code> with <code>--reset</code>.</td></tr>
+        <tr><td class="m">OpenAI rejected N rows in a row with no success in between</td><td>A problem with the request (the model, <code>--dim</code>, a question set), not with the rows. The job fails and the batch stays NULL. Fix the option and re-run with <code>--reset</code>.</td></tr>
+      </table>
+    </div>
+
+    <div class="section" style="margin-top:20px">
+      <p class="eyebrow rule">Where to look first</p>
+      <div class="ruled4" style="margin-top:12px">
+        <div><h4>The job record</h4><p><code>uv run jobs describe &lt;id&gt;</code>, or Browse › Jobs: spec, result, failure and events (see {{p:p27}}).</p></div>
+        <div><h4>The version</h4><p><code>uv run functions describe NAME</code>: signature, image, Secret bindings and state (see {{p:p28}}).</p></div>
+        <div><h4>The table</h4><p><code>uv run stats</code>: rows, versions and how full each computed column is (see {{p:p29}}).</p></div>
+        <div><h4>The run</h4><p>Browse › Runs keeps every command the app started and its output, until the server stops (see {{p:p30}}).</p></div>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · README, Troubleshooting · CLI help</p>
+  </div>

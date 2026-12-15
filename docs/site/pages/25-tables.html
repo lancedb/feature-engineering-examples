@@ -1,0 +1,39 @@
+  <div class="content">
+    <p class="eyebrow rule">Browse › Tables</p>
+    <h1 class="h-page">Tables</h1>
+    <p class="lede" style="max-width:690px">Every example table in one viewer. Pick a table, filter it with SQL, and read its rows and schema; tables with an image column get a gallery too. Each example page embeds the same viewer under Data, for its own tables.</p>
+
+    <div class="cols" style="grid-template-columns: 452px 1fr; gap:20px; margin-top:18px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Browse › Tables</span><span class="right">fe_examples_images</span></div>
+        <div class="shot">
+          <img src="img/tables-images.jpg" alt="The Tables page with fe_examples_images selected: the Filter and Rows to read controls, the summary line, the Rows, Schema and Gallery tabs, and the rows">
+          <span class="pin" style="left:0.8%; top:17.8%">1</span>
+          <span class="pin" style="left:0.8%; top:27.2%">2</span>
+          <span class="pin" style="left:0.8%; top:32.7%">3</span>
+          <span class="pin" style="left:0.8%; top:38.2%">4</span>
+          <span class="pin" style="left:0.8%; top:47.0%">5</span>
+        </div>
+      </div>
+      <ol class="callouts small">
+        <li><span class="n">1</span><p><b>Table.</b> The example tables, counted in the caption above, then any shared ones.</p></li>
+        <li><span class="n">2</span><p><b>Filter, Rows to read.</b> A SQL WHERE clause, applied with Enter, such as <code>caption IS NULL</code> to find rows a refresh has not reached. 100 rows by default.</p></li>
+        <li><span class="n">3</span><p><b>Summary.</b> Rows and columns, how many rows are shown, the table's version and how many versions it has, and how many columns are computed.</p></li>
+        <li><span class="n">4</span><p><b>Rows, Schema, Gallery.</b> Gallery appears only for a table with an image column.</p></li>
+        <li><span class="n">5</span><p><b>Rows.</b> <code>ƒ</code> marks computed columns. Images show as thumbnails, other binary values as their size, vectors as their length. Select a row to see it in full (see {{p:p26}}).</p></li>
+      </ol>
+    </div>
+
+    <div class="cols" style="grid-template-columns: 1fr 230px; gap:20px; margin-top:18px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Browse › Tables · Schema</span><span class="right">fe_examples_images</span></div>
+        <div class="shot"><img src="img/tables-schema.jpg" alt="The Schema tab: column, type, computed (sql or function) and source, the SQL expression or the Function version"></div>
+      </div>
+      <div>
+        <p style="font-size:9.6px"><b>Schema.</b> Each column's Arrow type and, for computed columns, whether SQL or a Function fills it and from which version. Here three Functions fill six columns: <code>image_info@1</code> fills four, <code>clip_image_embedding@1</code> and <code>blip_caption@1</code> one each.</p>
+        <p style="font-size:9.6px; margin-top:8px">The table list ends with any shared table the database holds, such as <code>fineweb_edu</code>, marked <i>(shared)</i>. You can read it here, and no tool in the app will drop it.</p>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · fe_examples/app/views/tables.py · widgets.table_viewer · <b>Screens</b> · {{captured}}</p>
+  </div>

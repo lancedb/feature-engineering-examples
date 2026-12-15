@@ -1,0 +1,61 @@
+  <div class="content">
+    <p class="eyebrow rule">Failure handling</p>
+    <h1 class="h-page">When rows fail</h1>
+    <p class="lede" style="max-width:690px">One bad row need not sink a job. New refreshes default to <b>error_policy="skip"</b>: a row that raises stays empty and is recorded, and the job fails only when more than <b>5%</b> of the rows it evaluated failed. Errors in initialization, infrastructure or publication still fail the job, and older deployments default to <code>fail</code>.</p>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Seen on db://demos · the demo-errors job</p>
+      <div class="cols" style="grid-template-columns: 1.3fr 1fr; gap:20px; align-items:start; margin-top:12px">
+<pre class="codepanel" style="font-size:7.9px"><span class="label">uv run jobs describe &lt;job_id&gt;, abridged</span>state:    <span class="f">failed</span>
+type:     function_refresh
+target:   fe_examples_debug_demo.score
+settings: error_policy skip · max_failed_fraction 0.05
+          row_timeout_seconds 300 (default)
+failure:  Function refresh exceeded its failure threshold:
+          <span class="f">5 of 40 evaluated rows failed</span>;
+          max_failed_fraction=0.05; representative failure:
+          PythonException: ValueError: synthetic failure for value 7</pre>
+        <div>
+          <p style="font-size:10.2px"><code>demo-errors</code> seeds 40 rows and registers a Function that raises on every value divisible by 7. Five rows fail, well over the 5% ceiling, so the job fails as designed. The job record lists each failed row with its offset and message, and the good rows were still computed.</p>
+          <p style="font-size:10.2px; margin-top:8px"><code>--fail-every 0</code> gives the passing run. The {{p:p23}} page shows the step and the job in Browse › Jobs.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Tools for failed rows</p>
+      <table class="data tight" style="margin-top:10px">
+        <tr><th style="width:178px">Call</th><th>What it does</th></tr>
+        <tr><td class="m">function_errors</td><td>Lists the recorded row failures for a job or column (SQL: <code>SHOW ERRORS</code>). Geneva's <code>get_errors</code> maps here.</td></tr>
+        <tr><td class="m">retry_failed</td><td>Computes failed rows again. Retrying exact rows needs stable row IDs.</td></tr>
+        <tr><td class="m">upgrade_column</td><td>Rebinds a column to a new version and says what to recompute: <code>failed</code>, <code>all</code> or <code>none</code>.</td></tr>
+        <tr><td class="m">quarantine_failed</td><td>Holds rows that keep failing (<code>after_attempts</code>) out of ordinary and automatic refreshes until they are retried on purpose.</td></tr>
+        <tr><td class="m">max_job_attempts=1</td><td>Turns off automatic job retries. The docs advise it for Functions with outside effects until a replay is known to be safe.</td></tr>
+      </table>
+      <p style="margin-top:7px; font-size:8.6px; color:var(--muted)">The failure workflow needs a server with <code>workflow_version</code> 1 or later and SDK 0.42.0b19 or later.</p>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">A job's life</p>
+      <div class="strip" style="margin-top:12px">
+        <div class="st">queued</div>
+        <div class="st">waiting_for_capacity</div>
+        <div class="st">starting</div>
+        <div class="st">initializing</div>
+        <div class="st">initialized</div>
+        <div class="st hot">running</div>
+        <div class="st end">committing</div>
+      </div>
+      <div class="ends">
+        <div>finished<small><code>wait()</code> returns the result: rows assigned, failed and remaining.</small></div>
+        <div class="bad">failed<small><code>wait()</code> raises <code>JobFailedError</code>; the record keeps the failure and events.</small></div>
+        <div>cancelled<small><code>wait()</code> raises <code>JobCancelledError</code>.</small></div>
+      </div>
+      <div class="cols c2" style="gap:22px; margin-top:14px">
+        <p style="font-size:10px"><b>Waiting is not owning.</b> <code>wait(timeout=…)</code> raises <code>TimeoutError</code> but leaves the job running, and with no timeout it waits for good. Reopen a job later with <code>db.open_job(job_id)</code>. SQL-backed jobs, of type <code>query</code>, cannot be reopened: materialized views, registrations, Secrets and views.</p>
+        <p style="font-size:10px"><b>Cold starts.</b> Before the first row come admission, placement, image preparation, Python startup, imports, model download and model setup. In the job above, starting each worker's Function took several seconds; the work in each part took well under a second.</p>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Docs</b> · Handling Function failures · The job framework · Operating Function workloads · <b>Cluster</b> · job record, 2026-11-21</p>
+  </div>

@@ -1,0 +1,62 @@
+  <div class="content">
+    <p class="eyebrow rule">How the app is built</p>
+    <h1 class="h-page">One spec, two front doors</h1>
+    <p class="lede" style="max-width:690px">Each step is declared once, as a <code>Step</code> with its options. The same declaration generates the step's console script and the app's form for it, so the two can't drift apart. Pressing <b>Run</b> in the app runs that console script.</p>
+
+    <div class="section" style="margin-top:18px">
+      <p class="eyebrow rule">One declaration · fineweb-sample</p>
+      <div class="cols" style="grid-template-columns: 1fr 1fr; gap:18px; margin-top:12px; align-items:start">
+<pre class="codepanel" style="font-size:7.8px"><span class="label">fe_examples/examples/fineweb, abridged</span><span class="c"># sample.py: the work, with its options as keywords</span>
+def run(cfg: Config, *, <span class="f">rows: int = 2000</span>) -&gt; None:
+    ...
+
+<span class="c"># __init__.py: the declaration</span>
+SAMPLE = Step(
+    key="fineweb-sample",
+    label="Sample data",
+    title="Sample FineWeb-Edu",
+    description="Stream a bounded sample of ...",
+    run=sample.run, tables=(sample.TABLE,),
+    params=<span class="f">params_from_signature</span>(
+        sample.run, help=_HELP,
+        bounds={"rows": (1, None)}),
+)</pre>
+        <div>
+<pre class="codepanel" style="font-size:7.8px"><span class="label">door 1 · uv run fineweb-sample --help</span>Usage: fineweb-sample [OPTIONS]
+
+  Stream a bounded sample of FineWeb-Edu ...
+
+Options:
+  --config FILE         Path to config.yaml ...
+  --db-uri TEXT         Override the config db_uri.
+  --log-level TEXT      Logging level.  [default: INFO]
+  <span class="f">--rows INTEGER RANGE</span>  Rows to sample from FineWeb-Edu ...
+                        [default: 2000; x&gt;=1]</pre>
+          <div class="frame small" style="margin-top:10px">
+            <div class="bar"><span class="tag">door 2</span><span class="url">Text › FineWeb-Edu · 1 - Sample data</span></div>
+            <div class="shot"><img src="img/form-fineweb-sample.jpg" alt="The Sample data tab: Command line uv run fineweb-sample, a Rows field set to 2000 and a Run button"></div>
+          </div>
+        </div>
+      </div>
+      <p style="margin-top:10px; font-size:9.6px; max-width:700px">Name, type and default come from <code>run()</code>'s signature; help text and bounds come from the declaration. <code>rows</code> becomes <code>--rows</code> and a number field labelled Rows, with its help text behind the <b>?</b>. A number field whose 0 means "use the default" starts empty and shows that default. Model steps add <code>--gpu/--no-gpu</code> as a Worker control: Default (GPU), GPU or CPU.</p>
+    </div>
+
+    <div class="section" style="margin-top:18px">
+      <p class="eyebrow rule">What Run does</p>
+      <div class="cols" style="grid-template-columns: 372px 1fr; gap:18px; margin-top:12px; align-items:start">
+        <div class="frame">
+          <div class="bar"><span class="tag">App</span><span class="url">Text › FineWeb-Edu · 3 - Text stats</span><span class="right">run #1</span></div>
+          <div class="shot"><img src="img/run-live.jpg" alt="A running step: the status line with its run number and Stop, the uv run command and the first log line"></div>
+        </div>
+        <ol class="callouts small">
+          <li><span class="n">1</span><p><b>Form to command line.</b> A checkbox becomes <code>--flag</code> or <code>--no-flag</code>. A blank field is left out, so the command's own default applies. The sidebar adds <code>--config</code>, <code>--db-uri</code> and <code>--log-level</code>.</p></li>
+          <li><span class="n">2</span><p><b>A subprocess of the server.</b> The app shows the exact <code>uv run …</code> line and the log's tail. Full output keeps the last 5,000 lines, with Download log.</p></li>
+          <li><span class="n">3</span><p><b>Runs outlive the page.</b> A run belongs to the app's server, so it keeps going when you change page or reload. Browse › Runs lists them until the server stops (see {{p:p30}}).</p></li>
+          <li><span class="n">4</span><p><b>Stop is local.</b> It ends the command on your machine. A job the command already started on the cluster keeps running: cancel it under Browse › Jobs.</p></li>
+        </ol>
+      </div>
+      <p style="margin-top:10px; font-size:9.6px">When the command ends, the status line adds its exit code and the page rereads its tables. The {{p:p15}} page covers this step.</p>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · fe_examples/core/spec.py · fe_examples/app/model.py · fe_examples/app/runner.py</p>
+  </div>

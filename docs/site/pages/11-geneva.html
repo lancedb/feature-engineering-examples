@@ -1,0 +1,66 @@
+  <div class="content">
+    <p class="eyebrow rule">Migration</p>
+    <h1 class="h-page">Coming from Geneva</h1>
+    <p class="lede" style="max-width:690px">Geneva, the earlier Python UDF framework, remains available for existing pipelines. Moving one of its columns to a Function takes <b>three steps</b>, and the values already stored survive the move without the Function running again. This repo is itself a port: it began as <code>geneva-examples</code>.</p>
+
+    <div class="steps" style="margin-top:20px">
+      <div class="step">
+        <div class="head"><span class="num">1</span><span class="lab">Copy</span></div>
+        <h4>Make the column plain</h4>
+        <p>Copy each Geneva column's values into a plain column with <code>add_columns</code>, drop the Geneva column, then rename the copy back with <code>alter_columns</code>.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">2</span><span class="lab">Bind</span></div>
+        <h4 class="hot">Bind without computing</h4>
+        <p><code>ALTER COLUMN … AS</code> with <code>auto_refresh_enabled = false</code> makes it a Function column and keeps its stored values; nothing runs.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">3</span><span class="lab">Refresh</span></div>
+        <h4>Fill only the gaps</h4>
+        <p><code>refresh_column_async</code> computes the rows that are still NULL. From then on, appends and changed inputs refresh like any Function column.</p>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <div class="cols" style="grid-template-columns: 1fr 1.1fr; gap:20px; align-items:start">
+        <div>
+<pre class="codepanel" style="font-size:8.1px"><span class="label">step 2 in SQL · a sketch with this repo's names</span>ALTER TABLE fe_examples_products
+  ALTER COLUMN embedding
+  AS <span class="f">fe_examples.minilm_embedding</span>(description)
+  WITH (version = '1',
+        auto_refresh_enabled = false)</pre>
+          <p style="margin-top:10px; font-size:9.6px"><b>What changes.</b> NULL now means "not filled yet". A NULL input to a parameter that is not nullable defers the row. Refresh filters may not call registered Functions, <code>now()</code> or <code>TRIM(…)</code>; use <code>btrim</code>.</p>
+        </div>
+        <div class="card" style="padding:12px 14px">
+          <div class="k">The bind is refused for</div>
+          <ul style="margin:8px 0 0; padding-left:14px; font:400 9.6px/1.6 var(--sans); color:var(--body)">
+            <li>a column whose type does not match the Function's output</li>
+            <li>a column Geneva declared, or one that is already computed</li>
+            <li>a primary key, or a column another binding uses</li>
+            <li>a Function with a multi-column output</li>
+            <li>a materialized view, or a table with the Realtime Engine on</li>
+          </ul>
+          <p style="margin-top:7px; font-size:9.4px">Overwriting a table that has Function columns is refused. A write that began before the bind can still overwrite the column.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Geneva to Functions</p>
+      <table class="data tight" style="margin-top:10px">
+        <tr><th style="width:206px">Geneva</th><th>LanceDB Functions</th><th style="width:44px">From</th></tr>
+        <tr><td class="m">@udf(…, version=uuid4)</td><td><code>@function</code>; versions are content-addressed, so unchanged code keeps its version</td><td class="m">docs</td></tr>
+        <tr><td class="m">table.backfill(col, concurrency=…)</td><td><code>add_columns(…, auto_refresh_enabled=False)</code>, then <code>refresh_column_async</code>; concurrency becomes <code>total_*</code> budgets</td><td class="m">docs</td></tr>
+        <tr><td class="m">intra_applier_concurrency</td><td>No equivalent</td><td class="m">docs</td></tr>
+        <tr><td class="m">on_error=[Retry(…)] · get_errors</td><td><code>retry_policy</code> or retries in the client · <code>table.function_errors</code></td><td class="m">docs</td></tr>
+        <tr><td class="m">setup() loads the model</td><td><code>__init__</code> takes the checkpoint; a lazy load fetches it once per instance, and <code>close()</code> frees it</td><td class="m">repo</td></tr>
+        <tr><td class="m">build_*_udf(model_id=…) factories</td><td>Initialization fields: <code>--model-id</code> no longer publishes a new version</td><td class="m">repo</td></tr>
+        <tr><td class="m">cloudpickled UDFs</td><td>Shipped as source: no closures, lambdas or nested definitions</td><td class="m">repo</td></tr>
+        <tr><td class="m">@geneva.chunker · create_udtf_view</td><td>A Function in a view's <code>FROM</code>, or <code>UNNEST</code> over a list column (see {{p:p08}})</td><td class="m">repo</td></tr>
+        <tr><td class="m">--mode local (Lance and Ray)</td><td>Remote only</td><td class="m">repo</td></tr>
+        <tr><td class="m">nothing</td><td>New: Secrets, Function namespaces, <code>pause_job</code> and <code>resume_job</code></td><td class="m">repo</td></tr>
+      </table>
+    </div>
+
+    <p class="srcline"><b>Docs</b> · Migrating from Geneva · Feature engineering overview · <b>Repo</b> · README, "What changed vs Geneva"</p>
+  </div>

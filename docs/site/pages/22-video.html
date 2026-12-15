@@ -1,0 +1,58 @@
+  <div class="content">
+    <p class="eyebrow rule">Media › Video · 3 steps</p>
+    <h1 class="h-page">Video</h1>
+    <p class="lede" style="max-width:670px">Whole video files go into a <b>Blob v2 column</b>. A chunker Function placed in a view's <b>FROM clause</b> cuts each file into clips, one row per clip, and a second view embeds every clip's first frame with CLIP.</p>
+
+    <div class="frame" style="margin-top:20px">
+      <div class="bar"><span class="tag">App</span><span class="url">Media › Video · Status</span><span class="right">db://demos</span></div>
+      <div class="shot"><img src="img/video-page.jpg" alt="The Video page: Status for the videos table and its two views, video_clips and video_frames"></div>
+    </div>
+
+    <div class="steps" style="margin-top:20px">
+      <div class="step">
+        <div class="head"><span class="num">1</span><span class="lab">ingest-videos</span></div>
+        <h4>Load the files</h4>
+        <p>One row per file under <code>--video-dir</code>: a <code>video_id</code> and the file itself in a Blob v2 <code>video</code> column, one fragment per file. There is no synthetic fallback, since making video needs an encoder the base install lacks.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">2</span><span class="lab">chunk-videos</span></div>
+        <h4 class="hot">Cut into clips</h4>
+        <p>Registers <code>video_clips</code>, a PyAV Function that reads the blob through a <code>BlobReader</code> and returns a list with one struct per clip. The view's FROM clause turns that list into rows.</p>
+      </div>
+      <div class="step">
+        <div class="head"><span class="num">3</span><span class="lab">frame-embed</span></div>
+        <h4>Embed each frame</h4>
+        <p>A second materialized view over the clips. Its SELECT calls <code>clip_image_embedding</code>, the OpenCLIP Function the images example binds as a column, because a materialized view refuses Function columns.</p>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:20px">
+      <p class="eyebrow rule">What the steps send · one row in, many out</p>
+      <div class="cols" style="grid-template-columns: 1.28fr 1fr; gap:20px; align-items:start">
+<pre class="codepanel" style="font-size:8.1px"><span class="label">chunk-videos, then frame-embed</span>CREATE MATERIALIZED VIEW fe_examples_video_clips AS
+SELECT video_id, clip.chunk_id, clip.start_sec, clip.end_sec,
+       clip.clip_bytes, clip.frame
+FROM fe_examples_videos,
+     <span class="f">fe_examples.video_clips</span>(video) AS clip
+
+CREATE MATERIALIZED VIEW fe_examples_video_frames AS
+SELECT video_id, chunk_id, start_sec, end_sec, frame,
+       <span class="f">fe_examples.clip_image_embedding</span>(frame)
+         AS frame_embedding
+FROM fe_examples_video_clips</pre>
+        <div>
+          <div class="fan">
+            <div class="tbl"><div class="name">videos</div><div class="count">1</div><div class="what">video file</div><div class="rows"><i></i></div></div>
+            <div class="arrow"><svg width="18" height="10" viewBox="0 0 18 10"><path d="M0 5h15M11 1l4 4-4 4" stroke="#FF734A" stroke-width="1.2" fill="none"/></svg></div>
+            <div class="tbl"><div class="name">video_clips</div><div class="count">20</div><div class="what">clips, at most</div><div class="rows"><i></i><i></i><i></i><i></i><i></i></div></div>
+            <div class="arrow"><svg width="18" height="10" viewBox="0 0 18 10"><path d="M0 5h15M11 1l4 4-4 4" stroke="#FF734A" stroke-width="1.2" fill="none"/></svg></div>
+            <div class="tbl"><div class="name">video_frames</div><div class="count">20</div><div class="what">frame vectors</div><div class="rows"><i class="v"></i><i class="v"></i><i class="v"></i><i class="v"></i><i class="v"></i></div></div>
+          </div>
+          <ol class="callouts small" style="margin-top:12px">
+            <li><span class="n">1</span><p><b>Options.</b> <code>--clip-seconds</code> (0 means 5) and <code>--max-clips</code> (0 means 20) are baked into the source, so each pair is its own Function version. <code>--no-materialized</code> makes a plain view.</p></li>
+            <li><span class="n">2</span><p><b>Why a BlobReader.</b> A Function input row holds about 133 MB, so a 1080p file sent whole failed before the Function ran. Through a reader the chunker pulls only the ranges it decodes, and each clip is re-encoded no wider than 640 pixels.</p></li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>

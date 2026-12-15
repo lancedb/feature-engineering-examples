@@ -1,0 +1,48 @@
+  <div class="content">
+    <p class="eyebrow rule">Command line only · 2 steps</p>
+    <h1 class="h-page">Debugging demos</h1>
+    <p class="lede" style="max-width:690px">Two small Functions for exploring jobs from a terminal. One fails on purpose, so you can practise reading a failure before you meet a real one. The other shows that a conda environment builds and runs on the cluster. Neither has a page in the app.</p>
+
+    <div class="cols" style="grid-template-columns: 1fr 1fr; gap:20px; margin-top:18px; align-items:start">
+      <div>
+        <p class="eyebrow rule">demo-errors</p>
+<pre class="codepanel" style="font-size:8px; margin-top:10px"><span class="label">debugging/faulty.py, abridged</span>FAIL_EVERY = 7   <span class="c"># --fail-every inlines another value</span>
+
+def faulty_score(value: int) -&gt; float:
+    if value is None:
+        return 0.0
+    if FAIL_EVERY &gt; 0 and value % FAIL_EVERY == 0:
+        <span class="f">raise ValueError</span>(f"synthetic failure for value {value}")
+    return float(value) / 10</pre>
+        <p style="margin-top:10px; font-size:9.6px">The step seeds 40 rows with <code>value</code> equal to <code>id</code>, binds <code>score</code> and refreshes it. Every seventh row raises, five in all, which is over the 5% ceiling, so the job fails. The step then prints the job id, <code>job.failure()</code>, up to 50 events, an <code>open_job</code> round trip and the count of NULL scores. <code>--fail-every 0</code> runs the passing version.</p>
+        <p style="margin-top:7px; font-size:9.6px">The repo's comments describe an older server with no skip policy, where any raising row failed the job. The outcome is the same either way.</p>
+      </div>
+      <div>
+        <div class="frame">
+          <div class="bar"><span class="tag">App</span><span class="url">Browse › Jobs · Status: failed</span><span class="right">debug_demo.score</span></div>
+          <div class="shot"><img src="img/jobs-failed-detail.jpg" alt="The failed demo-errors job selected in Browse › Jobs: its head line, then the record's state, type, table and spec"></div>
+        </div>
+        <p style="margin-top:9px; font-size:9.4px">The same job in the app. The spec says <code>automatic</code>, for the column <code>score</code>: this was the refresh the server starts by itself when a column is bound (see {{p:p07}}). For the job record, see {{p:p10}}.</p>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:20px">
+      <p class="eyebrow rule">demo-ffmpeg</p>
+      <div class="cols" style="grid-template-columns: 1fr 1fr; gap:20px; margin-top:10px; align-items:start">
+        <p style="font-size:9.8px">Seeds a four-row table and fills <code>ffmpeg_version</code> with a Function whose environment is <code>conda=["ffmpeg"]</code> from conda-forge, with no pip packages at all. Each value is the first line of <code>ffmpeg -version</code> as the worker ran it, which proves the conda environment was built and activated. A missing binary is written into the value rather than raised, so the job finishes either way and the table tells you what happened.</p>
+        <div class="card" style="padding:11px 13px">
+          <div class="k">A lesson from faulty_score</div>
+          <p style="margin-top:5px">Its input is declared nullable on purpose. A bare <code>value: int</code> hint makes the parameter non-nullable, and since every column on the cluster is nullable, binding it is refused: the input's "type or nullability does not match registered parameter".</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:20px">
+<pre class="codepanel" style="font-size:8.2px"><span class="label">from the repository root</span>uv run demo-errors                  <span class="c"># fails by design, then prints what to inspect</span>
+uv run demo-errors --fail-every 0   <span class="c"># the passing version</span>
+uv run demo-ffmpeg                  <span class="c"># conda environment, no pip</span>
+uv run jobs --all --status failed --table fe_examples_debug_demo</pre>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · examples/debugging · README, Debugging runbook · <b>Cluster</b> · job record, 2026-11-21</p>
+  </div>

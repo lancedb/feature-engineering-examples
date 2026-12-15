@@ -1,0 +1,54 @@
+  <div class="content">
+    <p class="eyebrow rule">Browse › Tables · one row</p>
+    <h1 class="h-page">A row in depth</h1>
+    <p class="lede" style="max-width:690px">Select a row in any table viewer and its full values open under the grid. Images are drawn and waveforms get a player. Structs and lists open as JSON, long text is shown whole, and vectors are summarised. Every vector column also offers a search by the row's own vector.</p>
+
+    <div class="cols" style="grid-template-columns: 318px 1fr; gap:20px; margin-top:16px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">fe_examples_images · one row</span></div>
+        <div class="shot">
+          <img src="img/row-detail.jpg" alt="Row detail for Maine_Coon_204: the photo, label and id, four ƒ Pillow columns, the embedding summary and the caption">
+          <span class="pin" style="left:1%; top:2.7%">1</span>
+          <span class="pin" style="left:1%; top:10.2%">2</span>
+          <span class="pin" style="left:1%; top:62.2%">3</span>
+          <span class="pin" style="left:1%; top:77.8%">4</span>
+        </div>
+      </div>
+      <div>
+        <ol class="callouts small">
+          <li><span class="n">1</span><p><b>Title.</b> <i>Row</i>, then the first two id or label columns that hold a value, here <code>image_id</code> and <code>caption</code>.</p></li>
+          <li><span class="n">2</span><p><b>Image.</b> Any binary value that starts like a PNG, JPEG, GIF, BMP or WebP file is drawn. A variable-length float list of at least 1,600 values, 0.1 s of sound, gets a 16 kHz player (see {{p:p21}}).</p></li>
+          <li><span class="n">3</span><p><b>ƒ columns.</b> The values the Functions wrote: Pillow's <code>file_size</code>, <code>width</code>, <code>height</code> and <code>mode</code>.</p></li>
+          <li><span class="n">4</span><p><b>Vectors.</b> Length, norm, minimum and maximum. This embedding has a norm of 1: the Function normalised its output, so a distance compares directions only.</p></li>
+        </ol>
+        <div class="card" style="padding:11px 13px; margin-top:14px">
+          <div class="k">What Nearest 5 sends</div>
+<pre class="codepanel" style="font-size:7.9px; margin-top:7px">table.search(row["embedding"],
+             vector_column_name="embedding")
+     .select(other_columns)
+     .limit(6)</pre>
+          <p style="margin-top:7px">Six rows, because the selected row comes back first at distance 0. The metric is LanceDB's default, L2; with unit vectors that ranks rows the same way cosine similarity does.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="cols" style="grid-template-columns: 1fr 318px; gap:20px; margin-top:18px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Find similar rows by · embedding</span><span class="right">Nearest 5</span></div>
+        <div class="shot">
+          <img src="img/row-neighbours.jpg" alt="Nearest 5 for Maine_Coon_204 by its CLIP embedding: the photo itself and its five nearest, each captioned with id, caption and distance, then the same rows as a table">
+          <span class="pin" style="left:1%; top:1.6%">5</span>
+          <span class="pin" style="left:1%; top:9.8%">6</span>
+          <span class="pin" style="left:1%; top:71.6%">7</span>
+        </div>
+      </div>
+      <ol class="callouts small">
+        <li><span class="n">5</span><p><b>Find similar rows by.</b> The table's fixed-size float columns that hold a value in this row. <code>fe_examples_images</code> has one, the CLIP <code>embedding</code>.</p></li>
+        <li><span class="n">6</span><p><b>Gallery.</b> Each hit with its id, caption and distance <i>d</i>. The selected photo leads at 0; the {{p:p19}} page lists the closest.</p></li>
+        <li><span class="n">7</span><p><b>Table.</b> The same six rows with every other column and <code>_distance</code>.</p></li>
+        <li><span class="n">·</span><p>The views get the same treatment. <code>fe_examples_video_frames</code> has a <code>frame</code> image and a <code>frame_embedding</code>, so a clip can be searched for clips that look like it. A Blob v2 column such as <code>videos.video</code> is never read: the summary line says <i>not read: video (blob)</i>.</p></li>
+      </ol>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · fe_examples/app/widgets.py · app/model.py · app/data.py · <b>Screens</b> · {{captured}}</p>
+  </div>

@@ -1,0 +1,56 @@
+  <div class="content">
+    <p class="eyebrow rule">The app</p>
+    <h1 class="h-page">Meet the app</h1>
+    <p class="lede" style="max-width:690px"><b>LanceDB Functions</b> is the Streamlit app in the repo. <code>uv run app</code> (or <code>make run</code>) serves it at <code>localhost:8501</code>, on your machine, against the database your <code>config.yaml</code> names. It has a form for every step, plus viewers for the tables, jobs and Functions those steps create.</p>
+
+    <div class="cols" style="grid-template-columns: 132px 1fr; gap:16px; margin-top:18px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">Sidebar</span></div>
+        <div class="shot">
+          <img src="img/sidebar.jpg" alt="The sidebar: Config file, Database URI, Log level, the target line and Reconnect">
+          <span class="pin" style="left:4px; top:27.5%">1</span>
+          <span class="pin" style="left:4px; top:44.4%">2</span>
+          <span class="pin" style="left:4px; top:61.1%">3</span>
+          <span class="pin" style="left:4px; top:91.5%">4</span>
+        </div>
+      </div>
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Overview, in light mode</span><span class="right">localhost:8501</span></div>
+        <div class="shot">
+          <img src="img/light-overview.jpg" alt="The Overview page in light mode, with a card for each text example">
+          <span class="pin" style="left:30.5%; top:8.0%">5</span>
+          <span class="pin" style="left:23.4%; top:39.3%">6</span>
+          <span class="pin" style="left:23.4%; top:57.4%">7</span>
+          <span class="pin" style="left:95.5%; top:8.0%">8</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="cols c2" style="gap:22px; margin-top:12px">
+      <ol class="callouts small">
+        <li><span class="n">1</span><p><b>Config file.</b> Blank means <code>config.yaml</code> in the repository root, or the <code>LANCEDB_*</code> environment variables.</p></li>
+        <li><span class="n">2</span><p><b>Database URI.</b> Points every page and every run at another database without editing the file.</p></li>
+        <li><span class="n">3</span><p><b>Log level.</b> Passed to each command the app runs; <code>INFO</code> shows a step's progress.</p></li>
+        <li><span class="n">4</span><p><b>Reconnect.</b> Drops the cached connection along with every cached read. The line above it names the database and table prefix.</p></li>
+      </ol>
+      <ol class="callouts small">
+        <li><span class="n">5</span><p><b>Menus.</b> Overview, then Text, Media, Browse and Tools, below.</p></li>
+        <li><span class="n">6</span><p><b>Namespace and workers.</b> Functions register in namespace <code>fe_examples</code>. Model Functions run on GPU workers by default, the rest on CPU.</p></li>
+        <li><span class="n">7</span><p><b>Example cards.</b> Each lists its numbered steps and its tables, green once they exist, and links to its page.</p></li>
+        <li><span class="n">8</span><p><b>Theme.</b> The app follows the system; its menu switches between System, Light and Dark. This guide shows the dark theme everywhere else.</p></li>
+      </ol>
+    </div>
+
+    <div class="section" style="margin-top:18px">
+      <p class="eyebrow rule">The four menus</p>
+      <div class="menus" style="margin-top:12px">
+        <figure><img src="img/menu-text.jpg" alt="The Text menu: FineWeb-Edu, Product search and OpenAI" style="width:153px"><figcaption>Text · the text examples</figcaption></figure>
+        <figure><img src="img/menu-media.jpg" alt="The Media menu: Images, PDFs, Audio and Video" style="width:126px"><figcaption>Media · the media examples</figcaption></figure>
+        <figure><img src="img/menu-browse.jpg" alt="The Browse menu: Tables, Stats, Jobs, Functions and Runs" style="width:127px"><figcaption>Browse · the viewers</figcaption></figure>
+        <figure><img src="img/menu-tools.jpg" alt="The Tools menu: Cleanup and Delete table" style="width:133px"><figcaption>Tools · the two that drop things</figcaption></figure>
+      </div>
+      <p style="margin-top:10px; font-size:9.6px; max-width:700px">The Debugging demos have no page: they stay on the command line (see {{p:p23}}). Reads are cached for five minutes and job lists for 30 seconds; a page's Refresh button drops the cached reads.</p>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · README, Web app · fe_examples/app · <b>Screens</b> · {{captured}}</p>
+  </div>

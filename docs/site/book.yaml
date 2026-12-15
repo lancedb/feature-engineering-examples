@@ -1,0 +1,114 @@
+# The site's pages, in reading order. tools/build.py writes one HTML file per
+# entry (the cover and the contents share index.html), and builds the sidebar,
+# the contents, the "find a screen" map, the previous/next links, glossary
+# references and {{p:key}} links from this list.
+#
+# key:    page id used in {{p:key}} tokens and glossary.yaml
+# file:   fragment in pages/; the HTML file is named from it (27-jobs.html -> jobs.html)
+# toc:    false to leave a page out of the contents
+# app:    the app screen(s) the page covers
+
+title: LanceDB Functions, by example
+subtitle: Feature engineering where the data lives
+edition: Enterprise 1.16.1 · lancedb 0.43 · December 2026
+
+# Counts the pages quote ({{n:steps}} and the rest). tools/build.py checks
+# them against the repo and stops if any differ; `terms` comes from glossary.yaml.
+counts: {examples: 8, steps: 30, app_steps: 28, scripts: 36, functions: 17, app_pages: 15}
+
+parts:
+  front: {label: "", name: "", mast: "Enterprise 1.16.1 · Functions"}
+  one: {label: Part one, name: LanceDB Functions, mast: "Part one · LanceDB Functions"}
+  two: {label: Part two, name: The examples app, mast: "Part two · The examples app"}
+  three: {label: Part three, name: Browse and tools, mast: "Part three · Browse and tools"}
+  four: {label: Part four, name: Reference, mast: "Part four · Reference"}
+
+pages:
+  - {key: p01, part: front, title: Cover, file: 01-cover.html, toc: false, class: glow cover}
+  - {key: p02, part: front, title: Contents, file: 02-contents.html, toc: false}
+  - {key: p03, part: front, title: Start here, file: 03-start.html, blurb: "Register, bind and refresh in one picture, and the two ways in"}
+
+  - {key: p04, part: one, title: Compute where the data lives, file: 04-compute.html, blurb: "Views, SQL computed columns, Function columns and materialized views compared"}
+  - {key: p05, part: one, title: "Register, bind, refresh", file: 05-register.html, blurb: "Three calls take Python from your machine to a filled column"}
+  - {key: p06, part: one, title: Writing a Function, file: 06-writing.html, blurb: "Scalar, batch and class shapes; packages, GPUs and struct outputs"}
+  - {key: p07, part: one, title: Inside a refresh, file: 07-refresh.html, blurb: "Incremental work, parts, checkpoints and adaptive execution"}
+  - {key: p08, part: one, title: "One row in, many rows out", file: 08-chunking.html, blurb: "Views, materialized views, chunkers and UNNEST"}
+  - {key: p09, part: one, title: Secrets and outside services, file: 09-secrets.html, blurb: "Keeping an API key out of the code and out of the logs"}
+  - {key: p10, part: one, title: When rows fail, file: 10-failures.html, blurb: "Error policies, the failed-row ceiling, retries and job states"}
+  - {key: p11, part: one, title: Coming from Geneva, file: 11-geneva.html, blurb: "The docs' three migration steps beside this repo's own mapping"}
+
+  - {key: p12, part: two, title: Meet the app, file: 12-app.html, blurb: "The menus, the connection sidebar, dark and light", app: [Overview, Sidebar]}
+  - {key: p13, part: two, title: "One spec, two front doors", file: 13-spec.html, blurb: "How one declaration becomes a CLI and a form, and what Run does"}
+  - {key: p14, part: two, title: Anatomy of an example page, file: 14-anatomy.html, blurb: "Status, the numbered step tabs, the run panel and the data viewer"}
+  - {key: p15, part: two, title: FineWeb-Edu, file: 15-fineweb.html, blurb: "SQL columns first, then a struct Function and MiniLM", app: ["Text › FineWeb-Edu"]}
+  - {key: p16, part: two, title: Product search, file: 16-products.html, blurb: "Embeddings, semantic search and an incremental refresh", app: ["Text › Product search"]}
+  - {key: p17, part: two, title: "OpenAI: key, probe, four steps", file: 17-openai.html, blurb: "A Secret, then moderation, scoring, embeddings and labels", app: ["Text › OpenAI"]}
+  - {key: p18, part: two, title: "OpenAI: bulk embeddings, measured", file: 18-bulk.html, blurb: "One refresh sized to the account's rate limits, and its record"}
+  - {key: p19, part: two, title: Images, file: 19-images.html, blurb: "Three Function columns on one table", app: ["Media › Images"]}
+  - {key: p20, part: two, title: PDFs, file: 20-pdfs.html, blurb: "One fused Function for page text and chunks", app: ["Media › PDFs"]}
+  - {key: p21, part: two, title: Audio, file: 21-audio.html, blurb: "Text to speech and back, and why a snapshot table", app: ["Media › Audio"]}
+  - {key: p22, part: two, title: Video, file: 22-video.html, blurb: "A blob column, a chunker in FROM and frame embeddings", app: ["Media › Video"]}
+  - {key: p23, part: two, title: Debugging demos, file: 23-debugging.html, blurb: "A job that fails on purpose and a conda environment, CLI only"}
+  - {key: p24, part: two, title: "All {{n:steps}} steps at a glance", file: 24-matrix.html, blurb: "Every step with its tables, GPU use and options"}
+
+  - {key: p25, part: three, title: Tables, file: 25-tables.html, blurb: "Pick a table, filter with SQL, read rows, schema and images", app: ["Browse › Tables"]}
+  - {key: p26, part: three, title: A row in depth, file: 26-row.html, blurb: "Row detail, nearest neighbours and the image gallery"}
+  - {key: p27, part: three, title: Jobs, file: 27-jobs.html, blurb: "Every server job, its record and events, and Cancel", app: ["Browse › Jobs"]}
+  - {key: p28, part: three, title: Functions, file: 28-functions.html, blurb: "Each version's signature, packages and shipped source", app: ["Browse › Functions"]}
+  - {key: p29, part: three, title: Stats, file: 29-stats.html, blurb: "Fill progress by table and column, with vector norms", app: ["Browse › Stats"]}
+  - {key: p30, part: three, title: "Runs, Cleanup, Delete table", file: 30-tools.html, blurb: "Run history and logs, and the two tools that drop things", app: ["Browse › Runs", "Tools › Cleanup", "Tools › Delete table"]}
+
+  - {key: p31, part: four, title: The command line, file: 31-commands.html, blurb: "All {{n:scripts}} console scripts and their common options"}
+  - {key: p32, part: four, title: Install and configure, file: 32-install.html, blurb: "uv, the extras, the Gemfury index and every config.yaml key"}
+  - {key: p33, part: four, title: Troubleshooting, file: 33-troubleshooting.html, blurb: "Symptoms and fixes, from the README"}
+  - {key: p34, part: four, title: Every step and its options, file: 34-steps.html, blurb: "The {{n:app_steps}} app steps: each option's flag, default and help"}
+  - {key: p38, part: four, title: Glossary, file: 38-glossary.html, blurb: "{{n:terms}} terms from the docs, the app and the repo"}
+  - {key: p40, part: four, title: Sources and versions, file: 40-sources.html, blurb: "Docs pages, repo commit, SDK versions and capture date"}
+
+# The app's own menus, in its order, for the contents page's map.
+menus:
+  - {menu: Overview, items: [{label: Overview, page: p12}, {label: Sidebar, page: p12}]}
+  - {menu: Text, items: [{label: FineWeb-Edu, page: p15}, {label: Product search, page: p16}, {label: OpenAI, page: p17}]}
+  - {menu: Media, items: [{label: Images, page: p19}, {label: PDFs, page: p20}, {label: Audio, page: p21}, {label: Video, page: p22}]}
+  - {menu: Browse, items: [{label: Tables, page: p25}, {label: Stats, page: p29}, {label: Jobs, page: p27}, {label: Functions, page: p28}, {label: Runs, page: p30}]}
+  - {menu: Tools, items: [{label: Cleanup, page: p30}, {label: Delete table, page: p30}]}
+  - {menu: Elsewhere, items: [{label: Step forms, page: p34}, {label: Debugging, CLI only, page: p23}]}
+
+# Where each example is covered, and the order the app lists them in.
+example_order: [fineweb, text, openai, images, pdf, audio, video, debugging]
+example_pages: {fineweb: p15, text: p16, openai: p17, images: p19, pdf: p20, audio: p21, video: p22, debugging: p23}
+
+# Filled in from the final capture run.
+captured: 2026-12-15
+
+# The 1.16.1 docs pages Part one draws on (page 40 lists them).
+docs_base: https://docs.lancedb.com/enterprise/v1-16-1/
+docs:
+  - {title: Functions, path: management/function}
+  - {title: Creating a Function, path: curation/create-function}
+  - {title: Choosing how to compute a column, path: enterprise/function-authoring}
+  - {title: Feature engineering overview, path: feature-engineering/index}
+  - {title: Computed columns, path: feature-engineering/add-computed-column}
+  - {title: Refreshing a column, path: feature-engineering/refresh-column}
+  - {title: Materialized views, path: feature-engineering/materialized-views}
+  - {title: Views, path: feature-engineering/view}
+  - {title: Chunking records into rows, path: curation/chunking}
+  - {title: Incremental refresh, path: enterprise/incremental-refresh}
+  - {title: Auto refresh, path: enterprise/auto-refresh}
+  - {title: Checkpointing, path: enterprise/checkpointing}
+  - {title: Adaptive execution, path: enterprise/adaptive-execution}
+  - {title: Operating Function workloads, path: enterprise/function-operations}
+  - {title: Handling Function failures, path: management/function-failures}
+  - {title: The job framework, path: basics/jobs}
+  - {title: Secrets, path: management/secret}
+  - {title: Vending a Secret, path: curation/vend-secret}
+  - {title: Migrating from Geneva, path: enterprise/migrate-from-geneva}
+
+# One line for each console script that is not a step (page 31).
+ops:
+  - {name: jobs, line: "List, inspect, follow and cancel server jobs"}
+  - {name: functions, line: "List the catalog; describe or drop a version"}
+  - {name: stats, line: "Rows, versions and fill for each computed column"}
+  - {name: cleanup, line: "Drop the example tables, and the Functions if asked"}
+  - {name: delete-table, line: "Drop one example table, picked from a list"}
+  - {name: app, line: "Serve the app; extra arguments go to streamlit run"}

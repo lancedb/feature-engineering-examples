@@ -1,0 +1,47 @@
+  <div class="content">
+    <p class="eyebrow rule">Text › OpenAI · 8 steps · optional</p>
+    <h1 class="h-page">OpenAI: key, probe, four steps</h1>
+    <p class="lede" style="max-width:690px">The only example that needs an outside account. The key is stored once as a Secret, a probe checks that workers receive it, and four Functions call OpenAI's Moderations, Decisions and Embeddings endpoints. <b>Rows sent to these Functions leave the cluster.</b></p>
+
+    <div class="cols" style="grid-template-columns: 392px 1fr; gap:20px; margin-top:16px; align-items:start">
+      <div class="frame">
+        <div class="bar"><span class="tag">App</span><span class="url">Text › OpenAI · Status</span><span class="right">db://demos</span></div>
+        <div class="shot"><img src="img/openai-status.jpg" alt="The OpenAI Status table: its own tables not created yet, then the tables it reads from FineWeb-Edu and Product search"></div>
+      </div>
+      <div>
+        <ol class="callouts small">
+          <li><span class="n">1</span><p><b>openai-setup.</b> Stores the key from your shell as <code>fe_examples/openai_api_key</code>, then runs the free <code>models.list()</code> probe on a worker (see {{p:p09}}).</p></li>
+          <li><span class="n">2</span><p><b>Two copies.</b> Each step copies at most <code>--rows</code> rows (200 by default) into its own table and binds there, so a refresh can never send more than the copy. Moderate and rate share <code>openai_fineweb</code>; embed and classify share <code>openai_products</code>.</p></li>
+          <li><span class="n">3</span><p><b>Estimates first.</b> Paid steps log what they expect to spend before sending anything.</p></li>
+          <li><span class="n">4</span><p><b>Fixed at binding.</b> <code>--model</code> and <code>--max-concurrency</code> are set when the column is declared. Changing one, or the code, needs <code>--reset</code> (Reset the copy, in the form), which also clears the other step's columns.</p></li>
+        </ol>
+        <p style="margin-top:10px; font-size:9.2px; color:var(--muted)">This guide did not run the OpenAI steps, so the screenshot shows their tables not created yet. The findings below come from the README's record of a full run.</p>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:18px">
+      <p class="eyebrow rule">What each step reports, with the README's findings</p>
+      <table class="data tight" style="margin-top:8px">
+        <tr><th style="width:96px">Step</th><th style="width:168px">Endpoint, default model</th><th style="width:66px">Estimate</th><th>Reports</th></tr>
+        <tr><td class="m">openai-setup</td><td>Models list</td><td>free</td><td><code>ok: key delivered; N models listed</code>, or what went wrong</td></tr>
+        <tr><td class="m">openai-moderate</td><td>Moderations, <code>omni-moderation-latest</code></td><td>free</td><td>The flagged rate per category; few pages were flagged.</td></tr>
+        <tr><td class="m">openai-rate</td><td>Decisions, <code>gpt-6-luna</code></td><td>about $0.03</td><td>Spearman correlation with FineWeb-Edu's own <code>score</code>. The sample's scores sit in a narrow band, which kept it low.</td></tr>
+        <tr><td class="m">openai-embed</td><td>Embeddings, <code>text-embedding-3-small</code></td><td>under $0.001</td><td>A similarity search: a merino wool jacket's neighbours were all apparel.</td></tr>
+        <tr><td class="m">openai-classify</td><td>Decisions, <code>gpt-6-luna</code></td><td>about $0.01</td><td>Category accuracy and calibration; the categories are easy to tell apart.</td></tr>
+      </table>
+    </div>
+
+    <div class="section" style="margin-top:16px">
+      <p class="eyebrow rule">When OpenAI does not answer</p>
+      <table class="data tight small" style="margin-top:8px">
+        <tr><th style="width:270px">Situation</th><th>The row</th><th style="width:118px">Next refresh</th></tr>
+        <tr><td>NULL or blank input; OpenAI rejects the row (400)</td><td>Neutral values, <code>status</code> <code>empty</code> or <code>rejected</code></td><td>skipped</td></tr>
+        <tr><td>One Decisions question refused</td><td><code>NaN</code> for it, <code>status</code> <code>refused:&lt;names&gt;</code></td><td>skipped</td></tr>
+        <tr><td>429, 5xx or a timeout after the SDK's retries</td><td>The job fails; rows stay NULL</td><td>computed again</td></tr>
+        <tr><td>401, 403, unknown model, no quota</td><td>The job fails at once, naming <code>openai-setup</code></td><td>computed again</td></tr>
+      </table>
+      <p style="margin-top:7px; font-size:9.2px">Neutral values are permanent, since a refresh fills only NULL rows. Filter on <code>status = 'ok'</code>, or <code>mod_status</code> for moderation, before using a column.</p>
+    </div>
+
+    <p class="srcline"><b>Repo</b> · README, OpenAI runbook and run records · examples/openai_api</p>
+  </div>

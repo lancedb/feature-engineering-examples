@@ -19,6 +19,9 @@ with the key delivered as a LanceDB Secret.
 - Adding a step or a Function? Read [`AUTHORING.md`](AUTHORING.md).
 - Chunking one row into many (video): [`fe_examples/examples/video/README.md`](fe_examples/examples/video/README.md).
 - Rather use a browser? `make run` serves the [Streamlit app](#web-app-streamlit).
+- Rather read a guide? [`docs/site/`](docs/site/README.md) builds a site about
+  Functions and the app (`make -C docs/site serve`), published to GitHub Pages
+  from `main`.
 
 ## How it works
 

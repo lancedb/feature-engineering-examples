@@ -1,0 +1,76 @@
+# Build the docs site (docs/site) on every change to it, and publish it to
+# GitHub Pages from main. The deploy refuses to run unless the repo's Pages
+# site is private: the site quotes this private repo's code.
+name: Docs site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/site/**"
+      - "fe_examples/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/site/**"
+      - "fe_examples/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2 (setup-uv has no floating v10 tag)
+
+      # tools/build.py reads the step spec, the console scripts and the package
+      # versions from the repo's own environment. No extras are needed.
+      - name: Install the repo
+        run: uv sync --frozen --group dev
+
+      - name: Build and check the site
+        run: make -C docs/site site check
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/site/build/site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Refuse to publish unless the Pages site is private
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          public=$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq '.public' 2>/dev/null || echo "not set up")
+          if [ "$public" != "false" ]; then
+            echo "::error::GitHub Pages for this repo is not a private site (public: $public). In Settings > Pages, set Source to GitHub Actions and Visibility to Private, then rerun this workflow."
+            exit 1
+          fi
+
+      - id: deployment
+        uses: actions/deploy-pages@v5

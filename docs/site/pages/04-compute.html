@@ -1,0 +1,78 @@
+  <div class="content">
+    <p class="eyebrow rule">Choosing a tool</p>
+    <h1 class="h-page">Compute where the data lives</h1>
+    <p class="lede" style="max-width:690px">LanceDB Enterprise has four places to compute a feature, and the choice decides what gets stored and when the work runs. Use <b>SQL</b> whenever it can express the calculation, since SQL skips the Function worker's overhead. Use a <b>Function</b> for the rest, such as a model or a call to an outside service.</p>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">The four tools</p>
+      <table class="data" style="margin-top:12px">
+        <tr><th style="width:118px">Tool</th><th style="width:150px">Defined by</th><th style="width:142px">What is stored</th><th>How it is filled</th><th style="width:132px">In this repo</th></tr>
+        <tr>
+          <td class="h">View</td>
+          <td>A saved <code>SELECT</code></td>
+          <td>Nothing. Each read runs the query, with the reader's filters added to it</td>
+          <td>Never needs filling and is never stale</td>
+          <td><code>chunk-videos</code> falls back to one when a materialized view is refused</td>
+        </tr>
+        <tr>
+          <td class="h">SQL computed column</td>
+          <td>An expression over a table's columns</td>
+          <td>Values in the table</td>
+          <td><code>refresh_column_async</code> runs a <code>computed_refresh</code> job over empty rows and changed inputs</td>
+          <td><code>fineweb-sql-features</code></td>
+        </tr>
+        <tr>
+          <td class="h hot">Function column</td>
+          <td>A registered Function bound to input columns</td>
+          <td>Values in the table</td>
+          <td>The same, as a <code>function_refresh</code> job on Function workers</td>
+          <td>Most steps, such as <code>image-info</code> and <code>transcribe-audio</code></td>
+        </tr>
+        <tr>
+          <td class="h">Materialized view</td>
+          <td>A stored <code>SELECT</code> that may call Functions and join tables</td>
+          <td>Its own table, which <code>view.table</code> opens</td>
+          <td>Filled when created; every refresh rebuilds all of it</td>
+          <td><code>video_clips</code> and <code>video_frames</code></td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">SQL columns, as the repo declares them</p>
+      <div class="cols" style="grid-template-columns: 1fr 1.08fr; gap:20px; align-items:start; margin-top:12px">
+<pre class="codepanel" style="font-size:8.1px"><span class="label">fineweb/sql_features.py and core/refresh.py, abridged</span><span class="c"># DataFusion expressions over plain columns.</span>
+<span class="c"># Dict order is declaration (and dependency) order.</span>
+SQL_FEATURES = {
+    "char_count":       "length(text)",
+    "tokens_per_kchar": "token_count * 1000.0 / length(text)",
+    "is_long":          "token_count &gt; 1000",
+}
+
+<span class="c"># declare all three, still empty</span>
+table<span class="f">.add_columns</span>(computed=SQL_FEATURES)
+
+<span class="c"># one computed_refresh job per column</span>
+for column in SQL_FEATURES:
+    table<span class="f">.refresh_column_async</span>(column)<span class="f">.wait</span>()</pre>
+        <ol class="callouts small">
+          <li><span class="n">1</span><p><b>Declared empty.</b> <code>computed=</code> and SQL <code>ADD COLUMN … AS</code> declare an empty column. A plain mapping such as <code>{"doubled": "value * 2"}</code> computes existing rows at once instead, and one call cannot mix the two forms.</p></li>
+          <li><span class="n">2</span><p><b>Off until enabled.</b> Computed columns are off by default on Enterprise; an administrator turns them on for the deployment.</p></li>
+          <li><span class="n">3</span><p><b>Asynchronous only.</b> On Enterprise <code>refresh_column</code> raises. <code>refresh_column_async</code> returns a job to wait on or reopen later.</p></li>
+          <li><span class="n">4</span><p><b>Inputs are pinned.</b> A column that a computed column reads cannot be renamed, retyped or dropped until that computed column is dropped.</p></li>
+          <li><span class="n">5</span><p><b>SQL goes first here.</b> The repo refuses to add SQL columns to a table that already has a Function column, because the server has rejected schema changes on tables with Function bindings.</p></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="section" style="margin-top:22px">
+      <p class="eyebrow rule">Rules of thumb from the docs</p>
+      <div class="ruled3" style="margin-top:12px">
+        <div><h4>A view when the query is cheap</h4><p>Nothing to refresh and no staleness window, because every read runs the saved query again.</p></div>
+        <div><h4>Stored values when reads win</h4><p>When the query is expensive and the data changes less often than it is read, store it: a computed column or a materialized view.</p></div>
+        <div><h4>A Function when SQL can't say it</h4><p>Models, media decoding and calls to outside services. The packages a Function needs are part of its immutable version.</p></div>
+      </div>
+    </div>
+
+    <p class="srcline"><b>Docs</b> · Feature engineering overview · Computed columns · Views · Materialized views · Choosing how to compute a column</p>
+  </div>

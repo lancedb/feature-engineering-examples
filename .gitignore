@@ -244,3 +244,6 @@ requirements.txt
 coverage.xml
 # Run files and PDFs written by openai-bulk-embed / openai-bulk-report
 reports/
+# Docs site: raw screenshots and the built site (make -C docs/site)
+docs/site/screens/
+docs/site/build/
