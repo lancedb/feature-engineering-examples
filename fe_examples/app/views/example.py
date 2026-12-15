@@ -57,7 +57,8 @@ def render(example: Example) -> None:
     sources = table_sources(example, examples)
     present = _present(t, tables)
     st.subheader("Status", anchor=False)
-    _status(t, tables, present, cfg.table_prefix, sources)
+    views = {v for step in example.steps for v in step.views}
+    _status(t, tables, present, cfg.table_prefix, sources, views)
 
     st.subheader("Steps", anchor=False)
     tabs = st.tabs([step_tab_label(i, step) for i, step in enumerate(example.steps, 1)])
@@ -101,11 +102,14 @@ def _status(
     present: set[str],
     prefix: str,
     sources: dict[str, str],
+    views: set[str],
 ) -> None:
     """Each table the steps touch: does it exist, and how full is each ƒ column.
 
     The example's own tables come first; tables another example creates (the
-    OpenAI steps read FineWeb-Edu's and Product search's) follow, marked.
+    OpenAI steps read FineWeb-Edu's and Product search's) follow, marked. A
+    view (``views``, unprefixed) takes its columns from its SELECT, so it has
+    no ƒ columns to wait for.
     """
     rows: list[dict[str, Any]] = []
 
@@ -136,7 +140,8 @@ def _status(
             row(name, None, data.error_text(exc))
             continue
         if not status.groups:
-            row(name, status.rows, "(none yet)")
+            view = name.removeprefix(prefix) in views
+            row(name, status.rows, "(view)" if view else "(none yet)")
         for group in status.groups:
             row(
                 name,

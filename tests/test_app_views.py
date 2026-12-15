@@ -487,6 +487,19 @@ def test_example_page_without_tables(env):
     assert at.dataframe[0].value.iloc[0]["computed column"] == "(not created yet)"
 
 
+def test_example_page_marks_views(env):
+    # A view's columns come from its SELECT: no ƒ columns are coming.
+    env.conn.tables[f"{PREFIX}videos"] = FakeTable(f"{PREFIX}videos", [{"id": 1}])
+    env.conn.tables[f"{PREFIX}video_clips"] = FakeTable(
+        f"{PREFIX}video_clips", [{"clip_id": 1}]
+    )
+    at = _run("fe_examples.app.views.example:render", "video")
+    assert not at.exception
+    status = at.dataframe[0].value.set_index("table")["computed column"]
+    assert status["videos"] == "(none yet)"
+    assert status["video_clips"] == "(view)"
+
+
 def test_every_example_page_renders(env):
     from fe_examples.examples import all_examples
 
@@ -573,6 +586,26 @@ def test_cleanup_dry_run_and_confirmed_cleanup(env):
     assert len(FakePopen.calls) == 1  # nothing until the dialog says yes
     at.button(key="cleanup.confirm.yes").click().run()
     assert "--yes" in FakePopen.calls[1]
+
+
+def test_delete_table_refuses_a_listed_name_it_may_not_drop(env, monkeypatch):
+    # The page checks the picked name before the dialog. AppTest cannot type a
+    # new option, so the listing offers the names to refuse.
+    monkeypatch.setattr(
+        data,
+        "deletable",
+        lambda key: [f"{PREFIX}images", "fineweb_edu", "someone_else"],
+    )
+    at = _run("fe_examples.app.views.tools:delete_table")
+    for name, why in (
+        ("fineweb_edu", "shared table"),
+        ("someone_else", "not an example table"),
+    ):
+        at.selectbox(key="delete.pick.0").select(name).run()
+        next(b for b in at.button if b.label == "Delete").click().run()
+        assert why in _text(at)
+        assert "Are you sure" not in _text(at)
+    assert env.conn.dropped == []
 
 
 def test_delete_table_refuses_names_it_may_not_drop():

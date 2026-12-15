@@ -6,11 +6,13 @@ No Streamlit import, so everything here is unit-testable without a running app.
 from __future__ import annotations
 
 import base64
-import functools
+import hashlib
 import io
 import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+import threading
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -42,7 +44,7 @@ LABEL_COLUMNS = ("caption", "label", "title", "transcript")
 GPU_CHOICES = ("default", "gpu", "no-gpu")
 
 # Image signatures: PNG, JPEG, GIF, WebP (RIFF....WEBP), BMP.
-_IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM")
+_IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
 
 
 # --- running ---------------------------------------------------------------
@@ -107,7 +109,8 @@ def field_label(param: Param) -> str:
 
 
 # "(blank = ViT-B-32)", "empty = three synthetic docs", "Blank = the first…".
-_BLANK_RE = re.compile(r"\b(?:blank|empty) = ([^).;]+)", re.IGNORECASE)
+# The default ends at ")", ";" or a full stop, not at a dot inside it (gpt-4.1).
+_BLANK_RE = re.compile(r"\b(?:blank|empty) = (.+?)(?=\)|;|\.(?:\s|$)|$)", re.IGNORECASE)
 # "(0 = 384, MiniLM's)", "(0 = the default, 50)", "(0 = all)".
 _ZERO_RE = re.compile(r"\(0 = (?:the default, )?([^);]+)")
 
@@ -223,12 +226,11 @@ def table_sources(example: Example, examples: Iterable[Example]) -> dict[str, st
     it. The OpenAI steps copy ``fineweb_sample`` and ``products``, so those two
     are its inputs, not tables it creates.
     """
+    others = [e for e in examples if e.name != example.name and e.steps]
     sources: dict[str, str] = {}
     for step in example.steps:
         for table in step.tables:
-            for other in examples:
-                if other.name == example.name or not other.steps:
-                    continue
+            for other in others:
                 if table in other.steps[0].tables:
                     sources.setdefault(table, nav_entry(other).label)
     return sources
@@ -274,6 +276,9 @@ def looks_like_image(value: Any) -> bool:
     head = bytes(value[:12])
     if head.startswith(_IMAGE_MAGIC):
         return True
+    # "BM" alone is too weak: a BMP header also has four zero reserved bytes.
+    if head[:2] == b"BM" and head[6:10] == b"\0\0\0\0":
+        return True
     return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
 
 
@@ -317,19 +322,36 @@ def caption_for(row: Mapping[str, Any], columns: Sequence[str]) -> str:
     return " · ".join(parts)
 
 
-@functools.lru_cache(maxsize=512)
+# Thumbnails by a digest of the image, newest last. Keyed by digest, not by
+# the bytes: an lru_cache on the bytes would keep every original image alive.
+_THUMBNAILS: OrderedDict[tuple[bytes, int], str] = OrderedDict()
+_THUMBNAILS_MAX = 512
+_THUMBNAILS_LOCK = threading.Lock()
+
+
 def thumbnail_data_url(data: bytes, size: int = 96) -> str:
     """A small JPEG of an encoded image as a ``data:`` URL, for a grid cell.
 
     A grid of full PNGs would send megabytes to the browser per page of rows.
+    The last ``_THUMBNAILS_MAX`` are cached, so a rerun does not decode again.
     """
+    key = (hashlib.blake2b(data, digest_size=16).digest(), size)
+    with _THUMBNAILS_LOCK:
+        if (cached := _THUMBNAILS.get(key)) is not None:
+            _THUMBNAILS.move_to_end(key)
+            return cached
     from PIL import Image
 
     with Image.open(io.BytesIO(data)) as img:
         img.thumbnail((size, size))
         out = io.BytesIO()
         img.convert("RGB").save(out, format="JPEG", quality=80)
-    return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
+    url = "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
+    with _THUMBNAILS_LOCK:
+        _THUMBNAILS[key] = url
+        while len(_THUMBNAILS) > _THUMBNAILS_MAX:
+            _THUMBNAILS.popitem(last=False)
+    return url
 
 
 def column_header(name: str, computed: Mapping[str, ComputedColumn]) -> str:
@@ -342,21 +364,25 @@ def display_rows(
     columns: Sequence[str],
     computed: Mapping[str, ComputedColumn],
     images: Sequence[str] = (),
-) -> list[dict[str, str]]:
+) -> list[dict[str, str | None]]:
     """Rows as display strings (``format_cell``) under ``ƒ``-marked headers.
 
-    Columns in ``images`` become thumbnail ``data:`` URLs for an image column.
+    Columns in ``images`` become thumbnail ``data:`` URLs for an image column,
+    and ``None`` (a blank cell) where a value is not an image PIL can read:
+    an image column would show any other text as a broken image.
     """
     headers = [column_header(c, computed) for c in columns]
 
-    def cell(row: Mapping[str, Any], column: str) -> str:
+    def cell(row: Mapping[str, Any], column: str) -> str | None:
         value = row.get(column)
-        if column in images and looks_like_image(value):
-            try:
-                return thumbnail_data_url(bytes(value))
-            except Exception:  # noqa: BLE001 - an undecodable image: show its size
-                pass
-        return format_cell(value)
+        if column not in images:
+            return format_cell(value)
+        if not looks_like_image(value):
+            return None
+        try:
+            return thumbnail_data_url(bytes(value))
+        except Exception:  # noqa: BLE001 - undecodable (truncated, 16-bit, …)
+            return None
 
     return [
         {h: cell(row, c) for h, c in zip(headers, columns, strict=True)} for row in rows
@@ -616,14 +642,10 @@ def ui_text(
         for param in step.params:
             flag = re.escape(param.name.replace("_", "-"))
             label = field_label(param)
-            # A whole code span (`--reset`) or bare text (needs --reset); a
-            # flag inside a longer span (`--fail-every 0`) is left alone.
-            text = re.sub(
-                rf"`--(no-)?{flag}`|(?<![`\w-])--(no-)?{flag}(?![`\w-])",
-                lambda m, label=label: (
-                    f"**{label}**" + (" off" if m.group(1) or m.group(2) else "")
-                ),
+            text = _replace_name(
                 text,
+                rf"--(no-)?{flag}",
+                lambda m, label=label: f"**{label}**" + (" off" if m.group(1) else ""),
             )
     keys = sorted(
         {s.key for e in examples for s in e.steps if "-" in s.key}
@@ -632,12 +654,31 @@ def ui_text(
         reverse=True,
     )
     for key in keys:
-        k = re.escape(key)
-        pattern = rf"`{k}`|(?<![`\w-]){k}(?![`\w-])"
-        if re.search(pattern, text):
+        if key in text:
             ref = step_reference(example, key, examples)
-            text = re.sub(pattern, lambda _m, ref=ref: ref, text)
+            text = _replace_name(text, re.escape(key), lambda _m, ref=ref: ref)
     return text
+
+
+# An inline code span: `uv run embed --dim 768`, or ``…`` around a backtick.
+_CODE_SPAN_RE = re.compile(r"(``[^\n]*?``|`[^`\n]*`)")
+
+
+def _replace_name(text: str, pattern: str, repl: Callable[[re.Match[str]], str]) -> str:
+    """Replace ``pattern`` in prose, and in a code span that holds only it.
+
+    ``needs --reset`` and ```--reset``` both change; a name inside a longer
+    span (```uv run embed --dim 768```, a command to copy) is left alone.
+    """
+    whole = re.compile(rf"`{pattern}`")
+    bare = re.compile(rf"(?<![`\w-]){pattern}(?![`\w-])")
+    parts = _CODE_SPAN_RE.split(text)
+    for i, part in enumerate(parts):
+        if i % 2 == 0:
+            parts[i] = bare.sub(repl, part)
+        elif match := whole.fullmatch(part):
+            parts[i] = repl(match)
+    return "".join(parts)
 
 
 def requires_text(example: Example, step: Step, examples: Sequence[Example]) -> str:

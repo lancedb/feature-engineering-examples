@@ -162,10 +162,10 @@ def _summary(
 
 
 def _table_detail(
-    t: data.Target, s: data.TableStatus, prefix: str, view: bool = False
+    t: data.Target, s: data.TableStatus, prefix: str, is_view: bool = False
 ) -> None:
     with st.container(border=True):
-        state = fill_state(s.rows, s.groups, view=view)
+        state = fill_state(s.rows, s.groups, view=is_view)
         st.subheader(s.name, anchor=False)
         st.markdown(_STATE_BADGES.get(state, ""))
         cols = st.columns(4)
@@ -179,7 +179,7 @@ def _table_detail(
         cols[3].metric("ƒ columns", s.n_computed)
 
         st.markdown("**Computed columns**")
-        if not s.groups and view:
+        if not s.groups and is_view:
             st.caption("None: a view's columns come from its SELECT.")
         elif not s.groups:
             st.caption("None yet. A feature step adds them.")

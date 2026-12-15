@@ -92,7 +92,10 @@ SETUP = Step(
         "Secret is used."
     ),
     run=setup.run,
-    requires="set OPENAI_API_KEY in your shell the first time",
+    requires=(
+        "the first time, export OPENAI_API_KEY in the shell that starts the "
+        "app (or the CLI)"
+    ),
     tables=(setup.TABLE,),
     params=params_from_signature(setup.run, help=_HELP),
 )
@@ -212,7 +215,12 @@ BULK_EMBED = Step(
     tables=(bulk.TABLE, bulk.EMBED_TABLE),
     params=params_from_signature(
         bulk.embed_run,
-        help=_HELP,
+        # Every run embeds a fresh copy, so neither is fixed: no --reset here.
+        help=_HELP
+        | {
+            "model": "OpenAI model ID (blank = the Function's default).",
+            "max_concurrency": "Requests in flight per Function instance (0 = 4).",
+        },
         bounds={
             "dim": (0, None),
             "instances": (0, None),

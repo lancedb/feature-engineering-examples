@@ -33,8 +33,9 @@ def render(example_pages: Mapping[str, st.Page]) -> None:
     )
     st.caption(
         f"Functions register in namespace "
-        f"`{'.'.join(cfg.namespace_path) or '(root)'}` and run on "
-        f"{'GPU' if cfg.gpu else 'CPU'} workers by default.",
+        f"`{'.'.join(cfg.namespace_path) or '(root)'}`. Model Functions run on "
+        f"{'GPU' if cfg.gpu else 'CPU'} workers by default; the rest always run "
+        "on CPU.",
         help=f"Host `{cfg.host_override}`, region `{cfg.lancedb_region}`.",
     )
     try:

@@ -191,6 +191,9 @@ def test_media_detection():
     assert looks_like_image(png)
     assert looks_like_image(b"RIFF\x00\x00\x00\x00WEBPVP8 ")
     assert not looks_like_image(b"%PDF-1.7")
+    # A BMP needs its zero reserved bytes, not just "BM".
+    assert looks_like_image(b"BM\x46\x00\x00\x00\x00\x00\x00\x00\x36\x00")
+    assert not looks_like_image(b"BMsome binary payload")
     assert not looks_like_image("not bytes")
     rows = [{"image": None, "pdf": b"%PDF"}, {"image": png, "pdf": b"%PDF"}]
     assert image_columns(["image", "pdf", "missing"], rows) == ["image"]
@@ -373,6 +376,23 @@ def test_requires_and_ui_text_name_steps_by_number():
     assert ui_text("`--rows 5` caps it", products, examples, ingest) == (
         "`--rows 5` caps it"
     )
+    # A name inside a longer code span is a command to copy: left alone, even
+    # after a space. Prose around it still changes.
+    embed = images.step("embed")
+    assert ui_text(
+        "run `uv run embed --dim 768`, or --dim", images, examples, embed
+    ) == ("run `uv run embed --dim 768`, or **Dimensions**")
+    assert ui_text(
+        "`uv run ingest-images --num-images 5` first, then ingest-images",
+        images,
+        examples,
+    ) == ("`uv run ingest-images --num-images 5` first, then step 1 (Ingest images)")
+    assert ui_text("after `ingest-images`.", images, examples) == (
+        "after step 1 (Ingest images)."
+    )
+    assert ui_text("``uv run embed --dim 5`` or --dim", images, examples, embed) == (
+        "``uv run embed --dim 5`` or **Dimensions**"
+    )
 
 
 def test_field_labels_and_placeholders():
@@ -387,6 +407,14 @@ def test_field_labels_and_placeholders():
         "default one"
     )
     assert text_placeholder(p("m", help_="No hint.")) == "Default"
+    # A dot inside the default is not the end of it; a full stop is.
+    assert text_placeholder(p("m", help_="Model (blank = gpt-4.1-mini).")) == (
+        "gpt-4.1-mini"
+    )
+    assert text_placeholder(p("m", help_="Blank = the first row. More.")) == (
+        "first row"
+    )
+    assert text_placeholder(p("m", help_="blank = v1.5; see docs")) == "v1.5"
     assert zero_placeholder(p("dim", int, 0, "Width (0 = 512, ViT's).")) == "512"
     assert zero_placeholder(p("n", int, 0, "Cap (0 = the default, 50).")) == "50"
     assert zero_placeholder(p("limit", int, 0, "Max rows (0 = all).")) == "all"
@@ -425,6 +453,44 @@ def test_display_rows_turns_images_into_thumbnails():
     rows = display_rows([{"image": png, "id": 1}], ["image", "id"], {}, ["image"])
     assert rows[0]["image"].startswith("data:image/jpeg;base64,")
     assert rows[0]["id"] == "1"
+
+
+def test_table_sources_accepts_a_one_shot_iterable():
+    openai = get_example("openai")
+    sources = table_sources(openai, (e for e in all_examples()))
+    assert sources == {"fineweb_sample": "FineWeb-Edu", "products": "Product search"}
+
+
+def test_display_rows_blanks_image_cells_it_cannot_show():
+    # An image column shows any text as a broken image, so a value that is not
+    # a readable image becomes a blank cell.
+    truncated = make_png()[:40]  # PNG magic, no image data
+    rows = display_rows(
+        [{"image": truncated}, {"image": b"not an image"}, {"image": None}],
+        ["image"],
+        {},
+        ["image"],
+    )
+    assert [r["image"] for r in rows] == [None, None, None]
+
+
+def test_thumbnail_cache_is_keyed_by_digest_and_bounded(monkeypatch):
+    from fe_examples.app import model
+
+    monkeypatch.setattr(model, "_THUMBNAILS", type(model._THUMBNAILS)())
+    monkeypatch.setattr(model, "_THUMBNAILS_MAX", 2)
+    red, green, blue = (make_png((c, 0, 0)) for c in (10, 120, 240))
+    first = model.thumbnail_data_url(red)
+    assert model.thumbnail_data_url(red) == first
+    # The cache holds digests, not the original images.
+    assert all(len(k[0]) == 16 for k in model._THUMBNAILS)
+    model.thumbnail_data_url(green)
+    model.thumbnail_data_url(red)  # a hit makes red the newest again
+    model.thumbnail_data_url(blue)  # evicts green, the oldest
+    assert len(model._THUMBNAILS) == 2
+    digests = {k[0] for k in model._THUMBNAILS}
+    assert model.hashlib.blake2b(green, digest_size=16).digest() not in digests
+    assert model.hashlib.blake2b(red, digest_size=16).digest() in digests
 
 
 def test_fill_fraction_and_state():
