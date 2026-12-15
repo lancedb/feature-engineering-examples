@@ -60,7 +60,7 @@
       <p class="eyebrow rule">What you need</p>
       <div class="ruled4" style="margin-top:12px">
         <div><h4>Cluster access</h4><p>An API key, endpoint and region for a LanceDB Enterprise deployment, kept in <code>config.yaml</code>, which git ignores. <code>db_uri</code> names the database.</p></div>
-        <div><h4>Python 3.12 and uv</h4><p>Workers run Python 3.12, and <code>python_version</code> must say so: the SDK otherwise sends your own version. <code>uv</code> installs the project and runs every command.</p></div>
+        <div><h4>Python 3.12 and uv</h4><p>A Function runs on the worker under the Python that registered it, and the project pins that to 3.12. <code>uv</code> installs the project and runs every command.</p></div>
         <div><h4>lancedb 0.43.0b8+</h4><p>Betas come from the LanceDB Gemfury index. Older clients fail: before 0.42 every Function and Secret call gets <code>404 Route not found</code>.</p></div>
         <div><h4>Only for some pages</h4><p>An OpenAI account for the OpenAI steps ({{p:p17}}), GPU workers for faster model steps, and torch on your machine for text queries in the search demos.</p></div>
       </div>

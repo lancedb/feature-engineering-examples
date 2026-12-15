@@ -38,11 +38,10 @@ url = "https://pypi.fury.io/lancedb/"</pre>
         <tr><td class="m">table_prefix</td><td class="m">fe_examples_</td><td>Prefix for every example table, and (as <code>fe_examples</code>) the Function namespace</td></tr>
         <tr><td class="m">create_database_if_missing</td><td class="m">true</td><td>Create the database and namespace if absent; <code>false</code> makes a typo an error</td></tr>
         <tr><td class="m">gpu</td><td class="m">false</td><td>Register model Functions with <code>gpu=True</code>. Model steps also take <code>--gpu/--no-gpu</code></td></tr>
-        <tr><td class="m">python_version</td><td class="m">"3.12"</td><td>The worker's Python. Must be set: the SDK otherwise sends the client's version</td></tr>
-        <tr><td class="m">hf_token</td><td class="m">none</td><td>Passed only to Functions that ask for it, and stored in the catalog as an environment variable</td></tr>
         <tr><td class="m">register_timeout_min · refresh_timeout_min</td><td class="m">45 · 240</td><td>How long a step waits for a registration (the image build) and for a refresh job</td></tr>
         <tr><td class="m">on_binding_conflict</td><td class="m">clone</td><td>If the server refuses a second Function column: copy the table to <code>&lt;table&gt;__&lt;column&gt;</code> and bind there, or <code>fail</code></td></tr>
       </table>
+      <p style="margin-top:10px; font-size:10px">An older <code>config.yaml</code> may still set <code>python_version</code> or <code>hf_token</code>. Both are ignored now, with a warning: the worker runs the Python that registers the Function, and a token a Function needs is a Secret.</p>
     </div>
 
     <div class="section" style="margin-top:22px">
@@ -55,7 +54,7 @@ url = "https://pypi.fury.io/lancedb/"</pre>
         <div class="card">
           <div class="k">Never in config</div>
           <h4>The OpenAI key</h4>
-          <p>It is not a setting. <code>openai-setup</code> reads it from your shell once and stores it as a Secret (see {{p:p09}}). <code>hf_token</code> is different: it is stored in the catalog, so use a token with read access only.</p>
+          <p>It is not a setting. <code>openai-setup</code> reads it from your shell once and stores it as a Secret (see {{p:p09}}). Any other credential a Function needs, a Hugging Face token included, is a Secret too.</p>
         </div>
       </div>
     </div>
