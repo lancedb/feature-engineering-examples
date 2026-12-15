@@ -116,7 +116,7 @@ def report(row: dict) -> bool:
     if reachable is False:
         logger.error(
             "the worker could not reach api.openai.com; outbound access from the "
-            "Function sandbox is the open question (README: OpenAI, bug-bash notes)"
+            "Function sandbox is the open question (README: OpenAI)"
         )
     elif "not delivered" in str(status):
         logger.error(

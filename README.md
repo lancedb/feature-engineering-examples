@@ -10,10 +10,9 @@ It keeps that repo's shape — a declarative `Example → Step → Param` spec t
 generates one CLI per step plus a Streamlit app — and swaps every Geneva
 construct for its FEv2 equivalent. It doubles as a **bug-bash harness**:
 every step exercises one part of the platform (registration, SQL columns, struct
-expansion, model environments, conda, Secrets, failure inspection), and the
-[bug-bash notes](#bug-bash-notes) list what to watch. Remote mode only. An
-optional [OpenAI section](#openai-optional) calls the OpenAI API from Functions,
-with the key delivered as a LanceDB Secret.
+expansion, model environments, conda, Secrets, failure inspection). Remote mode
+only. An optional [OpenAI section](#openai-optional) calls the OpenAI API from
+Functions, with the key delivered as a LanceDB Secret.
 
 - New to the CLIs? Read [`CLI_ARCHITECTURE.md`](CLI_ARCHITECTURE.md).
 - Adding a step or a Function? Read [`AUTHORING.md`](AUTHORING.md).
@@ -632,123 +631,6 @@ refuse `fineweb_edu`.
 | `StaleFunctionBinding: … is bound with …, but this run asked for …` | A binding's settings (a model, a checkpoint) are fixed when its column is declared. Re-run with the bound settings, or start over as the message says (`--reset` for the OpenAI steps) |
 | `ProbeFailedError: the OpenAI probe did not pass` | See the `status` table in the [OpenAI runbook](#openai-optional). The Secret is stored; fix the cause and re-run `openai-setup` |
 | `404 Route not found` on a Function or Secret call | The client is older than the cluster's API. `uv sync` to the pinned lancedb (0.43.0b8 or later) |
-
-## Bug-bash notes
-
-Things this repo is designed to surface. File them to the Linear project
-**Functions: M3 Bug Bash** (team Enterprise) with the step name and repro steps;
-the cluster has no `/version` route, so cite the Rust source path from the
-error payload instead of a release:
-
-- **Function-name validation disagreed between client and server** — through
-  0.41 the SDK's `_FUNCTION_NAME` admitted `.` and `-`, which the server
-  refuses. Fixed in 0.42 (lancedb#4724). (Hence the move to namespaces.)
-- **`create_namespace(mode="exist_ok")`** — answered `409 Conflict` for an
-  existing namespace whatever the mode; on 2026-10-29 it succeeds.
-  `core/common.py::ensure_namespace` still treats a conflict as success, for
-  servers that predate the fix.
-- **Secret errors** — 0.42 adds typed errors (`SecretNotFoundError`,
-  `AlreadyExistsError`, …). With 0.42.0b2 the demos cluster still answered
-  Secret calls as SQL jobs that fail as `JobFailedError`, cause only in the
-  message; with 0.42.0b9 (2026-11-09) a missing Secret is a typed
-  `SecretNotFoundError`. `core/secrets.py` handles both. A missing
-  *namespace* still reads as a missing Secret (ENT-3370).
-- **Client and cluster must match** — after the 2026-11 redeploy, every
-  Function and Secret call from 0.41.0b17 got `404 Route not found`. A bare
-  404 like that is re-raised, not read as "no Secret".
-- **Secret delivery and egress** — `openai-setup` probes both from a worker
-  and reports them separately (see the [OpenAI runbook](#openai-optional)).
-  First run, 2026-10-29: the Secret was created and `openai_probe@1`
-  registered with the binding, then the refresh failed before any row ran:
-  *"Function worker provisioner advertises unsupported worker protocol
-  version 12"* (`function_refresh_failed`, not retryable). `demo-errors
-  --fail-every 0` fails the same way (no Secret, GPU marker), so every
-  Function refresh on the cluster was down, not only Secret-bound ones
-  (ENT-3369). After the fix and the lancedb 0.42 bump, 2026-11-04: **both
-  work** — `ok: key delivered; 140 models listed` in 36 s, every model the
-  steps use included.
-- **`source_digest` does not cover the environment** — 0.42 returns the
-  packaged-source digest but nothing about the runtime (pip/conda packages,
-  env, GPU), so a pin bump leaves the digest unchanged. Reusing on the digest
-  would keep running the old environment, so `find_registered` reuses only a
-  version that reports a comparable runtime, which no 0.41+ catalog does:
-  every run registers, and the server hands back the existing version.
-  Confirmed 2026-11-10: the openai 3.46 pin registered `openai_probe@2` with
-  an unchanged source digest, and re-registering an unchanged Function
-  returned the existing version (`openai_moderation@2`, 0 rows recomputed).
-- **A batch Function returning a struct** — the Decisions and Moderations
-  Functions return a `pa.StructArray` from a batch `__call__`. Works on the
-  cluster (2026-11-10): every sibling column filled, 0 NULLs.
-- **`NaN` and neutral values survive the write** — a refused Decisions answer
-  is `NaN` so it is never recomputed. Check that the column reads back `NaN`,
-  not NULL, and that the next refresh skips the row. Not yet exercised: the
-  first run (400 Decisions rows) had no refused answers.
-- **Partial results of a failed job** — a 429 that outlasts the SDK's retries
-  fails the job. Are rows from batches that succeeded before it kept?
-- **Does a Secret binding change the Function version?** — the SDK folds the
-  bindings into the registration request (`bind_secrets`), so the same body
-  registered with and without a Secret should be two versions. Check on the
-  cluster with `uv run functions` after `openai-setup`; `find_registered`
-  never reuses a version whose bindings differ either way.
-- **A lazy `Listing` moves where errors surface** — `list_functions()` returned
-  a plain list in 0.39 and returns a lazy `Listing` in 0.41, so the HTTP request
-  now happens during iteration. A `try` around the call alone silently stopped
-  catching anything (it bit `find_registered`).
-- **Second Function column on one table** — the server appends bindings
-  (`phalanx/src/rest/table/function_columns.rs`, `bindings.push`), so
-  `image-info` → `embed` → `caption` should all land on `fe_examples_images`.
-  If the clone fallback fires, that is a bug to file. Confirmed for the OpenAI
-  copies on 2026-11-10: moderation + Decisions on `openai_fineweb`, embeddings
-  + Decisions on `openai_products_p1`, both appended without a clone.
-- **The bulk embedding run** (`openai-bulk-embed`, first run 2026-11-10 at
-  500 rows):
-  - A struct output with a fixed-size-list field **works**: all 14 sibling
-    columns filled, 0 NULLs.
-  - **`refresh_column_async(batch_size=...)` caps only the last call of each
-    ramp.** Inside a chunk of a split the executor calls with 8, 32, 88 and
-    128 rows, then the rest up to `batch_size`, and starts again for the next
-    chunk. At 500 rows (20-row splits) calls never passed 12 rows; at 10k
-    (333-row splits) the median was 32; at 100k (2,500-row splits) calls
-    reached 670–2,000 rows after each ramp. No setting skips the ramp, so
-    small tables send many small requests. That costs requests, not tokens.
-  - `max_executor_processes_per_worker=1` **is honoured** (`executor_processes`
-    1 in every claim).
-  - Workers **can reach** tiktoken's download host.
-  - 429s: none, but not exercised: the key allows 10M TPM and the run peaked
-    at 1.6M.
-  - About 9 s pass between the first split starting and the first Function
-    call. That is instance start-up, and the job summary does not show it.
-- **Binding races an automatic refresh.** `add_columns` defaults to
-  `auto_refresh_enabled=True`, so the server starts its own refresh of a new
-  Function column at bind time, with default sizing. It ran 0.5 s before the
-  step's own `refresh_column_async`. Whichever runs first computes every row,
-  and the other finds 0, so a step's `RefreshOutcome` can describe the empty
-  job. Only the bulk step turns it off (`add_function_column(auto_refresh=False)`);
-  every other step here still races. `auto_refresh_enabled=False` stops the
-  bind-time job too: confirmed at 10k rows.
-- **Executor processes share pid 1.** Every executor process sees itself as
-  pid 1 in its sandbox, so `host/pid` does not identify an instance.
-- **Struct binding refresh** — `fineweb-text-stats` refreshes through
-  `word_count`; are all four siblings filled? The step logs per-column NULL
-  counts and refreshes a still-all-NULL sibling by name.
-- **Environment bake time** — first `fineweb-embed`/`embed` registration
-  (torch + sentence-transformers / open_clip) against `register_timeout_min`
-  (45 minutes by default).
-- **`rows_failed` semantics** — `demo-errors`: does the job fail after 3 attempts,
-  how long does that take, does `job.failure()` carry the Python exception text?
-- **Raw job states** — the SDK normalizes to running/finished/failed/cancelled;
-  `uv run jobs --all` shows anything that leaks through (`created`, `claim`…).
-- **Worker model-cache persistence** — the caches sit under `/run/lance/work`, the
-  sandbox's only writable path (`/tmp` is read-only; see lancedb ENT-3331). Is the
-  model re-downloaded per worker
-  process? (Watch first-row latency in `jobs tail`.)
-- **Field metadata on remote schemas** — the app and `stats` mark computed columns
-  from `computed_column.*` field metadata; if the REST schema drops it the ƒ
-  markers silently disappear.
-- **`count_rows("\`col\` IS NULL")` on Function columns** and on `list<struct>`.
-- **Catalog env** — `functions describe` shows each Function's `env` in
-  plaintext (the model cache paths), which is why no credential goes there. The
-  OpenAI key is a Secret; check that `describe` shows only the binding.
 
 ## Development
 
