@@ -23,6 +23,7 @@ _HELP = COMMON_HELP | {
 
 INGEST = Step(
     key="ingest-audio",
+    label="Ingest prompts",
     title="Ingest text prompts",
     description=(
         "Seed an `audio` table with `id` + `text` prompts — the phrases the "
@@ -35,6 +36,7 @@ INGEST = Step(
 
 SYNTHESIZE = Step(
     key="synthesize-audio",
+    label="Synthesize",
     title="MMS-TTS speech synthesis",
     description=(
         "Register the MMS-TTS Function (facebook/mms-tts-eng, torch on the "
@@ -51,12 +53,14 @@ SYNTHESIZE = Step(
 
 SNAPSHOT = Step(
     key="snapshot-audio",
+    label="Snapshot",
     title="Snapshot waveforms to a plain table",
     description=(
         "Copy `id`, `text` and the synthesized `audio` column into a plain "
         "`audio_wav` table, replacing it and its transcripts. A Function cannot "
         "read another Function's output column, so Whisper binds to this copy "
-        "instead of the `audio` table. Run it again after a new synthesize-audio."
+        "instead of the `audio` table. Run it again after re-running "
+        "synthesize-audio."
     ),
     run=snapshot.run,
     requires="run synthesize-audio first",
@@ -66,10 +70,11 @@ SNAPSHOT = Step(
 
 TRANSCRIBE = Step(
     key="transcribe-audio",
+    label="Transcribe",
     title="Whisper transcription",
     description=(
         "Register the Whisper Function (openai/whisper-large-v3-turbo by default; "
-        "pass `--model-id openai/whisper-tiny` for CPU) and fill a `transcript` "
+        "use model ID `openai/whisper-tiny` on a CPU worker) and fill a `transcript` "
         "column from the snapshotted `audio` waveform, running snapshot-audio "
         "first if the target table is missing. Closes the text -> speech -> text "
         "round-trip."
@@ -83,10 +88,11 @@ TRANSCRIBE = Step(
 
 EXPORT = Step(
     key="export-audio",
+    label="Export",
     title="Export waveforms to .wav",
     description=(
-        "Write each row's `audio` waveform to a 16-bit PCM WAV file under "
-        "`--out-dir` (default ./audio_out), named `<id>.wav`. Runs on the client "
+        "Write each row's `audio` waveform to a 16-bit PCM WAV file in "
+        "the output directory (default ./audio_out), named `<id>.wav`. Runs on the client "
         "with the stdlib `wave` module."
     ),
     run=export.run,
@@ -97,13 +103,12 @@ EXPORT = Step(
 
 EXAMPLE = Example(
     name="audio",
-    title="Audio round-trip pipeline",
+    title="Text to speech and back",
     description=(
-        "Seed text prompts, synthesize speech with MMS-TTS, snapshot the waveform, "
-        "transcribe it back with Whisper, and export the waveforms to .wav — a "
-        "text -> speech -> text round-trip with auto-downloading models.\n\n"
-        "Order: **ingest-audio -> synthesize-audio -> snapshot-audio -> "
-        "transcribe-audio -> export-audio**."
+        "Seed text prompts, turn them into speech with MMS-TTS, transcribe the "
+        "speech back with Whisper and export the waveforms as .wav files. Both "
+        "models download on first use.\n\nRun the steps in order. Step 4 runs "
+        "step 3 itself when the snapshot table is missing."
     ),
     modality="audio",
     steps=(INGEST, SYNTHESIZE, SNAPSHOT, TRANSCRIBE, EXPORT),

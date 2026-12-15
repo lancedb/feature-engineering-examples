@@ -62,6 +62,16 @@ class Step:
     # the previous one used, so they are not options. The app lists an
     # example's tables from these.
     tables: tuple[str, ...] = ()
+    # UI: the step's name in a tab and in lists ("Embed"), short enough for
+    # eight tabs in a row. ``title`` stays the heading. Blank = the title.
+    label: str = ""
+    # UI: which of ``tables`` the step creates as a view rather than a table,
+    # so the app can say so instead of "no computed columns".
+    views: tuple[str, ...] = ()
+
+    @property
+    def short(self) -> str:
+        return self.label or self.title
 
 
 # Help text for parameters that recur across steps. Per-step specs merge their

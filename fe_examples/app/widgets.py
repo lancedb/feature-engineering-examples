@@ -1,4 +1,4 @@
-"""Streamlit components shared by the pages: run panels, the table viewer, dialogs."""
+"""Streamlit components shared by the pages: headers, run panels, the table viewer, dialogs."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from fe_examples.app import data
 from fe_examples.app.model import (
@@ -16,6 +17,7 @@ from fe_examples.app.model import (
     detail_text,
     display_rows,
     image_columns,
+    log_filename,
     schema_rows,
     vector_columns,
     vector_summary,
@@ -45,6 +47,17 @@ _LOG_TAIL = 30
 _ROW_LIMITS = (25, 50, 100, 250, 500)
 
 
+# Status text colours for a dataframe cell (a cell cannot hold a badge). Mid
+# tones that read on the dark and the light background; finished stays plain.
+STATUS_TEXT_COLORS = {
+    "failed": "#E5484D",
+    "running": "#4F8DF7",
+    "pending": "#4F8DF7",
+    "cancelled": "#D9822B",
+    "stopped": "#D9822B",
+}
+
+
 def badge(status: str) -> None:
     st.badge(
         status,
@@ -53,24 +66,57 @@ def badge(status: str) -> None:
     )
 
 
+def badge_markdown(status: str) -> str:
+    """A status badge as inline Markdown, to sit on one line with text."""
+    color = STATUS_COLORS.get(status, "gray")
+    icon = STATUS_ICONS.get(status)
+    return f":{color}-badge[{icon + ' ' if icon else ''}{status}]"
+
+
+def status_color(status: Any) -> str:
+    """CSS for a status cell (``Styler.map``)."""
+    color = STATUS_TEXT_COLORS.get(str(status))
+    return f"color: {color}; font-weight: 500" if color else ""
+
+
+def page_header(title: str) -> DeltaGenerator:
+    """The page title, as a row that buttons can be added to at its right.
+
+    A horizontal container rather than ``st.columns``: columns give the button
+    a fixed share of the width, which cuts its label to "R…" in a narrow window.
+    """
+    row = st.container(horizontal=True, vertical_alignment="center")
+    row.title(title, anchor=False, width="stretch")
+    return row
+
+
 def require_config() -> tuple[data.Target, Config]:
     """The sidebar's target and its config, or an error on the page and a stop."""
     t = data.target()
     cfg, err = data.config(t)
     if err or cfg is None:
         st.error(
-            f"**No usable target.** {err}\n\n"
-            "Set a config path or `db_uri` in the sidebar, or copy "
+            f"**No usable database.** {err}\n\n"
+            "Set a config file or database URI in the sidebar, or copy "
             "`config-example.yaml` to `config.yaml`."
         )
         st.stop()
     return t, cfg  # type: ignore[return-value]
 
 
-def refresh_button(label: str = "Refresh", key: str | None = None) -> bool:
-    """A refresh button that drops cached reads when pressed."""
-    if st.button(label, icon=":material/refresh:", key=key):
-        data.clear_reads()
+def refresh_button(
+    where: DeltaGenerator | None = None,
+    *,
+    key: str | None = None,
+    on_refresh: Callable[[], None] | None = None,
+) -> bool:
+    """A Refresh button (in ``where``, e.g. a page header) that rereads.
+
+    Pressing it drops every cached read, or calls ``on_refresh`` instead.
+    """
+    target = where if where is not None else st
+    if target.button("Refresh", icon=":material/refresh:", key=key, width="content"):
+        (on_refresh or data.clear_reads)()
         return True
     return False
 
@@ -107,17 +153,15 @@ def _run_fragment(run_id: int, was_live: bool, key: str) -> None:
     if was_live and run.done:
         data.clear_reads()
         st.rerun()
-    head = st.columns([5, 2], vertical_alignment="center")
-    with head[0]:
-        cols = st.columns([1, 4], vertical_alignment="center")
-        with cols[0]:
-            badge(run.status)
-        cols[1].markdown(
-            f"**{run.label}** · run #{run.id} · {format_duration(run.duration())}"
-            + (f" · exit {run.returncode}" if run.done else "")
-        )
-    if not run.done and head[1].button(
-        "Stop", icon=":material/stop:", key=f"{key}.stop", width="stretch"
+    head = st.container(horizontal=True, vertical_alignment="center")
+    head.markdown(
+        f"{badge_markdown(run.status)} &nbsp; **{run.label}** · run #{run.id} · "
+        f"{format_duration(run.duration())}"
+        + (f" · exit {run.returncode}" if run.done else ""),
+        width="stretch",
+    )
+    if not run.done and head.button(
+        "Stop", icon=":material/stop:", key=f"{key}.stop", width="content"
     ):
         data.registry().stop(run)
         st.rerun(scope="fragment")
@@ -130,15 +174,15 @@ def _run_fragment(run_id: int, was_live: bool, key: str) -> None:
             st.download_button(
                 "Download log",
                 full,
-                file_name=f"run-{run.id}-{run.label.replace(':', '-')}.log",
+                file_name=log_filename(run.id, run.label),
                 icon=":material/download:",
                 key=f"{key}.download",
                 on_click="ignore",
             )
     if not run.done:
         st.caption(
-            "Stop ends the local CLI only; a server job it started keeps running "
-            "(cancel it on the Jobs page)."
+            "Stop ends the command on this machine. A server job it started keeps "
+            "running: cancel that on the Jobs page."
         )
 
 
@@ -186,16 +230,20 @@ def _table_fragment(name: str, key: str) -> None:
     t = data.target()
     controls = st.columns([6, 2, 1], vertical_alignment="bottom")
     where = controls[0].text_input(
-        "where",
+        "Filter",
         key=f"{key}.where",
-        placeholder="SQL filter, e.g. embedding IS NULL (Enter to apply)",
+        placeholder="SQL WHERE clause, e.g. embedding IS NULL (Enter to apply)",
         persist_state="session",
     )
     limit = controls[1].selectbox(
-        "rows", _ROW_LIMITS, index=2, key=f"{key}.limit", persist_state="session"
+        "Rows to read",
+        _ROW_LIMITS,
+        index=2,
+        key=f"{key}.limit",
+        persist_state="session",
     )
     if controls[2].button(
-        "", icon=":material/refresh:", key=f"{key}.reread", help="Re-read"
+        "", icon=":material/refresh:", key=f"{key}.reread", help="Re-read this table"
     ):
         data.read_table.clear()
     try:
@@ -243,11 +291,17 @@ def _rows_tab(
     if not view.rows:
         st.info("No rows match." if view.where else "The table is empty.")
         return
+    row_height = 64 if images else 35
     event = st.dataframe(
-        display_rows(view.rows, view.columns, view.computed),
+        display_rows(view.rows, view.columns, view.computed, images),
         hide_index=True,
         width="stretch",
-        height=min(420, 38 + 35 * len(view.rows)),
+        height=min(480, 38 + row_height * len(view.rows)),
+        row_height=row_height,
+        column_config={
+            column_header(c, view.computed): st.column_config.ImageColumn(c)
+            for c in images
+        },
         on_select="rerun",
         selection_mode="single-row",
         key=f"{key}.grid.{view.name}.{view.where}.{len(view.rows)}",
@@ -349,7 +403,11 @@ def _neighbours(
 def _gallery(view: data.TableRead, column: str, key: str) -> None:
     images = [r for r in view.rows if r.get(column) is not None]
     per_row = st.select_slider(
-        "per row", (3, 4, 6, 8), value=6, key=f"{key}.per_row", persist_state="session"
+        "Images per row",
+        (3, 4, 6, 8),
+        value=6,
+        key=f"{key}.per_row",
+        persist_state="session",
     )
     st.caption(f"`{column}` of the {len(images)} rows read")
     for start in range(0, len(images), int(per_row)):

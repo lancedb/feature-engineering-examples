@@ -80,6 +80,7 @@ _PRODUCTS = "run ingest-products and openai-setup first"
 
 SETUP = Step(
     key="openai-setup",
+    label="Setup",
     title="Store the OpenAI key and probe the worker",
     description=(
         "Store `OPENAI_API_KEY` from your shell as the LanceDB Secret "
@@ -91,16 +92,17 @@ SETUP = Step(
         "Secret is used."
     ),
     run=setup.run,
-    requires="OPENAI_API_KEY in your shell the first time",
+    requires="set OPENAI_API_KEY in your shell the first time",
     tables=(setup.TABLE,),
     params=params_from_signature(setup.run, help=_HELP),
 )
 
 MODERATE = Step(
     key="openai-moderate",
-    title="Moderation scores on fineweb (free)",
+    label="Moderate",
+    title="Moderation scores on FineWeb-Edu (free)",
     description=(
-        "Copy at most `--rows` rows of `fineweb_sample` into `openai_fineweb` and "
+        "Copy up to `rows` rows of `fineweb_sample` into `openai_fineweb` and "
         "fill moderation columns from omni-moderation-latest: `mod_flagged`, the "
         "top category and its score, 13 category scores and `mod_status`. "
         "Reports the flagged rate per category. Moderations are free."
@@ -113,7 +115,8 @@ MODERATE = Step(
 
 RATE = Step(
     key="openai-rate",
-    title="Decisions: educational score on fineweb",
+    label="Rate",
+    title="Decisions: educational score on FineWeb-Edu",
     description=(
         "Ask the Decisions API (gpt-6-luna) three questions per page of "
         "`openai_fineweb`: an `edu_score` on FineWeb-Edu's 0-5 scale with its "
@@ -131,10 +134,12 @@ RATE = Step(
 
 EMBED = Step(
     key="openai-embed",
+    label="Embed",
     title="OpenAI embeddings on products",
     description=(
-        "Copy at most `--rows` products into `openai_products` and fill "
-        "`openai_embedding` from text-embedding-3-small (1536-d, or `--dim`), "
+        "Copy up to `rows` products into `openai_products` and fill "
+        "`openai_embedding` from text-embedding-3-small (1536-d unless `dim` is "
+        "set), "
         "then run a similarity search. A hosted alternative to the MiniLM "
         "Function: no GPU, no torch. Paid: well under $0.001 for 200 rows."
     ),
@@ -148,6 +153,7 @@ EMBED = Step(
 
 CLASSIFY = Step(
     key="openai-classify",
+    label="Classify",
     title="Decisions: category, price tier, outdoor",
     description=(
         "Ask the Decisions API three questions per product of "
@@ -168,6 +174,7 @@ CLASSIFY = Step(
 
 BULK_INGEST = Step(
     key="openai-bulk-ingest",
+    label="Bulk ingest",
     title="Bulk: stream FineWeb-Edu into a table",
     description=(
         "Stream up to 100,000 FineWeb-Edu documents (default 10,000) from Hugging "
@@ -187,6 +194,7 @@ BULK_INGEST = Step(
 
 BULK_EMBED = Step(
     key="openai-bulk-embed",
+    label="Bulk embed",
     title="Bulk: OpenAI embeddings sized to the cluster",
     description=(
         "Replace `openai_bulk_embed` with a fresh copy of `openai_bulk_text`, "
@@ -217,9 +225,10 @@ BULK_EMBED = Step(
 
 BULK_REPORT = Step(
     key="openai-bulk-report",
+    label="Bulk report",
     title="Bulk: one-page PDF report of a run",
     description=(
-        "Render an `openai-bulk-embed` run file as a one-page PDF: headline "
+        "Render a run file from openai-bulk-embed as a one-page PDF: headline "
         "numbers, the job's scheduling phases, every Function call per "
         "instance, tokens per minute against the rate limit, the token "
         "distribution and batch statistics. Offline; needs the [report] extra."
@@ -231,16 +240,15 @@ BULK_REPORT = Step(
 
 EXAMPLE = Example(
     name="openai",
-    title="OpenAI API features (optional)",
+    title="Features from the OpenAI API (optional)",
     description=(
         "Functions that call the OpenAI API from the worker, with the key "
-        "delivered as a LanceDB Secret: moderation, embeddings, and Decisions "
-        "(classification and scoring as probabilities). Needs an OpenAI "
-        "account; nothing else in the repository does. Rows sent to these "
-        "Functions leave the cluster.\n\nOrder: **openai-setup** first; then "
-        "**openai-moderate** / **openai-rate** (after fineweb-sample) and "
-        "**openai-embed** / **openai-classify** (after ingest-products). Bulk: "
-        "**openai-bulk-ingest** → **openai-bulk-embed** → **openai-bulk-report**."
+        "stored as a LanceDB Secret: moderation, embeddings and Decisions "
+        "(classification and scoring as probabilities). Only this example needs "
+        "an OpenAI account. Rows sent to these Functions leave the cluster."
+        "\n\nRun step 1 first. Steps 2 and 3 read the FineWeb-Edu sample and "
+        "steps 4 and 5 read the product catalog. Steps 6 to 8 are a separate "
+        "bulk-embedding run."
     ),
     modality="text",
     steps=(

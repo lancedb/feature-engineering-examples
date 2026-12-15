@@ -7,17 +7,24 @@ from collections.abc import Mapping
 import streamlit as st
 
 from fe_examples.app import data
-from fe_examples.app.model import example_sections, example_table_names
-from fe_examples.app.widgets import badge, refresh_button, require_config
+from fe_examples.app.model import example_sections, example_table_names, table_sources
+from fe_examples.app.widgets import (
+    badge_markdown,
+    page_header,
+    refresh_button,
+    require_config,
+)
 from fe_examples.examples import all_examples
+
+# Every section uses the same grid, so cards are the same width on every row.
+_GRID = 4
 
 
 def render(example_pages: Mapping[str, st.Page]) -> None:
     t, cfg = require_config()
-    head = st.columns([6, 1], vertical_alignment="bottom")
-    head[0].title("LanceDB Functions")
-    with head[1]:
-        refresh_button(key="overview.refresh")
+    examples = all_examples()
+    row = page_header("LanceDB Functions")
+    refresh_button(row, key="overview.refresh")
     st.markdown(
         "Ingest text, images, PDFs, audio and video into LanceDB tables, then "
         "compute feature columns with **SQL computed columns** and registered "
@@ -25,10 +32,10 @@ def render(example_pages: Mapping[str, st.Page]) -> None:
         "same generated CLI as `uv run <step>`."
     )
     st.caption(
-        f"Target `{cfg.db_uri}` via `{cfg.host_override}` ({cfg.lancedb_region}) · "
-        f"table prefix `{cfg.table_prefix}` · Function namespace "
-        f"`{'.'.join(cfg.namespace_path) or '(root)'}` · default worker: "
-        f"{'GPU' if cfg.gpu else 'CPU'}"
+        f"Functions register in namespace "
+        f"`{'.'.join(cfg.namespace_path) or '(root)'}` and run on "
+        f"{'GPU' if cfg.gpu else 'CPU'} workers by default.",
+        help=f"Host `{cfg.host_override}`, region `{cfg.lancedb_region}`.",
     )
     try:
         prefixed, shared = data.list_tables(t.key)
@@ -42,21 +49,27 @@ def render(example_pages: Mapping[str, st.Page]) -> None:
         with st.container(border=True):
             st.markdown(f"**{len(active)} running**")
             for run in active:
-                cols = st.columns([1, 6], vertical_alignment="center")
-                with cols[0]:
-                    badge(run.status)
-                cols[1].markdown(f"{run.label} · run #{run.id}")
+                st.markdown(
+                    f"{badge_markdown(run.status)} &nbsp; {run.label} · run #{run.id}"
+                )
 
-    for section, members in example_sections(all_examples()):
-        st.subheader(section)
-        grid = st.columns(4 if len(members) > 3 else 3)
+    for section, members in example_sections(examples):
+        st.subheader(section, anchor=False)
+        grid = st.columns(_GRID)
         for i, (ex, entry) in enumerate(members):
-            tables = example_table_names(ex, cfg.table_prefix)
+            sources = table_sources(ex, examples)
+            tables = [
+                n
+                for n in example_table_names(ex, cfg.table_prefix)
+                if n.removeprefix(cfg.table_prefix) not in sources
+            ]
             have = [n for n in tables if n in present]
-            with grid[i % len(grid)].container(border=True, height="stretch"):
+            with grid[i % _GRID].container(border=True, height="stretch"):
                 st.markdown(f"#### {entry.label}")
                 st.caption(f"{ex.title} · {len(ex.steps)} steps")
-                st.markdown(" → ".join(f"`{s.key}`" for s in ex.steps))
+                st.markdown(
+                    "\n".join(f"{n}. {s.short}" for n, s in enumerate(ex.steps, 1))
+                )
                 st.markdown(
                     " ".join(
                         f":green-badge[{n.removeprefix(cfg.table_prefix)}]"
@@ -64,8 +77,15 @@ def render(example_pages: Mapping[str, st.Page]) -> None:
                         else f":gray-badge[{n.removeprefix(cfg.table_prefix)}]"
                         for n in tables
                     )
-                    + f"  \n{len(have)}/{len(tables)} tables created"
+                    + f"  \n{len(have)} of {len(tables)} tables created"
                 )
+                if sources:
+                    st.caption(
+                        "Reads tables from "
+                        + " and ".join(sorted(set(sources.values())))
+                    )
+                # Push the link to the bottom, so it lines up across a row.
+                st.space("stretch")
                 page = example_pages.get(ex.name)
                 if page is not None:
                     st.page_link(page, label=f"Open {entry.label}", icon=entry.icon)

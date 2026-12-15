@@ -201,9 +201,8 @@ def test_tables_page_lists_and_reads_a_table(env):
     # The grid marks the Function column.
     grid = at.dataframe[0].value
     assert list(grid.columns) == ["image", "image_id", "embedding", "ƒ width"]
-    assert grid.iloc[0]["image"].startswith("<") and grid.iloc[0]["image"].endswith(
-        " B>"
-    )
+    # Images become small JPEG thumbnails for the grid's image column.
+    assert grid.iloc[0]["image"].startswith("data:image/jpeg;base64,")
     assert len(at.tabs) == 3  # Rows, Schema, Gallery: the PNG column is detected
 
 
@@ -255,7 +254,7 @@ def test_unusable_target_is_reported_not_raised(env, monkeypatch):
     monkeypatch.setattr(data, "load_config", boom)
     at = _run("fe_examples.app.views.tables:render")
     assert not at.exception
-    assert "No usable target" in at.error[0].value
+    assert "No usable database" in at.error[0].value
     assert "missing required config" in at.error[0].value
 
 
@@ -282,9 +281,7 @@ def test_jobs_page_lists_example_jobs_newest_first(env):
     assert not at.exception
     grid = at.dataframe[0].value
     assert list(grid["job id"]) == ["job-run", "job-ok"]
-    assert "newest 3 jobs on `db://test` · 1 running · 1 finished · 1 failed" in _text(
-        at
-    )
+    assert "newest 3 jobs on `db://test`: 1 running, 1 finished, 1 failed." in _text(at)
     # Turning the filter off shows the cluster's own jobs too.
     at.toggle(key="jobs.mine").set_value(False).run()
     assert list(at.dataframe[0].value["job id"]) == ["job-run", "job-ok", "job-sys"]
@@ -431,15 +428,20 @@ def test_example_page_renders_status_steps_and_forms(env):
     assert not at.exception
     assert at.title[0].value == "Images"
     assert [t.label for t in at.tabs][:4] == [
-        "1 · ingest-images",
-        "2 · image-info",
-        "3 · embed",
-        "4 · caption",
+        "1 - Ingest images",
+        "2 - Image info",
+        "3 - Embed",
+        "4 - Caption",
     ]
-    assert "Media · Image feature pipeline · 4 steps" in _text(at)
+    text = _text(at)
+    assert "Image metadata, embeddings and captions · 4 steps" in text
+    # Requirements name the step by number and label, not its CLI name.
+    assert "Run step 1 (Ingest images) first." in text
+    assert "Command line: `uv run embed`" in text
     status = at.dataframe[0].value
-    assert list(status["table"]) == [f"{PREFIX}images"]
-    assert status.iloc[0]["filled rows"] == "1/2"
+    assert list(status["table"]) == ["images"]
+    assert status.iloc[0]["rows"] == "2"
+    assert status.iloc[0]["filled"] == 0.5
     # Form fields come from the Param spec, keyed per example and step.
     assert at.number_input(key="images.ingest-images.num_images").value == 75
     assert at.checkbox(key="images.embed.search_demo").value is True
@@ -573,21 +575,25 @@ def test_cleanup_dry_run_and_confirmed_cleanup(env):
     assert "--yes" in FakePopen.calls[1]
 
 
-def test_delete_table_refuses_then_drops_after_confirming(env):
-    at = _run("fe_examples.app.views.tools:delete_table")
-    assert at.selectbox[0].options == [f"{PREFIX}images", f"{PREFIX}products"]
+def test_delete_table_refuses_names_it_may_not_drop():
+    # Typed names reach this check. AppTest cannot type a new option into a
+    # selectbox, so the check is exercised directly.
+    from fe_examples.app.views.tools import _refusal
+
+    names = [f"{PREFIX}images", f"{PREFIX}products"]
     for name, why in (
         ("fineweb_edu", "shared table"),
         ("someone_else", "not an example table"),
         (f"{PREFIX}nope", "No table named"),
     ):
-        at.text_input(key="delete.typed.0").set_value(name).run()
-        next(b for b in at.button if b.label == "Delete").click().run()
-        assert why in at.error[0].value
-    assert env.conn.dropped == []
+        assert why in (_refusal(name, PREFIX, names) or "")
+    assert _refusal(f"{PREFIX}images", PREFIX, names) is None
 
-    at.text_input(key="delete.typed.0").set_value("").run()
-    at.selectbox[0].select(f"{PREFIX}products").run()
+
+def test_delete_table_drops_after_confirming(env):
+    at = _run("fe_examples.app.views.tools:delete_table")
+    assert at.selectbox[0].options == [f"{PREFIX}images", f"{PREFIX}products"]
+    at.selectbox(key="delete.pick.0").select(f"{PREFIX}products").run()
     next(b for b in at.button if b.label == "Delete").click().run()
     assert f"Are you sure you want to delete {PREFIX}products?" in _text(at)
     at.button(key=f"delete.confirm.{PREFIX}products.yes").click().run()
@@ -598,11 +604,11 @@ def test_delete_table_refuses_then_drops_after_confirming(env):
 def test_runs_page_lists_runs_and_clears_finished(env):
     at = _run("fe_examples.app.views.runs:render")
     assert "Nothing run yet" in _text(at)
-    env.registry.start("stats", "tool:stats", ["stats"], "uv run stats")
+    env.registry.start("Stats", "tool:stats", ["stats"], "uv run stats")
     _wait_runs(env.registry)
     at.run()
-    assert list(at.dataframe[0].value["run"]) == ["stats"]
-    assert "#1 stats" in [h.value for h in at.subheader]
+    assert list(at.dataframe[0].value["run"]) == ["Stats"]
+    assert "**Stats** · run #1" in _text(at)
     at.button(key="runs.clear").click().run()
     assert env.registry.runs() == []
 
@@ -615,8 +621,9 @@ def test_main_renders_the_overview_and_sidebar(env):
     assert not at.exception
     assert at.title[0].value == "LanceDB Functions"
     text = _text(at)
-    assert "Target `db://test`" in text
-    assert "1/1 tables created" in text  # images
+    assert "`db://test` · table prefix `fe_examples_`" in text  # the sidebar
+    assert "1 of 1 tables created" in text  # images
+    assert "1. Ingest images\n2. Image info" in text
     # Examples are grouped into sections, under their short names.
     assert [h.value for h in at.main.subheader] == ["Text", "Media"]
     assert "Debugging" not in text
@@ -636,4 +643,4 @@ def test_main_shows_flashes_and_active_runs(env):
     at.run()
     assert not at.exception
     assert any(s.value == "dropped x" for s in at.success)
-    assert any("1 run(s) in progress" in i.value for i in at.sidebar.info)
+    assert any("1 run in progress" in i.value for i in at.sidebar.info)
