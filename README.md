@@ -81,7 +81,7 @@ Three primitives, used by every feature step
 ```
 fe_examples/
 ├── core/         config, connect, spec → CLI, Function packaging, refresh flow, jobs, tables
-│   ├── functions.py   package_udf / ensure_function (the only way a body gets gpu, python_version, constants)
+│   ├── functions.py   package_udf / ensure_function (worker env, gpu default, constant overrides; catalog reuse)
 │   ├── secrets.py     store a credential as a Secret; the OPENAI_API_KEY binding
 │   ├── refresh.py     add_computed_columns / add_function_column (replaces Geneva's backfill runner)
 │   ├── tables.py      write_table, snapshot_table, prefix rules, computed-column metadata
@@ -116,7 +116,7 @@ behaviour. That chunker does not exist here; chunking is a Function in a view's
 
 ## Install
 
-Requires Python 3.12 (the worker `python_version` this repo pins) and
+Requires Python 3.12 (`requires-python`; Functions run on the worker under the same version) and
 [`uv`](https://docs.astral.sh/uv/). `lancedb` resolves from the LanceDB Gemfury
 index (betas ship there first). The demos cluster needs lancedb 0.43.0b8 or
 later: before 0.42 every Function and Secret call gets `404 Route not found`, and
@@ -158,8 +158,6 @@ cp config-example.yaml config.yaml   # gitignored
 | `db_uri` | `db://demos` | Database. `--db-uri` overrides per command |
 | `table_prefix` | `fe_examples_` | Prefix for every table the examples create. Functions keep a bare name and live in the `fe_examples` catalog **namespace** (a name may hold only alphanumerics and underscores) |
 | `gpu` | `false` | Register model Functions with `@function(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
-| `python_version` | `"3.12"` | Worker Python. Must be explicit: the SDK defaults to the *client's* version |
-| `hf_token` | — | Forwarded only to Functions that ask for it; stored in the catalog as an env var |
 | `register_timeout_min` / `refresh_timeout_min` | 45 / 240 | How long every step waits for a Function registration (the environment bake) and for a refresh job |
 | `on_binding_conflict` | `clone` | If the server refuses a second Function column: `clone` the table to `<table>__<column>` and bind there, or `fail` |
 
@@ -614,14 +612,15 @@ refuse `fineweb_edu`.
 
 | Symptom | Cause / fix |
 |---|---|
-| `@function cannot package functions that capture closure values` (`@udf` before 0.42) | The Function is defined inside another function or references a non-literal global. Make it module-level; move state to `_X = None` + `global` |
+| `@function cannot package functions that capture closure values` | The Function is defined inside another function. Make it module-level |
+| `Function source references an unsupported global value of type …` | A module global lancedb cannot copy (a model, a client, your own object). Create it in the body or in a class's `__init__` |
 | `Function source references module ... that does not import` | The body calls a helper from this package. Inline it |
 | `... not supported on a table with registered Function bindings` | You tried to add/drop/alter a column after a Function column. Declare SQL first, or drop the table and re-ingest (`--reset` for the OpenAI steps) |
 | `Function input 'x' is computed; computed-on-computed ...` | Function input is a SQL/Function column. Snapshot into a plain table first |
 | `create_function` job times out | The first bake of a torch environment can be slow. Raise `register_timeout_min` in `config.yaml` (default 45); the bake is cached by package set |
 | `JobFailedError` on refresh | A row raised. `uv run jobs describe <id>` shows `failure` and the events; fix the body's NULL/garbage handling |
 | `refresh_column is not supported` | Sync refresh is local-only; the repo always uses `refresh_column_async` |
-| Version mismatch on the worker | `python_version` must equal the cluster's baked minor (3.12 here) |
+| Version mismatch on the worker | A Function runs on the worker under the Python that built it (lancedb's default). Build from this project's environment (`uv run`), which `requires-python` pins to 3.12 |
 | `MissingSecretError: Secret fe_examples/openai_api_key does not exist` | Store it: `OPENAI_API_KEY=sk-... uv run openai-setup` |
 | `OpenAI refused the request: HTTP 401` (or 403, 404, `insufficient_quota`) | The stored key is wrong, lacks the model, or has no quota. Fix the account, then `OPENAI_API_KEY=sk-... uv run openai-setup` |
 | OpenAI step fails with `RateLimitError` | 429 after the SDK's retries; the rows stay NULL. Re-run later (the refresh fills only the NULL rows), or lower `--max-concurrency` with `--reset` |
@@ -744,9 +743,9 @@ error payload instead of a release:
   from `computed_column.*` field metadata; if the REST schema drops it the ƒ
   markers silently disappear.
 - **`count_rows("\`col\` IS NULL")` on Function columns** and on `list<struct>`.
-- **Catalog env** — `functions describe` shows `env` including `HF_TOKEN` if
-  configured: `hf_token` still travels as a plaintext env var. The OpenAI key
-  does not; it is a Secret, and `describe` shows only the binding.
+- **Catalog env** — `functions describe` shows each Function's `env` in
+  plaintext (the model cache paths), which is why no credential goes there. The
+  OpenAI key is a Secret; check that `describe` shows only the binding.
 
 ## Development
 

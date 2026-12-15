@@ -2,8 +2,8 @@
 
 The examples talk to one remote LanceDB Enterprise database. The YAML file is
 the single source of truth for the credentials, the target database, and the
-few knobs that apply to every step (table prefix, GPU marker, worker Python
-version). See ``config-example.yaml`` for a documented template.
+few knobs that apply to every step (table prefix, GPU marker, timeouts). See
+``config-example.yaml`` for a documented template.
 
 There is no local mode: the Function catalog (``create_function``,
 ``refresh_column_async`` on Enterprise) does not exist on an on-disk database.
@@ -24,7 +24,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_DB_URI = "db://demos"
 DEFAULT_REGION = "us-west-2"
 DEFAULT_TABLE_PREFIX = "fe_examples_"
-DEFAULT_PYTHON_VERSION = "3.12"
 # How long every step waits for a Function registration (the first bake of a
 # torch environment can take most of it) and, separately, for a column refresh.
 DEFAULT_REGISTER_TIMEOUT_MIN = 45
@@ -39,6 +38,19 @@ ENV_REGION = "LANCEDB_REGION"
 ENV_DB_URI = "LANCEDB_DB_URI"
 
 _TRUTHY = {"true", "1", "yes", "on"}
+
+# Keys an older config.yaml may still carry. They no longer do anything, so a
+# value set on purpose is reported instead of being dropped without a word.
+_RETIRED_KEYS = {
+    "python_version": (
+        "Functions run on the worker under the client's Python, which "
+        "requires-python pins to 3.12"
+    ),
+    "hf_token": (
+        "no Function received it; a token a Function needs is a Secret "
+        "(AUTHORING.md section 8)"
+    ),
+}
 
 
 def _as_bool(value: object, *, default: bool = False) -> bool:
@@ -65,8 +77,6 @@ class Config:
     db_uri: str = DEFAULT_DB_URI
     table_prefix: str = DEFAULT_TABLE_PREFIX
     gpu: bool = False
-    python_version: str = DEFAULT_PYTHON_VERSION
-    hf_token: str | None = None
     register_timeout_min: int = DEFAULT_REGISTER_TIMEOUT_MIN
     refresh_timeout_min: int = DEFAULT_REFRESH_TIMEOUT_MIN
     # What to do when the server refuses a second Function column on a table:
@@ -200,6 +210,10 @@ def load_config(
             f"{VALID_CONFLICT_POLICIES}"
         )
 
+    for key, why in _RETIRED_KEYS.items():
+        if data.get(key) is not None:
+            logger.warning("config key %r in %s is ignored: %s", key, config_path, why)
+
     gpu = _as_bool(data.get("gpu")) if gpu_override is None else bool(gpu_override)
     return Config(
         lancedb_api_key=str(api_key),
@@ -219,8 +233,6 @@ def load_config(
             else DEFAULT_TABLE_PREFIX
         ),
         gpu=gpu,
-        python_version=str(data.get("python_version") or DEFAULT_PYTHON_VERSION),
-        hf_token=data.get("hf_token") or None,
         register_timeout_min=int(
             data.get("register_timeout_min") or DEFAULT_REGISTER_TIMEOUT_MIN
         ),

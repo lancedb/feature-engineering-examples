@@ -19,7 +19,7 @@ import os
 import re
 
 # Linux / CPython 3.12 wheels available on PyPI at the time of writing. Re-check
-# these when bumping the worker python_version.
+# these when bumping requires-python: the worker runs the client's Python.
 _DEFAULT_PINS: dict[str, str] = {
     "torch": "torch==2.14.1",
     "transformers": "transformers==5.20.2",

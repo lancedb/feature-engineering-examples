@@ -70,6 +70,6 @@ def config_yaml(tmp_path: Path) -> Path:
     path = tmp_path / "config.yaml"
     path.write_text(
         "lancedb_api_key: key\nhost_override: http://h\nlancedb_region: us-west-2\n"
-        "db_uri: db://demos\ntable_prefix: fe_examples_\ngpu: false\npython_version: '3.12'\n"
+        "db_uri: db://demos\ntable_prefix: fe_examples_\ngpu: false\n"
     )
     return path

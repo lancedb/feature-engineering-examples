@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 from datetime import timedelta
 
 import pyarrow as pa
@@ -18,6 +19,7 @@ from fe_examples.core.functions import (
 from fe_examples.core.types import input_schema, nullable_input, vector
 from fe_examples.examples import _shared
 from fe_examples.examples._shared import minilm
+from fe_examples.examples.debugging import faulty
 from fe_examples.examples.fineweb import text_stats as ts
 from tests._fakes import (
     FakeConn,
@@ -32,6 +34,7 @@ def test_package_udf_names_versions_and_env(cfg) -> None:
     d = ts.build_text_stats_udf(cfg)
     rr = d.registration_request
     assert rr.name == "text_stats"
+    # lancedb's default, the client's version; requires-python pins it to 3.12.
     assert rr.runtime.python_version == "3.12"
     assert rr.runtime.kind == "python" and rr.runtime.gpu is None
     assert dict(rr.runtime.env) == DEFAULT_WORKER_ENV
@@ -99,49 +102,108 @@ def test_globals_override_is_inlined_then_restored(cfg) -> None:
         package_udf(ts.text_stats, cfg=cfg, name="x", globals_override={"NOPE": 1})
 
 
-def test_hf_token_only_when_requested() -> None:
-    cfg = fake_config(hf_token="hf_secret")  # noqa: S106
-    plain = package_udf(
+def test_globals_override_is_restored_when_lancedb_refuses_the_value(cfg) -> None:
+    with pytest.raises(TypeError, match="unsupported global value"):
+        package_udf(
+            faulty.faulty_score,
+            cfg=cfg,
+            name="x",
+            input_schema=input_schema(nullable_input("value", pa.int64())),
+            output_schema=pa.field("score", pa.float64(), nullable=False),
+            globals_override={"FAIL_EVERY": object()},
+        )
+    assert faulty.FAIL_EVERY == 7
+
+
+def test_env_is_layered_over_the_worker_defaults(cfg) -> None:
+    d = package_udf(
         ts.text_stats,
         cfg=cfg,
         name="a",
+        env={"EXTRA": "1", "TOKENIZERS_PARALLELISM": "true"},
         input_schema=pa.schema([pa.field("text", pa.string())]),
         output_schema=pa.schema([pa.field("word_count", pa.int64(), nullable=False)]),
     )
-    assert "HF_TOKEN" not in plain.registration_request.runtime.env
-    with_token = package_udf(
-        ts.text_stats,
-        cfg=cfg,
-        name="a",
-        needs_hf_token=True,
-        env={"EXTRA": "1"},
-        input_schema=pa.schema([pa.field("text", pa.string())]),
-        output_schema=pa.schema([pa.field("word_count", pa.int64(), nullable=False)]),
-    )
-    assert with_token.registration_request.runtime.env["HF_TOKEN"] == "hf_secret"  # noqa: S105
-    assert with_token.registration_request.runtime.env["EXTRA"] == "1"
+    env = d.registration_request.runtime.env
+    assert env["EXTRA"] == "1"
+    assert env["TOKENIZERS_PARALLELISM"] == "true"  # the builder's value wins
+    assert env["HF_HOME"] == DEFAULT_WORKER_ENV["HF_HOME"]
+    assert DEFAULT_WORKER_ENV["TOKENIZERS_PARALLELISM"] == "false"  # not mutated
+
+
+# --- shapes lancedb rejects on its own ---------------------------------------
+# package_udf used to pre-check these. lancedb 0.43 rejects every one with an
+# error that names the fix, so the checks went; these cases keep AUTHORING.md's
+# rule 1 true if a later lancedb stops rejecting one.
 
 
 def _with_default(x: int, y: int = 2) -> int:
     return x + y
 
 
-def test_rejects_unpackageable_shapes(cfg) -> None:
-    with pytest.raises(TypeError, match="default"):
-        package_udf(_with_default, cfg=cfg, name="d")
-    with pytest.raises(TypeError, match="plain function"):
-        package_udf(str.upper, cfg=cfg, name="m")  # type: ignore[arg-type]
+def _make_closure():
+    k = 3
 
-    def make():
-        k = 3
+    def inner(x: int) -> int:
+        return x + k
 
-        def inner(x: int) -> int:
-            return x + k
+    return inner
 
-        return inner
 
-    with pytest.raises(TypeError, match="closure"):
-        package_udf(make(), cfg=cfg, name="c")
+def _make_nested_class():
+    class Nested:
+        def __call__(self, x: int) -> int:
+            return x
+
+    return Nested
+
+
+class _NoCall:
+    def __init__(self, a: int):
+        self.a = a
+
+
+class _CallHasDefault:
+    def __call__(self, x: int = 1) -> int:
+        return x
+
+
+class _InitUnannotated:
+    def __init__(self, a):
+        self.a = a
+
+    def __call__(self, x: int) -> int:
+        return x
+
+
+_NOT_A_FUNCTION = "synchronous Python function or a class"
+
+
+@pytest.mark.parametrize(
+    ("target", "match"),
+    [
+        pytest.param(_with_default, "defaults are not supported", id="call-default"),
+        pytest.param(_make_closure(), "closure", id="closure"),
+        pytest.param(
+            functools.partial(_with_default, y=1), _NOT_A_FUNCTION, id="partial"
+        ),
+        pytest.param(str.upper, _NOT_A_FUNCTION, id="builtin-method"),
+        pytest.param(lambda x: x, "lambda", id="lambda"),
+        pytest.param(_make_nested_class(), "module level", id="nested-class"),
+        pytest.param(_NoCall, "__call__", id="class-without-call"),
+        pytest.param(
+            _CallHasDefault, "defaults are not supported", id="class-call-default"
+        ),
+        pytest.param(
+            _InitUnannotated, "initialization annotations", id="init-unannotated"
+        ),
+    ],
+)
+def test_lancedb_rejects_the_shapes_authoring_rule_1_forbids(
+    cfg, target, match
+) -> None:
+    with pytest.raises((TypeError, ValueError), match=match):
+        package_udf(target, cfg=cfg, name="x")
 
 
 def test_ensure_function_registers_again_and_gets_the_same_version(cfg) -> None:
@@ -213,52 +275,6 @@ def test_package_udf_accepts_a_module_level_class(cfg) -> None:
     assert [f.name for f in rr.signature.initialization] == ["model_name", "pretrained"]
     src = base64.b64decode(rr.artifact.content.data).decode()
     assert "class clip_image_embedding:" in src
-
-
-def test_rejects_unpackageable_class_shapes(cfg) -> None:
-    import fe_examples.core.functions as fns
-
-    class NoCall:
-        def __init__(self, a: int):
-            self.a = a
-
-    NoCall.__module__ = "fe_examples.fake"
-    NoCall.__qualname__ = "NoCall"
-    with pytest.raises(TypeError, match="no __call__"):
-        fns._check_packageable(NoCall)
-
-    class CallHasDefault:
-        def __call__(self, x: int = 1) -> int:
-            return x
-
-    CallHasDefault.__module__ = "fe_examples.fake"
-    CallHasDefault.__qualname__ = "CallHasDefault"
-    with pytest.raises(TypeError, match="default"):
-        fns._check_packageable(CallHasDefault)
-
-    class InitUnannotated:
-        def __init__(self, a):
-            self.a = a
-
-        def __call__(self, x: int) -> int:
-            return x
-
-    InitUnannotated.__module__ = "fe_examples.fake"
-    InitUnannotated.__qualname__ = "InitUnannotated"
-    with pytest.raises(TypeError, match="lack annotations"):
-        fns._check_packageable(InitUnannotated)
-
-
-def test_rejects_a_nested_class(cfg) -> None:
-    import fe_examples.core.functions as fns
-
-    class Nested:  # qualname carries the enclosing function
-        def __call__(self, x: int) -> int:
-            return x
-
-    Nested.__module__ = "fe_examples.fake"
-    with pytest.raises(TypeError, match="module level"):
-        fns._check_packageable(Nested)
 
 
 def test_find_registered_survives_a_listing_that_fails_on_iteration(cfg) -> None:

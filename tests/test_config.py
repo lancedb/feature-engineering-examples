@@ -24,8 +24,22 @@ def test_load_config_reads_file_and_defaults(config_yaml: Path) -> None:
     assert cfg.db_uri == "db://demos"
     assert cfg.table_prefix == "fe_examples_"
     assert cfg.gpu is False
-    assert cfg.python_version == "3.12"
     assert cfg.on_binding_conflict == "clone"
+
+
+def test_load_config_warns_about_retired_keys(
+    config_yaml: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config_yaml.write_text(
+        config_yaml.read_text() + "python_version: '3.11'\nhf_token: hf_x\n"
+    )
+    with caplog.at_level("WARNING", logger="fe_examples.core.config"):
+        cfg = load_config(config_yaml)
+    assert not hasattr(cfg, "python_version") and not hasattr(cfg, "hf_token")
+    ignored = [r.getMessage() for r in caplog.records if "is ignored" in r.getMessage()]
+    assert len(ignored) == 2
+    assert "'python_version'" in ignored[0] and "'hf_token'" in ignored[1]
+    assert "hf_x" not in caplog.text  # the value itself is never logged
 
 
 def test_overrides_win_over_file(config_yaml: Path) -> None:
