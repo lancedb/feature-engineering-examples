@@ -193,7 +193,9 @@ def test_registration_fails_when_the_secret_is_missing(cfg) -> None:
 
 def test_clone_fallback_keeps_the_secret(cfg) -> None:
     conn = _conn_with_key(cfg)
-    table = FakeTable("fe_examples_probe", [{"id": 1, "models": "m"}])
+    table = FakeTable(
+        "fe_examples_probe", [{"id": 1, "models": "m"}], refuses_after_binding=True
+    )
     conn.tables[table.name] = table
     table._function_fields["other"] = "x@1"  # already bound: refuses a second
     out = add_function_column(

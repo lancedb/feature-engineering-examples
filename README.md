@@ -176,7 +176,7 @@ cp config-example.yaml config.yaml   # gitignored
 | `table_prefix` | `fe_examples_` | Prefix for every table the examples create. Functions keep a bare name and live in the `fe_examples` catalog **namespace** (a name may hold only alphanumerics and underscores) |
 | `gpu` | `false` | Register model Functions with `@function(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
 | `register_timeout_min` / `refresh_timeout_min` | 45 / 240 | How long every step waits for a Function registration (the environment bake) and for a refresh job |
-| `on_binding_conflict` | `clone` | If the server refuses a second Function column: `clone` the table to `<table>__<column>` and bind there, or `fail` |
+| `on_binding_conflict` | `clone` | If the server refuses a second Function column: `clone` the table to `<table>__<column>` and bind there, or `fail`. Server 1.17 accepts it, so this only matters on an older server |
 
 Every command accepts `--config PATH`, `--db-uri`, `--log-level`, and (model
 steps) `--gpu/--no-gpu`. The OpenAI key is deliberately not a setting: it is
@@ -195,8 +195,8 @@ stored once as a Secret by `openai-setup` (see the [OpenAI runbook](#openai-opti
 | `input_columns=[...]` | `fn(param=col("column"))`, keyword-only, bare `col()` only |
 | `table.add_columns({c: udf}); table.backfill(c, concurrency=, task_size=, ...)` | `add_columns(...)` then `refresh_column_async(c).wait()`, or `auto_refresh_enabled=`/`auto_refresh_interval_seconds=`; resources are the platform's |
 | `on_error=skip_on_error()`, `table.get_errors()` | The policy is server-side; read what it skipped with `table.function_errors(job_id=, column=, limit=)` |
-| Drop a column and re-backfill to change the UDF | Historically the schema froze once a Function column existed. The error string behind the clone fallback is gone since 0.41 — **unverified on the cluster**, so the fallback stays for now |
-| UDF over another UDF's column | Still blocked as far as this repo has tested (computed-on-computed): the pdf Functions stay fused, audio still snapshots |
+| Drop a column and re-backfill to change the UDF | The schema no longer freezes once a Function column exists. On server 1.17 (2026-12-17), SQL and Function columns are both accepted after a Function column, and `drop_columns` works except on a column another binding reads. The clone fallback stays as a safety net for older servers |
+| UDF over another UDF's column | **Works since server 1.17** (2026-12-17): SQL → Function and Function → Function both bind and refresh. A row whose computed input is still NULL is skipped and stays NULL. The pdf Function is still fused and audio still snapshots, because both predate this |
 | `@geneva.chunker` UDTFs, `create_udtf_view`, MV-hosted UDFs | A **Function in a view's `FROM` position** yields one row per element it returns, and `UNNEST(col)` expands a list column. A materialized view refuses Function columns (server 1.17): call the Function in the view's `SELECT` instead. See the [video example](fe_examples/examples/video/README.md) |
 | `--mode local` (local Lance + Ray) | Remote only |
 | — | **New:** Secrets (`db.create_secret` + `EnvVarSecret`; the OpenAI steps use them), Function namespaces, `db.pause_job`/`resume_job` |
@@ -270,10 +270,10 @@ uv run fineweb-text-stats                   # pure-Python struct Function → wo
 uv run fineweb-embed                        # MiniLM 384-d embedding (torch bake on first registration) + nearest-neighbour demo
 ```
 
-`fineweb-text-stats` declares the SQL columns itself if they are missing, since
-nothing can be added after a Function column. `fineweb-embed` is the second
-Function on the table: if the server refuses, the step clones the base columns
-into `fe_examples_fineweb_sample__embedding` and binds there.
+`fineweb-text-stats` declares the SQL columns itself if they are missing, so
+steps 2-4 run in any order. `fineweb-embed` is the second Function on the table.
+The server accepts it; an older one that refused would make the step clone the
+base columns into `fe_examples_fineweb_sample__embedding` and bind there.
 
 ### Images
 
@@ -284,8 +284,7 @@ uv run embed --gpu                           # OpenCLIP ViT-B-32 → embedding (
 uv run caption                               # BLIP → caption
 ```
 
-This table gets up to three Function columns; it is the main probe of the
-second-binding behaviour.
+This table gets up to three Function columns, all on the table itself.
 
 ### PDFs
 
@@ -310,8 +309,9 @@ uv run transcribe-audio --model-id openai/whisper-tiny   # snapshots audio → f
 uv run export-audio --out-dir ./audio_out    # .wav files written client-side
 ```
 
-The snapshot step exists because a Function cannot read another Function's
-output column.
+The snapshot step dates from when a Function could not read another
+Function's output column. Since server 1.17 it can, so Whisper could bind to
+`audio` directly. The step still works and is kept for now.
 
 ### Video clips (1 → N chunking)
 
@@ -632,8 +632,8 @@ refuse `fineweb_edu`.
 | `@function cannot package functions that capture closure values` | The Function is defined inside another function. Make it module-level |
 | `Function source references an unsupported global value of type …` | A module global lancedb cannot copy (a model, a client, your own object). Create it in the body or in a class's `__init__` |
 | `Function source references module ... that does not import` | The body calls a helper from this package. Inline it |
-| `... not supported on a table with registered Function bindings` | You tried to add/drop/alter a column after a Function column. Declare SQL first, or drop the table and re-ingest (`--reset` for the OpenAI steps) |
-| `Function input 'x' is computed; computed-on-computed ...` | Function input is a SQL/Function column. Snapshot into a plain table first |
+| `schema evolution of 'x' is not supported: a Function binding reads or writes it` | You tried to drop or change a column that a Function binding reads. Drop the reading column first, or drop the table and re-ingest (`--reset` for the OpenAI steps) |
+| `... not supported on a table with registered Function bindings` | An older server refused a column added after a Function column. Upgrade, declare SQL columns first, or drop the table and re-ingest |
 | `create_function` job times out | The first bake of a torch environment can be slow. Raise `register_timeout_min` in `config.yaml` (default 45); the bake is cached by package set |
 | `JobFailedError` on refresh | A row raised. `uv run jobs describe <id>` shows `failure` and the events; fix the body's NULL/garbage handling |
 | `refresh_column is not supported` | Sync refresh is local-only; the repo always uses `refresh_column_async` |

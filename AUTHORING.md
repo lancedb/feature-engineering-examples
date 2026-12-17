@@ -126,15 +126,17 @@ own; `tests/test_functions.py` asserts lancedb still rejects each rule 1 shape.
    built the ordinary way. Every table this repo has created on the cluster
    is nullable for exactly that reason. (`video/ingest.py` declares
    `video_id` non-nullable, but that table has not been created yet, so
-   whether `nullable=False` survives `create_table` is still untested.) The server
-   refuses the mismatch at bind time:
+   whether `nullable=False` survives `create_table` is still untested.) Earlier
+   servers refused the mismatch at bind time:
 
    ```
    400 Bad Request: Function input 'value' type or nullability does not
    match registered parameter 'value'
    ```
 
-   So any Function relying on hints alone cannot bind to a real table. Use
+   Server 1.17 accepts the binding but skips every row whose input is NULL,
+   so those rows stay NULL instead of getting rule 4's neutral value (probed
+   2026-12-17). Use
    `input_schema=input_schema(nullable_input(...))` (lancedb 0.42 accepts it
    without `output_schema`; this repo still passes both), or annotate the
    parameter `Optional[T]`, and return a neutral value for `None`
@@ -333,16 +335,24 @@ def run(cfg: Config) -> None:
   the defaults of `add_function_column`); polling and write retries keep the
   helpers' defaults.
 - Always go through `cfg.table(name)` so the prefix applies.
-- **Order matters on a table:** SQL computed columns first (`computed_first=` or a
-  dedicated SQL step), then Function columns. Nothing can be added after a
-  Function column.
-- **Chaining:** a Function cannot read a computed column. Fuse the work into one
-  Function, or `snapshot_table(conn, src, dst, columns=[...])` into a plain table
-  and bind there (see `audio/snapshot.py`).
-- **Reset:** there is no `drop_columns` on a bound table. `--reset`-style
-  behaviour is "drop the table and re-ingest".
-- `out.table_name` may differ from what you asked for if the clone fallback fired;
-  read samples from `out.table_name`.
+- **Column order is free:** SQL and Function columns can be added to a table in
+  any order, including after a Function column. `computed_first=` declares SQL
+  columns before the binding so the Function can read them.
+- **Chaining:** a Function can read a computed column, either a SQL expression
+  or another Function's output. Bind it with `inputs={param: "that_column"}`
+  and refresh the upstream column first. A row whose computed input is still
+  NULL is skipped, even with a nullable parameter, so the body never sees
+  `None` from it and the output stays NULL until a later refresh. The pdf
+  Function is still fused and audio still snapshots (`audio/snapshot.py`)
+  because both were written before chaining worked. They don't need to stay
+  that way.
+- **Reset:** `drop_columns` works on a bound table, except on a column another
+  binding reads (refused: "schema evolution of 'c' is not supported: a
+  Function binding reads or writes it"). The repo's `--reset` still drops the
+  table and re-ingests.
+- `out.table_name` may differ from what you asked for if the clone fallback fired
+  (only on a server that refuses a second binding; the current one does not).
+  Read samples from `out.table_name`.
 
 ## 5. Register the step (3 edits)
 

@@ -40,13 +40,13 @@ pages:
   - {key: p12, part: two, title: Meet the app, file: 12-app.html, blurb: "The menus, the connection sidebar, dark and light", app: [Overview, Sidebar]}
   - {key: p13, part: two, title: "One spec, two front doors", file: 13-spec.html, blurb: "How one declaration becomes a CLI and a form, and what Run does"}
   - {key: p14, part: two, title: Anatomy of an example page, file: 14-anatomy.html, blurb: "Status, the numbered step tabs, the run panel and the data viewer"}
-  - {key: p15, part: two, title: FineWeb-Edu, file: 15-fineweb.html, blurb: "SQL columns first, then a struct Function and MiniLM", app: ["Text › FineWeb-Edu"]}
+  - {key: p15, part: two, title: FineWeb-Edu, file: 15-fineweb.html, blurb: "SQL columns, a struct Function and MiniLM", app: ["Text › FineWeb-Edu"]}
   - {key: p16, part: two, title: Product search, file: 16-products.html, blurb: "Embeddings, semantic search and an incremental refresh", app: ["Text › Product search"]}
   - {key: p17, part: two, title: "OpenAI: key, probe, four steps", file: 17-openai.html, blurb: "A Secret, then moderation, scoring, embeddings and labels", app: ["Text › OpenAI"]}
   - {key: p18, part: two, title: "OpenAI: bulk embeddings, measured", file: 18-bulk.html, blurb: "One refresh sized to the account's rate limits, and its record"}
   - {key: p19, part: two, title: Images, file: 19-images.html, blurb: "Three Function columns on one table", app: ["Media › Images"]}
   - {key: p20, part: two, title: PDFs, file: 20-pdfs.html, blurb: "One fused Function for page text and chunks", app: ["Media › PDFs"]}
-  - {key: p21, part: two, title: Audio, file: 21-audio.html, blurb: "Text to speech and back, and why a snapshot table", app: ["Media › Audio"]}
+  - {key: p21, part: two, title: Audio, file: 21-audio.html, blurb: "Text to speech and back, through a snapshot table", app: ["Media › Audio"]}
   - {key: p22, part: two, title: Video, file: 22-video.html, blurb: "A blob column, a chunker in FROM and frame embeddings", app: ["Media › Video"]}
   - {key: p23, part: two, title: Debugging demos, file: 23-debugging.html, blurb: "A job that fails on purpose and a conda environment, CLI only"}
   - {key: p24, part: two, title: "All {{n:steps}} steps at a glance", file: 24-matrix.html, blurb: "Every step with its tables, GPU use and options"}

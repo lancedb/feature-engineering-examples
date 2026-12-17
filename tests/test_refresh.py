@@ -155,8 +155,7 @@ def test_struct_can_land_in_one_column(cfg) -> None:
     assert out.columns == ["stats"] and table.schema.names[-1] == "stats"
 
 
-def test_sql_after_function_column_is_refused(cfg) -> None:
-    conn, table = _conn()
+def _bind_embedding(conn, cfg, table) -> None:
     add_function_column(
         conn=conn,
         cfg=cfg,
@@ -168,14 +167,50 @@ def test_sql_after_function_column_is_refused(cfg) -> None:
         refresh_timeout=T,
         poll_s=0,
     )
-    with pytest.raises(FunctionBindingConflict, match="Declare SQL columns before"):
+
+
+def test_sql_after_function_column_is_declared(cfg) -> None:
+    """The server accepts SQL columns on a table that has a Function column."""
+    conn, table = _conn()
+    _bind_embedding(conn, cfg, table)
+    outcomes = add_computed_columns(
+        conn=conn, table_name=table.name, exprs=SQL_FEATURES, timeout=T, poll_s=0
+    )
+    assert table.computed_declared == [SQL_FEATURES]
+    assert [o.columns for o in outcomes] == [[c] for c in SQL_FEATURES]
+    assert table.schema.names[-len(SQL_FEATURES) :] == list(SQL_FEATURES)
+
+
+def test_sql_refused_by_an_older_server_is_a_binding_conflict(cfg) -> None:
+    conn, table = _conn(refuses_after_binding=True)
+    _bind_embedding(conn, cfg, table)
+    with pytest.raises(FunctionBindingConflict, match="registered Function bindings"):
         add_computed_columns(
             conn=conn, table_name=table.name, exprs=SQL_FEATURES, timeout=T, poll_s=0
         )
 
 
-def test_second_binding_clones_the_table(cfg) -> None:
+def test_second_binding_lands_on_the_same_table(cfg) -> None:
     conn, table = _conn()
+    _bind_embedding(conn, cfg, table)
+    out = add_function_column(
+        conn=conn,
+        cfg=cfg,
+        table_name=table.name,
+        udf_def=build_text_stats_udf(cfg),
+        inputs={"text": "text"},
+        output={f: f for f in STATS_FIELDS},
+        register_timeout=T,
+        refresh_timeout=T,
+        poll_s=0,
+    )
+    assert out.table_name == table.name and out.cloned_from is None
+    assert {"embedding", *STATS_FIELDS} <= set(table.schema.names)
+    assert not [n for n in conn.tables if "__" in n]
+
+
+def test_second_binding_clones_the_table_when_refused(cfg) -> None:
+    conn, table = _conn(refuses_after_binding=True)
     add_function_column(
         conn=conn,
         cfg=cfg,
@@ -210,7 +245,7 @@ def test_second_binding_clones_the_table(cfg) -> None:
 
 
 def test_second_binding_can_fail_instead(cfg) -> None:
-    conn, table = _conn()
+    conn, table = _conn(refuses_after_binding=True)
     add_function_column(
         conn=conn,
         cfg=cfg,
@@ -502,7 +537,7 @@ def test_unreadable_binding_metadata_does_not_block() -> None:
 
 def test_clone_fallback_reuses_an_existing_clone(cfg) -> None:
     """A re-run must not re-snapshot the clone: that wipes and recomputes every row."""
-    conn, table = _conn()
+    conn, table = _conn(refuses_after_binding=True)
     add_function_column(
         conn=conn,
         cfg=cfg,

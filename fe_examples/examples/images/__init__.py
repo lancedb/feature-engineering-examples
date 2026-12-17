@@ -2,10 +2,10 @@
 
 Loads images from a Hugging Face dataset, then adds feature columns with three
 registered Functions: a pure-Python struct (``image_info``), OpenCLIP
-embeddings and BLIP captions. Three Function columns on one table is the point:
-whether a table accepts a second binding is decided by the server, so this
-example exercises the ``on_binding_conflict: clone`` fallback
-(``<table>__embedding``, ``<table>__caption``) when it refuses.
+embeddings and BLIP captions, three Function columns on one table. Server 1.17
+accepts them all; on an older server that refuses a second binding, the
+``on_binding_conflict: clone`` fallback binds to ``<table>__embedding`` and
+``<table>__caption`` instead.
 """
 
 from __future__ import annotations

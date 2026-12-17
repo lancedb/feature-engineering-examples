@@ -1,10 +1,11 @@
 """Step: copy the synthesized waveforms into a plain table Whisper can read.
 
-A Function cannot read another Function's output column (computed-on-computed
-is blocked by the server), so the ``audio`` column produced by
+The first Feature Engineering V2 servers blocked a Function over another
+Function's output column, so the ``audio`` column produced by
 ``synthesize-audio`` is snapshotted into a fresh ``audio_wav`` table, where it
 is an ordinary ``list<float32>`` column of the same type. The Whisper
-Function then binds to that copy. ``transcribe-audio`` runs this step itself
+Function then binds to that copy. Server 1.17 allows the direct chain; this
+layout is kept. ``transcribe-audio`` runs this step itself
 when the target table does not exist yet.
 """
 

@@ -39,7 +39,7 @@ url = "https://pypi.fury.io/lancedb/"</pre>
         <tr><td class="m">create_database_if_missing</td><td class="m">true</td><td>Create the database and namespace if absent; <code>false</code> makes a typo an error</td></tr>
         <tr><td class="m">gpu</td><td class="m">false</td><td>Register model Functions with <code>gpu=True</code>. Model steps also take <code>--gpu/--no-gpu</code></td></tr>
         <tr><td class="m">register_timeout_min · refresh_timeout_min</td><td class="m">45 · 240</td><td>How long a step waits for a registration (the image build) and for a refresh job</td></tr>
-        <tr><td class="m">on_binding_conflict</td><td class="m">clone</td><td>If the server refuses a second Function column: copy the table to <code>&lt;table&gt;__&lt;column&gt;</code> and bind there, or <code>fail</code></td></tr>
+        <tr><td class="m">on_binding_conflict</td><td class="m">clone</td><td>If the server refuses a second Function column: copy the table to <code>&lt;table&gt;__&lt;column&gt;</code> and bind there, or <code>fail</code>. Server 1.17 accepts it, so this matters only on an older server</td></tr>
       </table>
       <p style="margin-top:10px; font-size:10px">An older <code>config.yaml</code> may still set <code>python_version</code> or <code>hf_token</code>. Both are ignored now, with a warning: the worker runs the Python that registers the Function, and a token a Function needs is a Secret.</p>
     </div>

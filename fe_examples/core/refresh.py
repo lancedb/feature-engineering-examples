@@ -10,15 +10,23 @@ Replaces the Geneva ``backfill`` runner. Two entry points:
 Both are incremental: ``refresh_column_async`` computes only rows whose value
 is still NULL, so re-running a step fills whatever landed since the last run.
 
-Constraints this module encodes (see README "What changed vs Geneva"):
+What the server allows (see README "What changed vs Geneva"; probed on
+``db://demos``, server 1.17.0-beta.0 / lancedb 0.43.0-beta.8, 2026-12-17):
 
-* once a table has a Function column, ``add_columns`` (SQL or Function),
-  ``drop_columns`` and ``alter_columns`` are refused — so SQL columns are
-  declared *before* the Function column, and there is no in-place ``reset``;
-* additional Function columns are allowed (the server appends bindings;
-  ``phalanx/src/rest/table/function_columns.rs``). The clone fallback
-  (``on_binding_conflict: clone`` → snapshot into ``<table>__<column>``) is a
-  safety net for an unexpected refusal, not the expected path.
+* columns can be added in any order: SQL computed columns and further
+  Function columns are accepted on a table that already has a Function
+  column, so the old schema freeze is gone;
+* a Function can read a computed column, SQL or Function output
+  (``inc(n2)`` over ``n2 = n * 2``, then ``inc(n3)`` over that). A row whose
+  computed input is still NULL is skipped, whatever the parameter's
+  nullability, and its output stays NULL until a later refresh;
+* ``drop_columns`` works, except on a column another binding reads;
+* ``computed_first`` still declares SQL columns before the binding, now
+  because the Function may read them, not because they cannot come later.
+
+The clone fallback (``on_binding_conflict: clone`` → snapshot into
+``<table>__<column>``) handles a server that refuses a second binding. The
+cluster above no longer does, so it is a safety net for older servers.
 """
 
 from __future__ import annotations
@@ -36,7 +44,6 @@ from fe_examples.core.tables import (
     base_columns,
     bound_function,
     bound_initialization,
-    computed_columns,
     snapshot_table,
     table_exists,
 )
@@ -156,20 +163,16 @@ def add_computed_columns(
     """Declare the missing SQL computed columns in ``exprs`` (in order) and refresh each.
 
     ``exprs`` is ``{column: DataFusion expression}``; dict order is dependency
-    order, so a later expression may reference an earlier column. Columns that
-    already exist are only refreshed (incremental).
+    order, so a later expression may reference an earlier column, including a
+    Function column. Columns that already exist are only refreshed
+    (incremental). A table with Function columns accepts new SQL columns; an
+    older server that refuses them raises :class:`FunctionBindingConflict`.
     """
     table = conn.open_table(table_name)
     table.checkout_latest()
     existing = set(table.schema.names)
     missing = {k: v for k, v in exprs.items() if k not in existing}
     if missing:
-        if any(c.kind == "function" for c in computed_columns(table.schema).values()):
-            raise FunctionBindingConflict(
-                f"{table_name} already has a Function column, so SQL computed columns "
-                f"{sorted(missing)} cannot be added now. Declare SQL columns before the "
-                "Function column: drop the table and re-ingest."
-            )
         logger.info("declaring computed columns on %s: %s", table_name, missing)
         try:
             table.add_columns(computed=missing)
@@ -314,8 +317,8 @@ def add_function_column(
     such as a model id. ``output`` is the column name for a scalar (or a single
     struct column), or ``{result_field: column}`` to expand a named-struct
     output into sibling columns. ``computed_first``
-    SQL columns are declared (and refreshed) before the binding, since nothing
-    can be added after it. If the target columns already exist the binding is
+    SQL columns are declared (and refreshed) before the binding, so ``inputs``
+    may name them. If the target columns already exist the binding is
     skipped and only the incremental refresh runs. ``secrets`` are the
     ``EnvVarSecret`` bindings the Function is registered with (see
     ``fe_examples.core.secrets``). ``stale_remedy`` replaces the generic advice
