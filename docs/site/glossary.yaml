@@ -21,7 +21,7 @@ terms:
   - {term: Checkpoint, tag: docs, page: p07, def: "The started and completed events each part writes. After a worker failure the next attempt skips finished parts and redoes unfinished ones in full."}
   - {term: Chunker, tag: docs, page: p22, def: "A Function that returns a list, used to turn one row into many. The video example's `video_clips` returns one struct per clip."}
   - {term: Class Function, tag: docs, page: p06, def: "A Function written as a class: `__init__` runs once per instance, to load a model; `__call__` runs per row or batch."}
-  - {term: Clone fallback, tag: repo, page: p15, def: "With `on_binding_conflict: clone`, the default, a step whose second Function column the server refuses binds a copy of the table instead, such as `fe_examples_fineweb_sample__embedding`."}
+  - {term: Clone fallback, tag: repo, page: p15, def: "With `on_binding_conflict: clone`, the default, a step whose second Function column the server refuses binds a copy of the table instead, such as `fe_examples_fineweb_sample__embedding`. Server 1.17 accepts a second binding, so it fires only on an older server."}
   - {term: Cold start, tag: docs, page: p07, def: "The wait before the first row: admission, placement, image preparation, Python start-up, imports, model download and model initialization."}
   - {term: Computed column, tag: docs, page: p04, def: "A column the server fills on refresh, from a SQL expression such as `x * 2` or from a Function binding."}
   - {term: Digest badge, tag: app, page: p28, def: "The badge over a version's source in Browse › Functions: its stored digest matches this repo's source, differs, or is missing."}
@@ -74,7 +74,7 @@ terms:
   - {term: Scalar Function, tag: docs, page: p06, def: "A Function called once per row with plain Python values."}
   - {term: Secret, tag: docs, page: p09, def: "A named credential stored once, encrypted with the deployment's key, and bound to Functions by name. No API returns its value."}
   - {term: Sibling columns, tag: repo, page: p05, def: "One top-level column per field of a struct output, bound together in one binding. `text_stats` fills four this way."}
-  - {term: Snapshot table, tag: repo, page: p21, def: "A plain copy of a Function's output, so another Function can read it. The audio example copies `audio` into `audio_wav` for Whisper."}
+  - {term: Snapshot table, tag: repo, page: p21, def: "A plain copy of a Function's output that another Function reads. The audio example copies `audio` into `audio_wav` for Whisper, a layout from before server 1.17 let a Function read another Function's column."}
   - {term: Split, tag: repo, page: p18, def: "The rows one worker takes from a refresh. A bulk run file records each split."}
   - {term: Stable row ID, tag: docs, page: p10, def: "A row identifier that survives compaction. Retrying exact rows depends on it."}
   - {term: Stale value, tag: docs, page: p07, def: "A stored result whose input changed after it was computed. It stays until the next refresh replaces it."}

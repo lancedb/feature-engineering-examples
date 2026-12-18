@@ -1,9 +1,10 @@
 """Audio round-trip pipeline: text -> MMS-TTS speech -> Whisper transcript -> .wav.
 
 Seed a table of text prompts, synthesize speech with a transformers-native
-MMS-TTS Function, snapshot the waveform into a plain table (a Function cannot
-read another Function's output column), transcribe it back to text with a
-Whisper Function, and export the waveforms to ``.wav`` files.
+MMS-TTS Function, snapshot the waveform into a plain table, transcribe it
+back to text with a Whisper Function, and export the waveforms to ``.wav``
+files. The snapshot dates from when a Function could not read another
+Function's output column; server 1.17 allows that, and the step is kept.
 
 Order: **ingest-audio -> synthesize-audio -> snapshot-audio -> transcribe-audio
 -> export-audio** (``transcribe-audio`` runs the snapshot itself when needed).
@@ -57,10 +58,10 @@ SNAPSHOT = Step(
     title="Snapshot waveforms to a plain table",
     description=(
         "Copy `id`, `text` and the synthesized `audio` column into a plain "
-        "`audio_wav` table, replacing it and its transcripts. A Function cannot "
-        "read another Function's output column, so Whisper binds to this copy "
-        "instead of the `audio` table. Run it again after re-running "
-        "synthesize-audio."
+        "`audio_wav` table, replacing it and its transcripts. Whisper binds to "
+        "this copy instead of the `audio` table, a layout from before a "
+        "Function could read another Function's column. Run it again after "
+        "re-running synthesize-audio."
     ),
     run=snapshot.run,
     requires="run synthesize-audio first",

@@ -49,7 +49,8 @@ def build_ffmpeg_udf(cfg: Any):
 
     The schemas are explicit for the same reason as ``faulty_score``: a bare
     ``id: int`` hint is a non-nullable parameter and every cluster column is
-    nullable, so the binding would be refused.
+    nullable, so NULL rows would be skipped (an earlier server refused the
+    binding outright).
     """
     return package_udf(
         ffmpeg_version,

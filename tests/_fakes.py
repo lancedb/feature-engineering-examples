@@ -307,7 +307,7 @@ class FakeTable:
         *,
         schema: pa.Schema | None = None,
         version: int = 1,
-        conflict_on_second_binding: bool = False,
+        refuses_after_binding: bool = False,
         refresh_result: RefreshColumnResult | None = None,
         refresh_job: FakeJob | None = None,
     ):
@@ -315,7 +315,10 @@ class FakeTable:
         self.rows: list[dict] = [dict(r) for r in (rows or [])]
         self._schema = schema
         self.version = version
-        self.conflict_on_second_binding = conflict_on_second_binding
+        # The schema freeze of servers before 1.17: once a Function column
+        # exists, add_columns and drop_columns are refused. The current server
+        # accepts both, so the default is off; clone-fallback tests turn it on.
+        self.refuses_after_binding = refuses_after_binding
         self._refresh_result = refresh_result
         self._refresh_job = refresh_job
         self.added_columns: list[Any] = []
@@ -358,7 +361,7 @@ class FakeTable:
         **options: Any,
     ):
         self.add_options.append(dict(options))
-        if self.has_function_column():
+        if self.refuses_after_binding and self.has_function_column():
             raise ValueError(CONFLICT_MESSAGE)
         if transforms is not None and computed is not None:
             raise ValueError(
@@ -427,7 +430,7 @@ class FakeTable:
         raise TypeError(f"unsupported transforms {transforms!r}")
 
     def drop_columns(self, columns: Any):
-        if self.has_function_column():
+        if self.refuses_after_binding and self.has_function_column():
             raise ValueError(CONFLICT_MESSAGE)
         self.dropped_columns.append(list(columns))
 

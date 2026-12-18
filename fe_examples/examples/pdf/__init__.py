@@ -2,10 +2,11 @@
 
 Load local PDFs (or three synthetic ones), then compute per-page text and
 overlapping text chunks with one fused Function. Geneva chained two UDFs
-(``extract_pages`` then ``chunk_pages`` over its output); Feature Engineering V2
-blocks a Function over another Function's column, so both stages live in a
-single named-struct Function whose ``pages`` and ``chunks`` fields are
-``list<struct>`` columns.
+(``extract_pages`` then ``chunk_pages`` over its output). The first Feature
+Engineering V2 servers blocked a Function over another Function's column, so
+both stages were fused into a single named-struct Function whose ``pages`` and
+``chunks`` fields are ``list<struct>`` columns. Server 1.17 allows the chain;
+the fused Function still works and is kept.
 """
 
 from __future__ import annotations
@@ -41,8 +42,8 @@ CHUNK = Step(
         "Register the fused `pdf_chunks` Function (pypdf + LangChain's "
         "RecursiveCharacterTextSplitter) and expand its struct into sibling "
         "columns `page_count`, `pages` (list<struct{page_number, text}>) and "
-        "`chunks` (list<struct{page_number, chunk_id, chunk}>). Fused because a "
-        "Function cannot read another Function's column."
+        "`chunks` (list<struct{page_number, chunk_id, chunk}>). One Function does "
+        "both stages, written before a Function could read another's column."
     ),
     run=chunk.run,
     requires="run ingest-pdfs first",
@@ -59,8 +60,7 @@ EXAMPLE = Example(
     title="Page text and chunks from PDFs",
     description=(
         "Load your own PDFs (or three synthetic ones), then extract per-page "
-        "text and overlapping chunks. One Function does both, because a "
-        "Function can't read another Function's output column."
+        "text and overlapping chunks. One Function does both."
     ),
     modality="pdf",
     steps=(INGEST, CHUNK),

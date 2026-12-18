@@ -34,6 +34,7 @@ gpu: false
 # bake; a first torch bake is slow) and for a column refresh job.
 # register_timeout_min: 45
 # refresh_timeout_min: 240
-# What to do when the server refuses a second Function column on a table:
+# What to do when the server refuses a second Function column on a table
+# (server 1.17 accepts it; older servers did not):
 # "clone" snapshots the table into <table>__<column> and binds there; "fail" raises.
 # on_binding_conflict: "clone"

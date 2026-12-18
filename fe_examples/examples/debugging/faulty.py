@@ -37,8 +37,9 @@ def build_faulty_udf(cfg: Any, *, fail_every: int | None = None):
 
     The schemas are explicit because the input must be **nullable**: a bare
     ``value: int`` hint declares a non-nullable parameter, and every column on
-    the cluster is nullable, so such a binding is refused with "Function input
-    'value' type or nullability does not match registered parameter 'value'".
+    the cluster is nullable. Earlier servers refused such a binding ("Function
+    input 'value' type or nullability does not match registered parameter
+    'value'"); server 1.17 accepts it but skips NULL rows, leaving them NULL.
     """
     overrides: dict[str, object] = {}
     if fail_every is not None:

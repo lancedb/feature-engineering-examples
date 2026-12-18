@@ -31,7 +31,7 @@ def faulty_score(value: int) -&gt; float:
         <p style="font-size:9.8px">Seeds a four-row table and fills <code>ffmpeg_version</code> with a Function whose environment is <code>conda=["ffmpeg"]</code> from conda-forge, with no pip packages at all. Each value is the first line of <code>ffmpeg -version</code> as the worker ran it, which proves the conda environment was built and activated. A missing binary is written into the value rather than raised, so the job finishes either way and the table tells you what happened.</p>
         <div class="card" style="padding:11px 13px">
           <div class="k">A lesson from faulty_score</div>
-          <p style="margin-top:5px">Its input is declared nullable on purpose. A bare <code>value: int</code> hint makes the parameter non-nullable, and since every column on the cluster is nullable, binding it is refused: the input's "type or nullability does not match registered parameter".</p>
+          <p style="margin-top:5px">Its input is declared nullable on purpose. A bare <code>value: int</code> hint makes the parameter non-nullable, and every column on the cluster is nullable. Earlier servers refused that binding ("type or nullability does not match registered parameter"); server 1.17 accepts it but skips the NULL rows, which stay NULL.</p>
         </div>
       </div>
     </div>

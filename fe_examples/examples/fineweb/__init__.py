@@ -36,8 +36,8 @@ SQL_FEATURES = Step(
     title="SQL computed columns",
     description=(
         "Declare `char_count`, `tokens_per_kchar` and `is_long` as SQL computed "
-        "columns and refresh them — the cheapest job the cluster can run. Must "
-        "run before any Function column is added to the table."
+        "columns and refresh them — the cheapest job the cluster can run. Works "
+        "before or after the Function steps."
     ),
     run=sql_features.run,
     requires="run fineweb-sample first",
@@ -53,7 +53,7 @@ TEXT_STATS = Step(
         "Register a pure-Python Function returning a struct "
         "(`word_count`, `sentence_count`, `avg_word_len`, `type_token_ratio`) "
         "and expand it into sibling columns. Declares the SQL columns first if "
-        "they are missing and can still go first (no Function column yet)."
+        "they are missing."
     ),
     run=text_stats.run,
     requires="run fineweb-sample first",
@@ -67,9 +67,9 @@ EMBED = Step(
     title="MiniLM embeddings",
     description=(
         "Register the MiniLM sentence-embedding Function (torch on the worker) "
-        "and fill an `embedding` column, then run a nearest-neighbour demo. A "
-        "second Function column on the same table is server-decided: on refusal "
-        "the table is cloned to `<table>__embedding`."
+        "and fill an `embedding` column, then run a nearest-neighbour demo. The "
+        "server accepts a second Function column on the same table; if an older "
+        "server refuses it, the table is cloned to `<table>__embedding`."
     ),
     run=embed.run,
     gpu=True,
@@ -84,8 +84,7 @@ EXAMPLE = Example(
     description=(
         "Sample FineWeb-Edu from Hugging Face, then add features three ways: SQL "
         "computed columns, a pure-Python struct Function and MiniLM embeddings."
-        "\n\nStart with step 1. Run step 2 before steps 3 and 4: SQL columns "
-        "can't be added once the table has a Function column."
+        "\n\nStart with step 1; steps 2-4 can then run in any order."
     ),
     modality="text",
     steps=(SAMPLE, SQL_FEATURES, TEXT_STATS, EMBED),

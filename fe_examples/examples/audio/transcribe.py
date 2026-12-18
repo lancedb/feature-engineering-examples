@@ -1,8 +1,8 @@
 """Step: Whisper speech-to-text on the snapshotted waveforms.
 
 Closes the text -> speech -> text round-trip: the ``audio`` column (copied by
-``snapshot-audio`` into a plain table, because a Function cannot read another
-Function's output) is transcribed into a ``transcript`` column.
+``snapshot-audio`` into a plain table; see that step for why) is transcribed
+into a ``transcript`` column.
 
 The default checkpoint (``openai/whisper-large-v3-turbo``) wants a GPU; pass
 ``--model-id openai/whisper-tiny`` for a CPU-friendly run.

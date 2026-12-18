@@ -15,7 +15,6 @@ from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
 from fe_examples.core.functions import package_udf
 from fe_examples.core.refresh import add_function_column
-from fe_examples.core.tables import computed_columns
 from fe_examples.core.types import input_schema, nullable_input, struct_out
 from fe_examples.examples.fineweb.sample import TABLE, TEXT_COLUMN
 from fe_examples.examples.fineweb.sql_features import SQL_FEATURES
@@ -66,25 +65,14 @@ def build_text_stats_udf(cfg: Any):
 
 
 def run(cfg: Config) -> None:
-    """Declare the SQL columns if they can still go first, then the stats Function.
+    """Declare the SQL columns (if missing), then the stats Function.
 
-    SQL columns cannot be added once a Function column exists. This Function
-    does not need them, so after another Function step (fineweb-embed) it
-    goes ahead without them.
+    The SQL columns are added even after another Function step
+    (fineweb-embed) has bound a column, so the sample can compare them with
+    the stats.
     """
     conn = connect(cfg)
     target = cfg.table(TABLE)
-    schema = conn.open_table(target).schema
-    first: dict[str, str] | None = SQL_FEATURES
-    bound = any(c.kind == "function" for c in computed_columns(schema).values())
-    if bound and not set(SQL_FEATURES) <= set(schema.names):
-        logger.warning(
-            "%s already has a Function column, so the SQL columns %s can no longer "
-            "be added (they have to come first); computing the stats without them",
-            target,
-            sorted(SQL_FEATURES),
-        )
-        first = None
     out = add_function_column(
         conn=conn,
         cfg=cfg,
@@ -92,7 +80,7 @@ def run(cfg: Config) -> None:
         udf_def=build_text_stats_udf(cfg),
         inputs={"text": TEXT_COLUMN},
         output={f: f for f in STATS_FIELDS},
-        computed_first=first,
+        computed_first=SQL_FEATURES,
     )
     logger.info("done: %s", out.summary())
     table = conn.open_table(out.table_name)

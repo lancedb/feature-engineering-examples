@@ -199,27 +199,31 @@ def test_step_runs_against_fakes(world: FakeConn, key: str) -> None:
     assert result.exit_code == 0, f"{key}: {result.output}\n{result.exception!r}"
 
 
-def test_text_stats_after_embed_goes_ahead_without_the_sql_columns(
-    world: FakeConn, caplog
-) -> None:
+def _run_fineweb(*steps: tuple[str, list[str]]) -> None:
     runner = CliRunner()
-    for key, args in (
-        ("fineweb-sample", ["--rows", "4"]),
-        ("fineweb-embed", ["--no-search-demo"]),
-        ("fineweb-text-stats", []),
-    ):
+    for key, args in steps:
         res = runner.invoke(
             getattr(cli, key.replace("-", "_")), ["--log-level", "WARNING", *args]
         )
         assert res.exit_code == 0, f"{key}: {res.output}\n{res.exception!r}"
-    assert "can no longer be added" in caplog.text
+
+
+def test_text_stats_after_embed_still_declares_the_sql_columns(
+    world: FakeConn,
+) -> None:
+    _run_fineweb(
+        ("fineweb-sample", ["--rows", "4"]),
+        ("fineweb-embed", ["--no-search-demo"]),
+        ("fineweb-text-stats", []),
+    )
     table = world.tables[f"{PREFIX}fineweb_sample"]
-    assert table.computed_declared == []
-    # The server refuses a second Function column: the stats land in a clone,
-    # whose sample query asks only for the columns it has.
-    clone = world.tables[f"{PREFIX}fineweb_sample__word_count"]
-    assert "type_token_ratio" in clone.schema.names
-    assert "char_count" not in clone.schema.names
+    assert list(table.computed_declared[0]) == [
+        "char_count",
+        "tokens_per_kchar",
+        "is_long",
+    ]
+    assert {"embedding", "char_count", "type_token_ratio"} <= set(table.schema.names)
+    assert f"{PREFIX}fineweb_sample__word_count" not in world.tables
 
 
 def test_fineweb_chain_declares_sql_before_function(world: FakeConn) -> None:
@@ -245,11 +249,23 @@ def test_fineweb_chain_declares_sql_before_function(world: FakeConn) -> None:
     assert world.tables["fineweb_edu"].added_columns == []
 
 
-def test_images_second_binding_clones(world: FakeConn) -> None:
+def _image_info_then_embed() -> None:
     runner = CliRunner()
     assert runner.invoke(cli.image_info, ["--log-level", "WARNING"]).exit_code == 0
     res = runner.invoke(cli.embed, ["--log-level", "WARNING", "--no-search-demo"])
     assert res.exit_code == 0, res.output
+
+
+def test_images_second_binding_lands_on_the_table(world: FakeConn) -> None:
+    _image_info_then_embed()
+    table = world.tables[f"{PREFIX}images"]
+    assert {"file_size", "embedding"} <= set(table.schema.names)
+    assert f"{PREFIX}images__embedding" not in world.tables
+
+
+def test_images_second_binding_clones_when_refused(world: FakeConn) -> None:
+    world.tables[f"{PREFIX}images"].refuses_after_binding = True
+    _image_info_then_embed()
     assert f"{PREFIX}images__embedding" in world.tables
     clone = world.tables[f"{PREFIX}images__embedding"]
     assert "embedding" in clone.schema.names and "file_size" not in clone.schema.names

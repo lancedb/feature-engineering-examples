@@ -79,8 +79,9 @@ class Config:
     gpu: bool = False
     register_timeout_min: int = DEFAULT_REGISTER_TIMEOUT_MIN
     refresh_timeout_min: int = DEFAULT_REFRESH_TIMEOUT_MIN
-    # What to do when the server refuses a second Function column on a table:
-    # "clone" snapshots the table and binds there, "fail" raises.
+    # What to do when the server refuses a second Function column on a table
+    # (server 1.17 accepts it): "clone" snapshots the table and binds there,
+    # "fail" raises.
     on_binding_conflict: str = "clone"
     # Create the containers the examples write into when the cluster does not
     # have them: ``db_uri``'s database and the Function namespace derived from

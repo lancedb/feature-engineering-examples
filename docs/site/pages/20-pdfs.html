@@ -1,7 +1,7 @@
   <div class="content">
     <p class="eyebrow rule">Media › PDFs · 2 steps</p>
     <h1 class="h-page">PDFs</h1>
-    <p class="lede" style="max-width:690px">Page text and overlapping chunks from PDFs, computed by a single Function. Extraction and chunking can't be two Functions, because a Function cannot read another Function's column, so one fused Function returns a struct with two list fields.</p>
+    <p class="lede" style="max-width:690px">Page text and overlapping chunks from PDFs, computed by a single Function that returns a struct with two list fields. It was fused when a Function could not read another Function's column. Server 1.17 allows that, so extraction and chunking could now be two Functions.</p>
 
     <div class="frame" style="margin-top:16px">
       <div class="bar"><span class="tag">App</span><span class="url">Media › PDFs · Status</span><span class="right">db://demos</span></div>
