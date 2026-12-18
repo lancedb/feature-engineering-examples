@@ -32,8 +32,7 @@ Functions, stats, runs) and the tools that drop tables. Part four is reference:
 every command and step option, the `config.yaml` keys, troubleshooting and a
 glossary.
 
-The site is private: open it while signed in to a GitHub account that can
-read this repo. It is built from [`docs/site/`](docs/site/README.md)
+It is built from [`docs/site/`](docs/site/README.md)
 and redeployed when a push to `main` changes the site or the package it
 documents; `make -C docs/site serve` builds and serves it locally.
 
