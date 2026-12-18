@@ -1,6 +1,5 @@
 # Build the docs site (docs/site) on every change to it, and publish it to
-# GitHub Pages from main. The deploy refuses to run unless the repo's Pages
-# site is private: the site quotes this private repo's code.
+# GitHub Pages from main.
 name: Docs site
 
 on:
@@ -62,15 +61,5 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
-      - name: Refuse to publish unless the Pages site is private
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          public=$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq '.public' 2>/dev/null || echo "not set up")
-          if [ "$public" != "false" ]; then
-            echo "::error::GitHub Pages for this repo is not a private site (public: $public). In Settings > Pages, set Source to GitHub Actions and Visibility to Private, then rerun this workflow."
-            exit 1
-          fi
-
       - id: deployment
         uses: actions/deploy-pages@v5

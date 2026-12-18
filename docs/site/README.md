@@ -16,11 +16,10 @@ built site to the run as an artifact.
 
 ## Publishing
 
-The deploy job only publishes to a private Pages site, readable by people with
-access to this repo. Before the first deploy, someone with admin rights sets
-**Settings > Pages > Source** to *GitHub Actions* and **Visibility** to
-*Private*. Until then the deploy job fails with a message saying so, and nothing
-is published.
+The repo is public, and so is the site at
+<https://lancedb.github.io/feature-engineering-examples/>. Before the first
+deploy, someone with admin rights sets **Settings > Pages > Source** to
+*GitHub Actions*.
 
 ## What the build needs
 
