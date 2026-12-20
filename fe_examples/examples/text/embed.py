@@ -1,8 +1,7 @@
 """Step: MiniLM embeddings of product descriptions + a semantic search demo.
 
 Reuses the fineweb MiniLM Function (``_shared/minilm.py``), bound with
-``inputs={"text": "description"}``. This replaces the Geneva materialized view:
-the vectors land as a Function column on the catalog table itself, and the
+``inputs={"text": "description"}``. The vectors land as a Function column on the catalog table itself, and the
 refresh is incremental, so ``ingest-products --no-overwrite`` followed by this
 step embeds only the rows added since.
 """

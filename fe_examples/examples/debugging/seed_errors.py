@@ -2,8 +2,8 @@
 
 Seeds a small ``(id, value)`` table and refreshes a ``score`` column with
 :func:`~fe_examples.examples.debugging.faulty.faulty_score`, which raises on
-every value divisible by ``fail_every``. Feature Engineering V2 has no
-skip-on-error policy in the SDK, so with ``fail_every > 0`` the **expected
+every value divisible by ``fail_every``. The SDK has no skip-on-error
+policy, so with ``fail_every > 0`` the **expected
 outcome is a failed refresh job** — and the step then shows what a user can
 inspect: the job id, ``job.failure()``, the ``job.events()`` tail, an
 ``open_job`` round trip, and the NULL count left in ``score``.

@@ -7,9 +7,8 @@ cache on first use — no pre-placed model files and no system binaries.
 
 The output is a variable-length ``list<float32>`` waveform at ``SAMPLE_RATE``
 (16 kHz), which is exactly what the Whisper Function expects, so the two chain
-with no resampling. Geneva recorded the rate as output field metadata
-(``sample_rate_hz``); Feature Engineering V2 still has no output field
-metadata, so the rate is documented here as :data:`SAMPLE_RATE` and asserted
+with no resampling. LanceDB Functions have no output field metadata, so the
+rate is documented here as :data:`SAMPLE_RATE` and asserted
 against the loaded model's ``config.sampling_rate``.
 
 A **class Function** (lancedb 0.41): the checkpoint is an *initialization

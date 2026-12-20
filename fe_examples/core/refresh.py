@@ -1,6 +1,6 @@
 """The one column-computation flow every example step uses.
 
-Replaces the Geneva ``backfill`` runner. Two entry points:
+Two entry points:
 
 * :func:`add_computed_columns` — declare SQL expression columns
   (``add_columns(computed=...)``) and refresh them.
@@ -10,7 +10,7 @@ Replaces the Geneva ``backfill`` runner. Two entry points:
 Both are incremental: ``refresh_column_async`` computes only rows whose value
 is still NULL, so re-running a step fills whatever landed since the last run.
 
-What the server allows (see README "What changed vs Geneva"; probed on
+What the server allows (see README "Functions API notes"; probed on
 ``db://demos``, server 1.17.0-beta.0 / lancedb 0.43.0-beta.8, 2026-12-17):
 
 * columns can be added in any order: SQL computed columns and further

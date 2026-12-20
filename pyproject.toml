@@ -1,7 +1,7 @@
 [project]
 name = "feature-engineering-examples"
 version = "0.1.0"
-description = "Example pipelines for LanceDB Feature Engineering V2: ingest images, PDFs, text and audio into LanceDB Enterprise, then compute features with SQL computed columns and registered Python Functions."
+description = "Example pipelines for LanceDB Functions: ingest images, PDFs, text and audio into LanceDB Enterprise, then compute features with SQL computed columns and registered Python Functions."
 requires-python = ">=3.12,<3.13"
 dependencies = [
     # LanceDB SDK with the Function catalog (lancedb.functions.udf,

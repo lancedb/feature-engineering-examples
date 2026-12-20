@@ -40,7 +40,8 @@ docs/site/
 │                          counts the pages quote, the menus, the docs pages, the tool lines
 ├── glossary.yaml          the glossary: definition, source tag, page key
 ├── book.css               the pages' design: type, colours, cards, tables, diagrams
-├── site.css, site.js      the web frame: top bar, sidebar, page scaling, previous/next
+├── site.css, site.js      the web frame: top bar, sidebar, page scaling, previous/next,
+│                          and the one-column phone layout
 ├── pages/                 one HTML fragment per page
 ├── assets/                LanceDB logo and mark (SVG)
 ├── img/                   cropped screenshots the pages use
@@ -59,6 +60,19 @@ fragments use: `{{p:p27}}` becomes a link to that page with its title as the
 text, and `{{n:steps}}` a count from `book.yaml`. The step matrix, the step
 cards, the command list and the versions table are generated from the step
 spec.
+
+On a phone (below 700 px) scaling the whole sheet down would leave body text at
+about 4 px. There `site.js` keeps the zoom at 1.2-1.45 and narrows the sheet
+instead, and the phone block at the end of `site.css` reflows it into one
+column: grids stack, the step matrix and wide tables scroll sideways, tables of
+up to four columns become one card per row (`site.js` copies the column
+headings onto the cells), and the "Where things run" diagram runs top to
+bottom. Tablets and desktops keep the print layout, scaled.
+
+Tapping a screenshot opens it in a viewer (`site.js`, styled in `site.css`)
+with its numbered pins. Phones open it at the image's own size, the app at 1x,
+to pan and pinch; wider windows open it fitted, and a click shows it at its own
+size. Back, Escape, the close button or a tap outside the image closes it.
 
 ## Checks
 

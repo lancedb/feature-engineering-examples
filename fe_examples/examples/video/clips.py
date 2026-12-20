@@ -4,9 +4,8 @@ This is the Function that goes in a view's ``FROM`` position (see
 ``fe_examples/core/views.py``). It returns ``list<struct>``; the server turns
 each element into a row of the clips table.
 
-Geneva spelled the same thing ``@geneva.chunker`` + ``create_udtf_view``.
-Feature Engineering V2 M1 had no table function at all, which is why this
-example was deferred; 0.41 reinstates it as a Function in ``FROM`` position, so
+Early releases of LanceDB Functions had no table function at all, which is
+why this example was deferred; 0.41 reinstates it as a Function in ``FROM`` position, so
 the chunker is an ordinary registered Function with a list output.
 
 Decoding uses PyAV. Two things keep a real video inside the executor's budgets,

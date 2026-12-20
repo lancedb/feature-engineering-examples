@@ -7,9 +7,8 @@ it yields **one row per element it returns**::
     FROM [ns.]table [, function(args) AS alias | , UNNEST(column) AS alias]
     [WHERE predicate] [GROUP BY expr, ...] [LIMIT n]
 
-That is the chunker primitive geneva spelled ``@geneva.chunker`` +
-``create_udtf_view``. Feature Engineering V2 M1 had no equivalent, which is why
-the video example was deferred: chunking a video into clips is a 1 → N table
+Early releases of LanceDB Functions had no equivalent, which is why the video
+example was deferred: chunking a video into clips is a 1 → N table
 function, and a scalar Function cannot produce a clips table.
 
 A Function used this way returns a **list** (``list_of_struct(...)``); each

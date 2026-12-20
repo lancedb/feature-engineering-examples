@@ -1,7 +1,7 @@
 """Debugging demos: a Function that fails on purpose, and a conda-backed Function.
 
-``demo-errors`` refreshes a deliberately faulty Function. Feature Engineering V2
-has no skip-on-error policy in the SDK, so the expected outcome is a **failed
+``demo-errors`` refreshes a deliberately faulty Function. The SDK has no
+skip-on-error policy, so the expected outcome is a **failed
 job**, and the step walks through what a user can inspect afterwards
 (``job.failure()``, ``job.events()``, ``open_job``, NULL counts).
 ``demo-ffmpeg`` proves the conda environment backend by shelling out to

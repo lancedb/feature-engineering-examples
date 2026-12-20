@@ -38,7 +38,7 @@ terms:
   - {term: Function column, tag: docs, page: p05, def: "A column bound to a Function version, NULL until a refresh fills it. On this server, SQL columns cannot be added to a table once it has one."}
   - {term: Function version, tag: docs, page: p28, def: "One immutable revision of a Function. New code, packages or baked-in settings publish a new version; unchanged code gets the existing one back."}
   - {term: Gallery, tag: app, page: p26, def: "A table viewer tab for tables with an image column: the images in a grid, captioned with each row's id."}
-  - {term: Geneva, tag: docs, page: p11, def: "LanceDB's earlier Python UDF framework, still available for existing pipelines. This repo began as a port of its examples."}
+  - {term: Geneva, tag: docs, page: p11, def: "LanceDB's earlier Python UDF framework, still available for existing pipelines."}
   - {term: GPU class, tag: docs, page: p06, def: "A named GPU pool an operator configures, such as `h100`. List them with `db.list_gpu_classes()` or `SHOW GPU CLASSES`."}
   - {term: Incremental refresh, tag: docs, page: p07, def: "The default refresh: fill empty rows, recompute only fragments where an input changed. Materialized views have no incremental mode."}
   - {term: Initialization field, tag: docs, page: p06, def: "A class Function's `__init__` parameter. It is fixed per binding, where ordinary parameters change per row."}

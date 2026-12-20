@@ -1,7 +1,6 @@
 """A pure-Python struct Function over an encoded image, and its builder.
 
-Replaces the two Geneva UDFs (``file_size`` + ``dimensions``) with one named
-struct that expands into four sibling columns: ``file_size``, ``width``,
+One Function returns a named struct that expands into four sibling columns: ``file_size``, ``width``,
 ``height`` and ``mode``. Needs only Pillow on the worker.
 """
 

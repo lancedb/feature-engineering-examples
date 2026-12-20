@@ -86,6 +86,7 @@ same from a shell and from the app.
 | an example | a new subpackage exporting `EXAMPLE`; one import + tuple entry in `fe_examples/examples/__init__.py`; an `EXAMPLE_NAV` entry in `fe_examples/app/model.py` (its section and short name in the app), or `HIDDEN_EXAMPLES` to leave it out |
 | an ops tool | `fe_examples/ops/<tool>.py` (typer app going through `ops/_common.py::open_connection`), one line in `pyproject.toml`, a Tools page in the app (`fe_examples/app/views/tools.py` + `main.py`) |
 
-Removed relative to `geneva-examples`: `--mode` (remote only), and the
-`num_cpus/num_gpus/memory/checkpoint_size/task_size/concurrency` knobs (FEv2
-sizes jobs on the platform side; the Function only carries a boolean GPU marker).
+There is no `--mode` (every step is remote) and no
+`num_cpus/num_gpus/memory/checkpoint_size/task_size/concurrency` knobs: LanceDB
+sizes jobs on the platform side, and the Function only carries a boolean GPU
+marker.

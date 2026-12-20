@@ -1,6 +1,6 @@
 """Step: copy the synthesized waveforms into a plain table Whisper can read.
 
-The first Feature Engineering V2 servers blocked a Function over another
+Early LanceDB Functions servers blocked a Function over another
 Function's output column, so the ``audio`` column produced by
 ``synthesize-audio`` is snapshotted into a fresh ``audio_wav`` table, where it
 is an ordinary ``list<float32>`` column of the same type. The Whisper

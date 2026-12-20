@@ -3,7 +3,7 @@
 ``value`` divisible by :data:`FAIL_EVERY` raises ``ValueError`` (playing the
 role of corrupt input rows); every other row scores ``value / 10``.
 
-Feature Engineering V2 has no skip-on-error policy in the SDK: a raising row
+The SDK has no skip-on-error policy: a raising row
 fails the whole refresh job (after the server's retries). That is the point of
 this demo — the ``demo-errors`` step expects the failure and shows what a user
 can inspect afterwards (``job.failure()``, ``job.events()``, ``open_job``).

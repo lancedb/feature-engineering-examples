@@ -1,10 +1,9 @@
 """PDF chunk-extraction pipeline — a self-contained example.
 
 Load local PDFs (or three synthetic ones), then compute per-page text and
-overlapping text chunks with one fused Function. Geneva chained two UDFs
-(``extract_pages`` then ``chunk_pages`` over its output). The first Feature
-Engineering V2 servers blocked a Function over another Function's column, so
-both stages were fused into a single named-struct Function whose ``pages`` and
+overlapping text chunks with one fused Function. Early LanceDB Functions
+servers blocked a Function over another Function's column, so page extraction
+and chunking were fused into a single named-struct Function whose ``pages`` and
 ``chunks`` fields are ``list<struct>`` columns. Server 1.17 allows the chain;
 the fused Function still works and is kept.
 """

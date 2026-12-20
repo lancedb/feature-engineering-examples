@@ -1,6 +1,5 @@
 """Whisper speech-to-text Function over a 16 kHz ``list<float32>`` waveform.
 
-Rewrites the per-chunk logic of Geneva's ``WhisperChunkTranscriber``:
 ``transformers.pipeline("automatic-speech-recognition")`` is built once per
 instance, fed the raw samples at :data:`SAMPLE_RATE`, and long inputs are
 handled by the pipeline's own ``chunk_length_s`` windowing instead of a

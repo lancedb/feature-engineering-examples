@@ -113,3 +113,207 @@
   .site.nav-open .sidenav { transform: none; }
   .site .sheets { margin-left: 0; padding: 68px 8px 32px; }
 }
+
+/* ---- Screenshot viewer ----------------------------------------------------
+ * site.js makes every screenshot open here when tapped. */
+
+.site .page .frame .shot[role="button"],
+.site .page .menus img[role="button"] { cursor: zoom-in; }
+.site .page .frame .shot[role="button"]:focus-visible,
+.site .page .menus img[role="button"]:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+
+body.lb-open { overflow: hidden; }
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(10, 9, 8, 0.94);
+}
+.lightbox[hidden] { display: none; }
+.lightbox .lb-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 56px 16px 24px;
+  text-align: center;
+}
+.lightbox .lb-stage {
+  display: inline-block;
+  vertical-align: top;
+  text-align: left;
+  cursor: zoom-in;
+}
+.lightbox.actual .lb-stage { cursor: zoom-out; }
+.lightbox .lb-shot { position: relative; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; background: var(--panel); }
+.lightbox .lb-shot img, .lightbox img.lb-shot { display: block; width: 100%; height: auto; }
+.lightbox .lb-cap {
+  max-width: 640px;
+  margin: 12px auto 0;
+  font: 400 13px/1.45 var(--sans);
+  color: var(--body);
+}
+.lightbox .lb-close {
+  position: fixed;
+  top: 10px; right: 12px;
+  z-index: 1;
+  width: 38px; height: 38px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--text);
+  font: 300 24px/1 var(--sans);
+  cursor: pointer;
+}
+.lightbox .lb-close:hover { border-color: var(--orange); }
+
+/* ---- Phones ---------------------------------------------------------------
+ * Below 700 px site.js keeps the zoom readable (1.2-1.45) and narrows the
+ * sheet to --pw page pixels, about 300 on a phone. The rules below reflow the
+ * 816 px print layout into one column. Many pages set their grid columns
+ * inline, hence the !important on grid-template-columns and placement.
+ * Tablets in portrait (768 px and up) keep the print layout, scaled. */
+
+@media (max-width: 700px) {
+  /* Frame. */
+  .site .topbar { gap: 10px; padding: 0 10px; }
+  .site .topbar .brand { min-width: 0; font-size: 13px; }
+  .site .topbar .brand img { height: 15px; }
+  .site .topbar .divider { margin: 0 8px; }
+  .site .topbar .brand > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .site .sidenav { width: min(300px, 86vw); }
+  .site .sheets { gap: 16px; }
+  .site .page { width: var(--pw, 300px); border-radius: 8px; }
+  .site .pager { flex-direction: column; gap: 8px; }
+  .site .pager a.next { text-align: left; }
+
+  /* Sheet and type. */
+  .site .page .content { padding: 22px 16px 26px; }
+  .site .page.cover .content { padding-top: 28px; }
+  .site .page .h-cover { font-size: 34px; }
+  .site .page .h-page { font-size: 26px; }
+  .site .page .mark { left: auto !important; right: 14px; top: 18px !important; width: 54px !important; opacity: 0.5; }
+  .site .page code { white-space: normal; overflow-wrap: anywhere; }
+  .site .page .chip { white-space: normal; }
+  .site .page .srcline { position: static; margin-top: 22px; }
+  .site .page .frame .shot[style*="height"] { height: auto !important; }
+  .site .page .codepanel { overflow-x: auto; }
+
+  /* Every grid of columns becomes one column. */
+  .site .page .cols,
+  .site .page .cardgrid,
+  .site .page .ruled3,
+  .site .page .ruled4,
+  .site .page .keyrow,
+  .site .page .strip5,
+  .site .page .ends,
+  .site .page .colstate,
+  .site .page .fan,
+  .site .page [style*="grid-template-columns"] { grid-template-columns: minmax(0, 1fr) !important; }
+  .site .page .cols { gap: 16px !important; }
+  .site .page .fan { row-gap: 6px; }
+  .site .page .fan .arrow svg { transform: rotate(90deg); }
+  .site .page .fan .arrow .how { writing-mode: horizontal-tb; transform: none; }
+
+  /* Ruled columns: rules go between rows instead. */
+  .site .page .ruled3 > div,
+  .site .page .ruled4 > div,
+  .site .page .step { border-left: 0; padding: 12px 0 0; margin-top: 12px; border-top: 1px solid var(--line); }
+  .site .page .ruled3 > div:first-child,
+  .site .page .ruled4 > div:first-child,
+  .site .page .step:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+  .site .page .steps { grid-auto-flow: row; }
+
+  .site .page .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .site .page .stat { padding: 11px 12px 12px; }
+  .site .page .stat .fig { font-size: 17px; }
+  .site .page .stat:nth-child(odd) { border-left: 0; padding-left: 0; }
+  .site .page .stat:nth-child(n + 3) { border-top: 1px solid var(--line); }
+
+  .site .page .finder { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  .site .page .finder > div { padding: 0 12px; }
+  .site .page .finder > div:nth-child(odd) { border-left: 0; padding-left: 0; }
+
+  /* Newspaper columns become one. */
+  .site .page .toc,
+  .site .page .gloss,
+  .site .page .stepflow,
+  .site .page .scripts,
+  .site .page ol.docs { column-count: 1; }
+
+  .site .page .strip { flex-wrap: wrap; row-gap: 3px; }
+  .site .page .strip .st { flex: 1 1 40%; border-radius: 6px !important; padding-left: 9px; }
+
+  .site .page .menus { flex-wrap: wrap; gap: 14px; }
+  .site .page .menus figure { width: calc(50% - 7px); }
+  .site .page .menus img { max-width: 100%; height: auto; }
+  .site .page .parts { grid-template-columns: 56px minmax(0, 1fr); }
+  .site .page .parts .bar div { min-width: 0; }
+
+  .site .page .cta { flex-direction: column; align-items: flex-start; gap: 14px; }
+  .site .page .cta .go { margin-left: 0; }
+
+  /* Wide tables scroll sideways inside the sheet. */
+  .site .page table.matrix,
+  .site .page .colstate table { display: block; overflow-x: auto; }
+  /* Data tables hold all their rows in one tbody: it stays the full width
+     and grows past it when the columns need more room. */
+  .site .page table.data { display: block; overflow-x: auto; }
+  .site .page table.data > tbody { display: table; width: 100%; }
+  /* Tables of up to four columns (marked by site.js): one card per row, the
+     heading row dropped and each value under its column's name. */
+  .site .page table.data.stackable > tbody { display: block; }
+  .site .page table.data.stackable tr { display: block; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .site .page table.data.stackable tr:first-child { display: none; }
+  .site .page table.data.stackable tr:last-child { border-bottom: 0; }
+  .site .page table.data.stackable td { display: block; padding: 0; border: 0; }
+  .site .page table.data.stackable td + td { margin-top: 6px; }
+  .site .page table.data.stackable td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font: 400 7px/1.2 var(--mono); letter-spacing: 1px; text-transform: uppercase; color: var(--muted);
+  }
+  /* The step matrix keeps its print column widths and scrolls. */
+  .site .page table.matrix > tbody { display: table; table-layout: fixed; width: 680px; }
+
+  /* "Where things run" on Start here: one column, top to bottom. */
+  .site .page .arch { display: flex; flex-direction: column; gap: 6px; }
+  .site .page .arch > * { grid-column: auto !important; grid-row: auto !important; }
+  .site .page .arch .lbl { align-self: flex-start; margin-top: 8px; }
+  .site .page .arch .lbl:first-child { margin-top: 0; }
+  .site .page .arch .ar { flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; padding: 0 0 0 10px !important; }
+  .site .page .arch .ar span { margin: 0; text-align: left; }
+  /* The print arrows point right and are drawn to their column's width; a
+     small chevron pointing down replaces them. Dashed ones stay muted. */
+  .site .page .arch .ar svg { display: none; }
+  .site .page .arch .ar::before {
+    content: "";
+    flex: none;
+    width: 6px; height: 6px;
+    margin: 0 4px 4px 1px;
+    border-right: 1.2px solid var(--orange);
+    border-bottom: 1.2px solid var(--orange);
+    transform: rotate(45deg);
+  }
+  .site .page .arch .ar:nth-child(11)::before,
+  .site .page .arch .ar.dash::before { border-color: var(--muted); }
+  .site .page .arch .box { padding: 8px 10px; }
+  .site .page .arch > :nth-child(1) { order: 1; }   /* Data */
+  .site .page .arch > :nth-child(5) { order: 2; }   /* its panel */
+  .site .page .arch > :nth-child(6) { order: 3; }   /* arrow */
+  .site .page .arch > :nth-child(2) { order: 4; }   /* Your machine */
+  .site .page .arch > :nth-child(7) { order: 5; }   /* its panel */
+  .site .page .arch > :nth-child(3) { order: 6; }   /* LanceDB Enterprise */
+  .site .page .arch > :nth-child(8) { order: 7; }   /* 1 register */
+  .site .page .arch > :nth-child(12) { order: 8; }  /* catalog */
+  .site .page .arch > :nth-child(9) { order: 9; }   /* 2 bind */
+  .site .page .arch > :nth-child(13) { order: 10; } /* tables */
+  .site .page .arch > :nth-child(10) { order: 11; } /* 3 refresh */
+  .site .page .arch > :nth-child(14) { order: 12; } /* jobs */
+  .site .page .arch > :nth-child(11) { order: 13; } /* store once */
+  .site .page .arch > :nth-child(15) { order: 14; } /* secrets */
+  .site .page .arch > :nth-child(4) { order: 15; }  /* Optional */
+  .site .page .arch > :nth-child(16) { order: 16; } /* dashed arrow */
+  .site .page .arch > :nth-child(17) { order: 17; } /* api.openai.com */
+}

@@ -1,9 +1,9 @@
 """Step: expand ``videos`` into a clips table, one row per clip.
 
-This is the step Feature Engineering V2 M1 could not express. The chunker is a
-registered Function returning ``list<struct>``; putting it in the view's
-``FROM`` position makes the server emit one row per element, which is the 1 → N
-fan-out geneva got from ``@geneva.chunker`` + ``create_udtf_view``.
+This is the step early releases of LanceDB Functions could not express. The
+chunker is a registered Function returning ``list<struct>``; putting it in the
+view's ``FROM`` position makes the server emit one row per element, a 1 → N
+fan-out.
 
 The result can be queried and searched like a table, but as a materialized
 view it takes no Function columns: ``frame-embed`` builds a second view over
