@@ -26,7 +26,7 @@ failure:  Function refresh exceeded its failure threshold:
       <p class="eyebrow rule">Tools for failed rows</p>
       <table class="data tight" style="margin-top:10px">
         <tr><th style="width:178px">Call</th><th>What it does</th></tr>
-        <tr><td class="m">function_errors</td><td>Lists the recorded row failures for a job or column (SQL: <code>SHOW ERRORS</code>). Geneva's <code>get_errors</code> maps here.</td></tr>
+        <tr><td class="m">function_errors</td><td>Lists the recorded row failures for a job or column (SQL: <code>SHOW ERRORS</code>).</td></tr>
         <tr><td class="m">retry_failed</td><td>Computes failed rows again. Retrying exact rows needs stable row IDs.</td></tr>
         <tr><td class="m">upgrade_column</td><td>Rebinds a column to a new version and says what to recompute: <code>failed</code>, <code>all</code> or <code>none</code>.</td></tr>
         <tr><td class="m">quarantine_failed</td><td>Holds rows that keep failing (<code>after_attempts</code>) out of ordinary and automatic refreshes until they are retried on purpose.</td></tr>

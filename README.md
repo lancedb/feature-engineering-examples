@@ -1,14 +1,12 @@
-# feature-engineering-examples — LanceDB Feature Engineering V2 examples
+# feature-engineering-examples — LanceDB Functions examples
 
-End-to-end example pipelines for **Feature Engineering V2** (FEv2, the
+End-to-end example pipelines for **LanceDB Functions** (the
 registered-Function system in LanceDB Enterprise): ingest text, images, PDFs and
 audio into LanceDB tables, then compute feature columns with **SQL computed
 columns** and **Python Functions** that run on the cluster.
 
-This is the FEv2 port of [`geneva-examples`](https://github.com/lancedb/geneva-examples).
-It keeps that repo's shape — a declarative `Example → Step → Param` spec that
-generates one CLI per step plus a Streamlit app — and swaps every Geneva
-construct for its FEv2 equivalent. It doubles as a **bug-bash harness**:
+A declarative `Example → Step → Param` spec generates one CLI per step plus a
+Streamlit app. The repo doubles as a **bug-bash harness**:
 every step exercises one part of the platform (registration, SQL columns, struct
 expansion, model environments, conda, Secrets, failure inspection). Remote mode
 only. An optional [OpenAI section](#openai-optional) calls the OpenAI API from
@@ -52,7 +50,7 @@ flowchart LR
     OPS["jobs / functions / stats / cleanup / app"]
   end
 
-  subgraph cloud["LanceDB Enterprise (FEv2)"]
+  subgraph cloud["LanceDB Enterprise"]
     TABLES[("fe_examples_* tables")]
     CATALOG[["Function catalog<br/>fe_examples.* versions"]]
     JOBS[["jobs: function_bake<br/>function_refresh / computed_refresh"]]
@@ -99,7 +97,7 @@ fe_examples/
 ├── core/         config, connect, spec → CLI, Function packaging, refresh flow, jobs, tables
 │   ├── functions.py   package_udf / ensure_function (worker env, gpu default, constant overrides; catalog reuse)
 │   ├── secrets.py     store a credential as a Secret; the OPENAI_API_KEY binding
-│   ├── refresh.py     add_computed_columns / add_function_column (replaces Geneva's backfill runner)
+│   ├── refresh.py     add_computed_columns / add_function_column, then refresh
 │   ├── tables.py      write_table, snapshot_table, prefix rules, computed-column metadata
 │   ├── types.py       vector / struct_out / list_of_struct / nullable_input / decision_struct schema builders
 │   ├── views.py       create_expanded_view (a Function in FROM position, 1 → N) / create_function_view (a Function in the SELECT)
@@ -113,22 +111,6 @@ fe_examples/
 tests/            offline: real lancedb packaging + in-memory fakes for the connection
 .streamlit/       the app's theme (lancedb.com, as in the Reverie demos)
 ```
-
-### Not ported from `geneva-examples`
-
-**UDF Studio** (`geneva_examples/apps/`) — a Gradio sandbox that ran a draft
-`transform`/`chunk` function locally on the driver, with starter templates and a
-local library for works in progress. Deliberately left out: it never touches a
-cluster, and this repo's job is to exercise the Feature Engineering V2 surface
-against a real one. Its templates would need rewriting rather than translating
-anyway — class Functions with initialization fields, batch `__call__`, and
-`list<struct>` for the chunkers. It remains in `geneva-examples` if the local
-iterate loop is wanted; the thing that would make it worth porting is catching a
-packaging rejection *before* a multi-minute environment bake.
-
-**`reports/`** — one-off reportlab write-ups on the Geneva chunker's memory
-behaviour. That chunker does not exist here; chunking is a Function in a view's
-`FROM` position, so the analysis would have to be redone rather than ported.
 
 ## Install
 
@@ -181,24 +163,49 @@ Every command accepts `--config PATH`, `--db-uri`, `--log-level`, and (model
 steps) `--gpu/--no-gpu`. The OpenAI key is deliberately not a setting: it is
 stored once as a Secret by `openai-setup` (see the [OpenAI runbook](#openai-optional)).
 
-## What changed vs Geneva
+## Functions API notes
 
-| Geneva v1 | Feature Engineering V2 (this repo, lancedb 0.43) |
-|---|---|
-| `@geneva.udf(data_type=, num_cpus=, num_gpus=, memory=, version=uuid4, manifest=)` | `@function(pip=, conda=, env=, python_version=, gpu: bool, code=)` (`@udf` before 0.42); versions are content-addressed |
-| Scalar, batch (`pa.Array`), and stateful class UDFs; cloudpickled | Same three shapes, shipped as **source text** rather than pickles. Every model Function here is now a **class** with a batch `__call__`. No closures, lambdas or nested definitions |
-| `setup()` loads the model once | `__init__` takes the checkpoint, and a lazy `_load()` fetches it once per instance; `close()` releases it |
-| Factory `build_*_udf(model_id=...)` closes over args | **Initialization fields**: annotated `__init__` parameters are per-binding constants, so `--model-id` no longer forks a Function version. `globals_override` is now only for values that change the *output schema* (a vector width) |
-| Helpers in `_shared/` imported by the UDF | `function(code=[module, ...])` ships modules with the Function. (This repo still keeps helpers inside the body) |
-| `field_metadata=`, `large_binary`, numpy returns | `binary` or `large_binary`; **no output metadata**; return Python lists. A `bytes` input is materialized into the row (~133 MB budget); a `BlobReader` parameter streams a Blob V2 field instead — the video chunker takes one |
-| `input_columns=[...]` | `fn(param=col("column"))`, keyword-only, bare `col()` only |
-| `table.add_columns({c: udf}); table.backfill(c, concurrency=, task_size=, ...)` | `add_columns(...)` then `refresh_column_async(c).wait()`, or `auto_refresh_enabled=`/`auto_refresh_interval_seconds=`; resources are the platform's |
-| `on_error=skip_on_error()`, `table.get_errors()` | The policy is server-side; read what it skipped with `table.function_errors(job_id=, column=, limit=)` |
-| Drop a column and re-backfill to change the UDF | The schema no longer freezes once a Function column exists. On server 1.17 (2026-12-17), SQL and Function columns are both accepted after a Function column, and `drop_columns` works except on a column another binding reads. The clone fallback stays as a safety net for older servers |
-| UDF over another UDF's column | **Works since server 1.17** (2026-12-17): SQL → Function and Function → Function both bind and refresh. A row whose computed input is still NULL is skipped and stays NULL. The pdf Function is still fused and audio still snapshots, because both predate this |
-| `@geneva.chunker` UDTFs, `create_udtf_view`, MV-hosted UDFs | A **Function in a view's `FROM` position** yields one row per element it returns, and `UNNEST(col)` expands a list column. A materialized view refuses Function columns (server 1.17): call the Function in the view's `SELECT` instead. See the [video example](fe_examples/examples/video/README.md) |
-| `--mode local` (local Lance + Ray) | Remote only |
-| — | **New:** Secrets (`db.create_secret` + `EnvVarSecret`; the OpenAI steps use them), Function namespaces, `db.pause_job`/`resume_job` |
+Written against lancedb 0.43 and server 1.17.
+
+- **Declaring.** `@function(pip=, conda=, env=, python_version=, gpu: bool, code=)`
+  (`@udf` before 0.42). Versions are content-addressed.
+- **Shapes.** Scalar, batch (`pa.Array`) and class Functions, shipped as
+  **source text**, not pickles. Every model Function here is a **class** with a
+  batch `__call__`. No closures, lambdas or nested definitions.
+- **Loading a model.** `__init__` takes the checkpoint, and a lazy `_load()`
+  fetches it once per instance; `close()` releases it.
+- **Initialization fields.** Annotated `__init__` parameters are per-binding
+  constants, so `--model-id` does not fork a Function version.
+  `globals_override` is only for values that change the *output schema* (a
+  vector width).
+- **Helper modules.** `function(code=[module, ...])` ships modules with the
+  Function. This repo still keeps helpers inside the body.
+- **Types.** `binary` or `large_binary`; **no output metadata**; return Python
+  lists. A `bytes` input is materialized into the row (~133 MB budget); a
+  `BlobReader` parameter streams a Blob V2 field instead — the video chunker
+  takes one.
+- **Inputs.** `fn(param=col("column"))`, keyword-only, bare `col()` only.
+- **Filling a column.** `add_columns(...)` then `refresh_column_async(c).wait()`,
+  or `auto_refresh_enabled=`/`auto_refresh_interval_seconds=`. Resources are the
+  platform's.
+- **Failed rows.** The error policy is server-side; read what it skipped with
+  `table.function_errors(job_id=, column=, limit=)`.
+- **Changing the schema.** It no longer freezes once a Function column exists.
+  On server 1.17 (2026-12-17), SQL and Function columns are both accepted after
+  a Function column, and `drop_columns` works except on a column another binding
+  reads. The clone fallback stays as a safety net for older servers.
+- **Functions over computed columns.** Work since server 1.17 (2026-12-17): SQL
+  → Function and Function → Function both bind and refresh. A row whose computed
+  input is still NULL is skipped and stays NULL. The pdf Function is still fused
+  and audio still snapshots, because both predate this.
+- **One row in, many rows out.** A **Function in a view's `FROM` position**
+  yields one row per element it returns, and `UNNEST(col)` expands a list
+  column. A materialized view refuses Function columns (server 1.17): call the
+  Function in the view's `SELECT` instead. See the
+  [video example](fe_examples/examples/video/README.md).
+- **Remote only.** Every step runs against a LanceDB Enterprise cluster.
+- **Also available:** Secrets (`db.create_secret` + `EnvVarSecret`; the OpenAI
+  steps use them), Function namespaces, `db.pause_job`/`resume_job`.
 
 The gap analysis lives outside the repo, shared with the FE team:
 `V2_FEATURE_GAPS.md` (written against 0.39.0b8) and the two 0.41 one-pagers

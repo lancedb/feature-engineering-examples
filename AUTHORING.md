@@ -39,7 +39,7 @@ Both are incremental and safe to re-run.
 
 ## 3. The Function recipe
 
-FEv2 ships a Function as **source text**. `lancedb.function` reads the
+LanceDB ships a Function as **source text**. `lancedb.function` reads the
 function's or class's source, re-emits its imports, copies in the module
 globals it references, and rejects what it cannot ship. That gives one shape
 every Function in this repo follows:

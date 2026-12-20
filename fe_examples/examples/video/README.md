@@ -1,17 +1,17 @@
 # Video example — chunking one row into many
 
-The Geneva version of this example had three stages:
+The example has three stages:
 
-1. **Ingest** — download a video (or reference one in S3 / the OpenVid Lance dataset).
-2. **Chunk** — a `@geneva.chunker` UDTF split each video into N clips
-   (`chunk_id, start_sec, end_sec, clip_bytes, frame`) through
-   `create_udtf_view(...).refresh(...)`.
-3. **Frame features** — scalar UDFs over the clip's `frame` image: CLIP embedding,
-   BLIP caption, OpenPose skeleton.
+1. **Ingest** — one row per video file.
+2. **Chunk** — split each video into N clips, each with its start and end time
+   and a frame.
+3. **Frame features** — Functions over each clip's frame image, such as a CLIP
+   embedding.
 
-Feature Engineering V2 M1 had no table function: a registered Function returned
-exactly one value (or one struct) per input row, so stage 2 had no equivalent
-and stage 3 had no clips table to bind to. The example shipped with zero steps.
+Early releases of LanceDB Functions had no table function: a registered
+Function returned exactly one value (or one struct) per input row, so stage 2
+had no equivalent and stage 3 had no clips table to bind to. The example
+shipped with zero steps.
 
 ## What changed
 
@@ -140,7 +140,7 @@ as `--clip-seconds` is for the chunker.
 `frame-caption` (BLIP) and `frame-openpose` (`controlnet-aux`) are deliberately
 left out — they are the same pattern as `frame-embed` and prove nothing new.
 
-Of Geneva's three byte-source variants, the Lance-blob one is what this example
+Of three ways to hand a Function a video's bytes, the Lance blob is what this example
 now does (0.41's `BlobReader` rather than `take_blobs`). Inline bytes is what it
 used to do and what the budget rules out for real files. The third — an S3 URI
 opened on the worker — is still to do, and Secrets are what it would be built

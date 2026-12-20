@@ -10,7 +10,7 @@ Replaces the Geneva ``backfill`` runner. Two entry points:
 Both are incremental: ``refresh_column_async`` computes only rows whose value
 is still NULL, so re-running a step fills whatever landed since the last run.
 
-What the server allows (see README "What changed vs Geneva"; probed on
+What the server allows (see README "Functions API notes"; probed on
 ``db://demos``, server 1.17.0-beta.0 / lancedb 0.43.0-beta.8, 2026-12-17):
 
 * columns can be added in any order: SQL computed columns and further
