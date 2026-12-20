@@ -114,6 +114,59 @@
   .site .sheets { margin-left: 0; padding: 68px 8px 32px; }
 }
 
+/* ---- Screenshot viewer ----------------------------------------------------
+ * site.js makes every screenshot open here when tapped. */
+
+.site .page .frame .shot[role="button"],
+.site .page .menus img[role="button"] { cursor: zoom-in; }
+.site .page .frame .shot[role="button"]:focus-visible,
+.site .page .menus img[role="button"]:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+
+body.lb-open { overflow: hidden; }
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(10, 9, 8, 0.94);
+}
+.lightbox[hidden] { display: none; }
+.lightbox .lb-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 56px 16px 24px;
+  text-align: center;
+}
+.lightbox .lb-stage {
+  display: inline-block;
+  vertical-align: top;
+  text-align: left;
+  cursor: zoom-in;
+}
+.lightbox.actual .lb-stage { cursor: zoom-out; }
+.lightbox .lb-shot { position: relative; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; background: var(--panel); }
+.lightbox .lb-shot img, .lightbox img.lb-shot { display: block; width: 100%; height: auto; }
+.lightbox .lb-cap {
+  max-width: 640px;
+  margin: 12px auto 0;
+  font: 400 13px/1.45 var(--sans);
+  color: var(--body);
+}
+.lightbox .lb-close {
+  position: fixed;
+  top: 10px; right: 12px;
+  z-index: 1;
+  width: 38px; height: 38px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--text);
+  font: 300 24px/1 var(--sans);
+  cursor: pointer;
+}
+.lightbox .lb-close:hover { border-color: var(--orange); }
+
 /* ---- Phones ---------------------------------------------------------------
  * Below 700 px site.js keeps the zoom readable (1.2-1.45) and narrows the
  * sheet to --pw page pixels, about 300 on a phone. The rules below reflow the

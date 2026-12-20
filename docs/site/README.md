@@ -69,6 +69,11 @@ up to four columns become one card per row (`site.js` copies the column
 headings onto the cells), and the "Where things run" diagram runs top to
 bottom. Tablets and desktops keep the print layout, scaled.
 
+Tapping a screenshot opens it in a viewer (`site.js`, styled in `site.css`)
+with its numbered pins. Phones open it at the image's own size, the app at 1x,
+to pan and pinch; wider windows open it fitted, and a click shows it at its own
+size. Back, Escape, the close button or a tap outside the image closes it.
+
 ## Checks
 
 `make check` runs `tools/check.py` on the built site. It fails on:

@@ -63,8 +63,109 @@
     });
   }
 
+  // Tap a screenshot to see it larger. The viewer clones the whole shot, so
+  // the numbered pins drawn over it come along in the right places. Phones
+  // open at the image's own size (the app at 1x), to pan and pinch; wider
+  // windows open fitted, and a click toggles to the image's own size.
+  function viewer() {
+    var shots = document.querySelectorAll(".page .frame .shot, .page .menus figure img");
+    if (!shots.length) return;
+
+    var box = document.createElement("div");
+    box.className = "lightbox";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-label", "Enlarged screenshot");
+    box.hidden = true;
+    box.innerHTML = '<button class="lb-close" type="button" aria-label="Close">\u00d7</button>' +
+      '<div class="lb-scroll"><div class="lb-stage"></div><p class="lb-cap"></p></div>';
+    document.body.appendChild(box);
+    var scroll = box.querySelector(".lb-scroll");
+    var stage = box.querySelector(".lb-stage");
+    var cap = box.querySelector(".lb-cap");
+    var close = box.querySelector(".lb-close");
+    var opener = null, natural = 0, ratio = 1, actual = false, pushed = false;
+
+    function size() {
+      var w = natural;
+      if (!actual) {
+        // Room for the padding above and below, and two lines of caption.
+        var room = scroll.clientWidth - 32, tall = scroll.clientHeight - 140;
+        w = Math.min(natural, room, tall * ratio);
+      }
+      stage.style.width = Math.floor(w) + "px";
+      box.classList.toggle("actual", actual);
+    }
+
+    function open(shot) {
+      var img = shot.tagName === "IMG" ? shot : shot.querySelector("img");
+      if (!img || !img.naturalWidth) return;
+      opener = shot;
+      natural = img.naturalWidth;
+      ratio = img.naturalWidth / img.naturalHeight;
+      var copy = shot.cloneNode(true);
+      copy.removeAttribute("style");
+      copy.removeAttribute("tabindex");
+      copy.removeAttribute("role");
+      copy.removeAttribute("aria-label");
+      copy.className = "lb-shot";
+      stage.innerHTML = "";
+      stage.appendChild(copy);
+      cap.textContent = img.alt || "";
+      actual = NARROW.matches;
+      box.hidden = false;
+      document.body.classList.add("lb-open");
+      size();
+      scroll.scrollTop = 0;
+      scroll.scrollLeft = 0;
+      close.focus();
+      // Let the phone's Back button close the viewer instead of the page.
+      if (window.history && history.pushState) {
+        history.pushState({ lightbox: true }, "");
+        pushed = true;
+      }
+    }
+
+    function shut(fromHistory) {
+      if (box.hidden) return;
+      box.hidden = true;
+      document.body.classList.remove("lb-open");
+      stage.innerHTML = "";
+      if (pushed && !fromHistory) history.back();
+      pushed = false;
+      if (opener) opener.focus();
+    }
+
+    Array.prototype.forEach.call(shots, function (shot) {
+      var img = shot.tagName === "IMG" ? shot : shot.querySelector("img");
+      shot.setAttribute("tabindex", "0");
+      shot.setAttribute("role", "button");
+      shot.setAttribute("aria-label", "Enlarge: " + ((img && img.alt) || "screenshot"));
+      shot.addEventListener("click", function () { open(shot); });
+      shot.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(shot); }
+      });
+    });
+
+    close.addEventListener("click", function () { shut(false); });
+    // A tap on the backdrop closes; a tap on the image toggles its size.
+    scroll.addEventListener("click", function (e) {
+      if (stage.contains(e.target)) {
+        if (natural > scroll.clientWidth - 32) { actual = !actual; size(); }
+      } else if (e.target !== cap) {
+        shut(false);
+      }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (!box.hidden && e.key === "Escape") shut(false);
+    });
+    window.addEventListener("popstate", function () { pushed = false; shut(true); });
+    window.addEventListener("resize", function () { if (!box.hidden) size(); });
+  }
+
   fit();
   nav();
   labelTables();
+  viewer();
   window.addEventListener("resize", fit);
 })();
