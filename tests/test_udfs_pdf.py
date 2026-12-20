@@ -30,7 +30,7 @@ def test_pdf_chunks_extracts_pages_and_chunks(pdf_bytes) -> None:
     assert out["page_count"] == 2 == len(out["pages"])
     assert [p["page_number"] for p in out["pages"]] == [0, 1]
     assert "LanceDB" in out["pages"][0]["text"]
-    assert "Feature Engineering" in out["pages"][1]["text"]
+    assert "Function SDK" in out["pages"][1]["text"]
     assert out["chunks"], "expected at least one chunk"
     for c in out["chunks"]:
         assert set(c) == {"page_number", "chunk_id", "chunk"}

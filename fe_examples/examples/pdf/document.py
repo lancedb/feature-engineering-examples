@@ -1,9 +1,9 @@
 """A fused PDF page-extraction + chunking Function, and its builder.
 
-Geneva shipped this as two chained UDFs (``extract_pages(pdf_bytes) -> pages``
-then ``chunk_pages(pages) -> chunks``). The first Feature Engineering V2
-servers blocked a Function over another Function's column, so the two were
-fused into one named struct over ``pdf_bytes`` (server 1.17 allows the chain;
+Page extraction and chunking are naturally two chained steps
+(``extract_pages(pdf_bytes) -> pages`` then ``chunk_pages(pages) -> chunks``).
+Early LanceDB Functions servers blocked a Function over another Function's
+column, so the two were fused into one named struct over ``pdf_bytes`` (server 1.17 allows the chain;
 this one is kept):
 
 * ``page_count`` — number of pages pypdf parsed;

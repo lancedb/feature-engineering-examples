@@ -1,12 +1,12 @@
 """Video clip pipeline — chunk videos into clips, then embed each start frame.
 
-Deferred through Feature Engineering V2 M1, restored by lancedb 0.41.
+Deferred until lancedb 0.41.
 
-M1 registered scalar Functions only (one row in, one row out), so there was no
-way to turn one video row into many clip rows and therefore no clips table to
-compute frame features on. 0.41 lets a registered Function sit in a view's
-``FROM`` position, where it yields one row per element it returns — the 1 → N
-primitive geneva spelled ``@geneva.chunker`` + ``create_udtf_view``.
+Earlier releases registered scalar Functions only (one row in, one row out), so
+there was no way to turn one video row into many clip rows and therefore no
+clips table to compute frame features on. 0.41 lets a registered Function sit in
+a view's ``FROM`` position, where it yields one row per element it returns: a
+1 → N primitive.
 
 So ``chunk-videos`` registers an ordinary Function returning
 ``list<struct{chunk_id, start_sec, end_sec, clip_bytes, frame}>`` and expands

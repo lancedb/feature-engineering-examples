@@ -1,10 +1,8 @@
 """Text workflow — MiniLM embeddings as a Function column on a product catalog.
 
 Seed a synthetic product catalog, then fill an ``embedding`` column with the
-shared MiniLM Function and search it semantically. In Geneva this was a
-**materialized view** whose projection carried a batch UDF; Feature Engineering
-V2 has no view-hosted Functions, so the embedding is a registered Function
-column on the table itself, refreshed incrementally.
+shared MiniLM Function and search it semantically. The embedding is a
+registered Function column on the table itself, refreshed incrementally.
 
 Order: **ingest-products -> embed-products**.
 """

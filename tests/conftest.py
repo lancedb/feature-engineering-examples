@@ -51,7 +51,7 @@ def pdf_bytes() -> bytes:
     return make_sample_pdf(
         [
             "LanceDB stores multimodal data in the Lance format. " * 20,
-            "Feature Engineering V2 registers Python Functions as source text. " * 20,
+            "LanceDB's Function SDK registers Python Functions as source text. " * 20,
         ]
     )
 

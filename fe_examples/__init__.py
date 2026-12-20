@@ -1,1 +1,1 @@
-"""Example pipelines for LanceDB Feature Engineering V2 (registered Functions)."""
+"""Example pipelines for LanceDB Functions (registered Python Functions)."""

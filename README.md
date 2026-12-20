@@ -207,10 +207,6 @@ Written against lancedb 0.43 and server 1.17.
 - **Also available:** Secrets (`db.create_secret` + `EnvVarSecret`; the OpenAI
   steps use them), Function namespaces, `db.pause_job`/`resume_job`.
 
-The gap analysis lives outside the repo, shared with the FE team:
-`V2_FEATURE_GAPS.md` (written against 0.39.0b8) and the two 0.41 one-pagers
-beside it, `FEV2_041_FINDINGS.pdf` and `FEV2_041_VIDEO_UNLOCK.pdf`.
-
 ## Web app (Streamlit)
 
 ```bash

@@ -1,6 +1,6 @@
 """The one column-computation flow every example step uses.
 
-Replaces the Geneva ``backfill`` runner. Two entry points:
+Two entry points:
 
 * :func:`add_computed_columns` — declare SQL expression columns
   (``add_columns(computed=...)``) and refresh them.
