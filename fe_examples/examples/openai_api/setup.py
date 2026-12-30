@@ -36,7 +36,7 @@ from fe_examples.core.tables import write_table
 from fe_examples.examples.openai_api.probe import (
     PROBE_FIELDS,
     PROBE_MODELS,
-    build_openai_probe_udf,
+    openai_probe,
 )
 
 logger = logging.getLogger(__name__)
@@ -143,7 +143,7 @@ def run(cfg: Config, *, models: str = PROBE_MODELS) -> None:
         conn=conn,
         cfg=cfg,
         table_name=target,
-        udf_def=build_openai_probe_udf(cfg),
+        udf_def=openai_probe,
         inputs={"models": "models"},
         output={f: f for f in PROBE_FIELDS},
         secrets=[binding],

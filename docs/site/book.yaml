@@ -14,7 +14,7 @@ edition: Enterprise 1.18.0-beta.0 · lancedb 0.43.0b15 · December 2026
 
 # Counts the pages quote ({{n:steps}} and the rest). tools/build.py checks
 # them against the repo and stops if any differ; `terms` comes from glossary.yaml.
-counts: {examples: 8, steps: 30, app_steps: 28, scripts: 36, functions: 17, app_pages: 15}
+counts: {examples: 8, steps: 30, app_steps: 28, scripts: 36, functions: 17, decorated: 9, builders: 8, app_pages: 15}
 
 parts:
   front: {label: "", name: "", mast: "Enterprise 1.18.0-beta.0 · Functions"}

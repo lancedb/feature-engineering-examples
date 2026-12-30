@@ -9,7 +9,7 @@ from datetime import timedelta
 import numpy as np
 import pyarrow as pa
 import pytest
-from lancedb import col, function
+from lancedb import FunctionDefinition, col, function
 
 from fe_examples.core.functions import (
     DEFAULT_WORKER_ENV,
@@ -32,8 +32,8 @@ from tests._fakes import (
 )
 
 
-def test_text_stats_name_runtime_and_env(cfg) -> None:
-    d = ts.build_text_stats_udf(cfg)
+def test_text_stats_name_runtime_and_env() -> None:
+    d = ts.text_stats
     rr = d.registration_request
     assert rr.name == "text_stats"
     # lancedb's default, the client's version; requires-python pins it to 3.12.
@@ -60,17 +60,21 @@ def test_gpu_marker_from_config_and_override() -> None:
 
 
 @pytest.mark.parametrize(
-    ("module", "builder"),
+    ("module", "symbol"),
     [
-        ("debugging.faulty", "build_faulty_udf"),
-        ("debugging.ffmpeg_probe", "build_ffmpeg_udf"),
-        ("fineweb.text_stats", "build_text_stats_udf"),
-        ("images.imageinfo", "build_image_info_udf"),
-        ("pdf.document", "build_pdf_chunks_udf"),
+        ("debugging.faulty", "faulty_score"),
+        ("debugging.ffmpeg_probe", "ffmpeg_version"),
+        ("fineweb.text_stats", "text_stats"),
+        ("images.imageinfo", "image_info"),
+        ("openai_api.decisions", "openai_product_signals"),
+        ("openai_api.decisions", "openai_fineweb_signals"),
+        ("openai_api.moderation", "openai_moderation"),
+        ("openai_api.probe", "openai_probe"),
+        ("pdf.document", "pdf_chunks"),
         ("video.clips", "build_video_clips_udf"),
     ],
 )
-def test_cpu_functions_ignore_the_config_gpu_marker(module, builder) -> None:
+def test_cpu_functions_ignore_the_config_gpu_marker(module, symbol) -> None:
     """A GPU config still gets CPU Functions for the non-model steps.
 
     Inheriting ``gpu: true`` would hold a GPU for scalar work, and lancedb
@@ -79,10 +83,17 @@ def test_cpu_functions_ignore_the_config_gpu_marker(module, builder) -> None:
     import importlib
     import warnings
 
-    build = getattr(importlib.import_module(f"fe_examples.examples.{module}"), builder)
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # the scalar-GPU UserWarning fails the test
-        rr = build(fake_config(gpu=True)).registration_request
+        source = getattr(
+            importlib.import_module(f"fe_examples.examples.{module}"), symbol
+        )
+        definition = (
+            source
+            if isinstance(source, FunctionDefinition)
+            else source(fake_config(gpu=True))
+        )
+        rr = definition.registration_request
     assert rr.runtime.kind == "python"
     assert rr.runtime.gpu is None
 
@@ -211,22 +222,22 @@ def test_lancedb_rejects_the_shapes_authoring_rule_1_forbids(target, match) -> N
         function(name="x")(target)
 
 
-def test_ensure_function_registers_again_and_gets_the_same_version(cfg) -> None:
+def test_ensure_function_registers_again_and_gets_the_same_version() -> None:
     """A catalog without runtime digests requires a second registration.
 
     The server is content-addressed: identical content returns the same version.
     """
     conn = FakeConn()
-    d = ts.build_text_stats_udf(cfg)
+    d = ts.text_stats
     fv = ensure_function(conn, d, timeout=timedelta(minutes=1))
     assert fv.name == "text_stats" and len(conn.registered) == 1
     again = ensure_function(conn, d, timeout=timedelta(minutes=1))
     assert again == fv and len(conn.registered) == 2
 
 
-def test_ensure_function_reuses_a_version_with_a_comparable_runtime(cfg) -> None:
+def test_ensure_function_reuses_a_version_with_a_comparable_runtime() -> None:
     conn = FakeConn()
-    d = ts.build_text_stats_udf(cfg)
+    d = ts.text_stats
     entry = entry_with_runtime(d, version="7")
     conn.list_functions = lambda **_: [entry]
     assert ensure_function(conn, d, timeout=timedelta(minutes=1)) is entry
@@ -236,7 +247,7 @@ def test_ensure_function_reuses_a_version_with_a_comparable_runtime(cfg) -> None
 
 
 def test_find_registered_ignores_other_digests(cfg) -> None:
-    a = ts.build_text_stats_udf(cfg)
+    a = ts.text_stats
     other = entry_with_runtime(minilm.build_minilm_udf(cfg))
     other.name = a.registration_request.name
     conn = FakeConn()
@@ -246,14 +257,12 @@ def test_find_registered_ignores_other_digests(cfg) -> None:
     assert find_registered(conn, a) is not None
 
 
-def test_ensure_function_propagates_registration_failure(cfg) -> None:
+def test_ensure_function_propagates_registration_failure() -> None:
     from lancedb.exceptions import JobFailedError
 
     conn = FakeConn(register_job=FakeJob("job-register", state="failed"))
     with pytest.raises(JobFailedError):
-        ensure_function(
-            conn, ts.build_text_stats_udf(cfg), timeout=timedelta(seconds=1)
-        )
+        ensure_function(conn, ts.text_stats, timeout=timedelta(seconds=1))
 
 
 def test_shared_package_is_import_cheap() -> None:
@@ -289,7 +298,7 @@ def test_catalog_distinguishes_fixed_arguments_with_identical_schema(cfg) -> Non
     assert one.version != two.version == again.version
 
 
-def test_find_registered_survives_a_listing_that_fails_on_iteration(cfg) -> None:
+def test_find_registered_survives_a_listing_that_fails_on_iteration() -> None:
     """0.41's ``Listing`` is lazy: the request happens while iterating.
 
     A missing namespace therefore raises from the ``for`` loop, not from the
@@ -305,7 +314,22 @@ def test_find_registered_survives_a_listing_that_fails_on_iteration(cfg) -> None
         def list_functions(self, **_kwargs):
             return exploding_listing()
 
-    assert find_registered(LazyFailingConn(), ts.build_text_stats_udf(cfg)) is None
+    assert find_registered(LazyFailingConn(), ts.text_stats) is None
+
+
+def test_decorated_function_reads_package_override_at_import(monkeypatch) -> None:
+    import subprocess
+    import sys
+
+    monkeypatch.setenv("OPENAI_PACKAGE_SPEC", "openai==9.9.9")
+    code = """
+from fe_examples.examples.openai_api.probe import openai_probe
+print(*openai_probe.registration_request.runtime.environment.packages)
+"""
+    result = subprocess.run(  # noqa: S603 - our own interpreter and code
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == "openai==9.9.9"
 
 
 def test_find_registered_never_reuses_an_unverifiable_environment(
@@ -317,11 +341,11 @@ def test_find_registered_never_reuses_an_unverifiable_environment(
     ``source_digest`` but no ``runtime_digest``, so a matching digest alone is
     not enough.
     """
-    from fe_examples.examples.openai_api.probe import build_openai_probe_udf
+    from fe_examples.examples.openai_api.embedding import build_openai_embedding_udf
 
-    old = build_openai_probe_udf(cfg)
+    old = build_openai_embedding_udf(cfg)
     monkeypatch.setenv("OPENAI_PACKAGE_SPEC", "openai==9.9.9")
-    new = build_openai_probe_udf(cfg)
+    new = build_openai_embedding_udf(cfg)
     assert (
         old.registration_request.artifact.digest
         == new.registration_request.artifact.digest
@@ -348,12 +372,10 @@ def test_find_registered_never_reuses_an_unverifiable_environment(
         ("row_timeout_seconds", 30.0),
     ],
 )
-def test_find_registered_needs_every_registration_input_to_match(
-    cfg, field, value
-) -> None:
+def test_find_registered_needs_every_registration_input_to_match(field, value) -> None:
     """lancedb 0.42.0b20's reuse rule: source, runtime digest, signature,
     execution controls and Secrets all match, or the version is not reused."""
-    d = ts.build_text_stats_udf(cfg)
+    d = ts.text_stats
     entry = entry_with_runtime(d)
     conn = FakeConn()
     conn.list_functions = lambda **_: [entry]

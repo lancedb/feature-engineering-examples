@@ -1,7 +1,7 @@
   <div class="content">
     <p class="eyebrow rule">Authoring · class Functions</p>
     <h1 class="h-page">Constructor arguments</h1>
-    <p class="lede" style="max-width:690px">Count the letters in the first three words of each row. Use <code>function(init=...)</code> to fix the output width at three, then let each column choose the minimum word length.</p>
+    <p class="lede" style="max-width:690px">A column can choose its minimum word length without a builder. Use <code>@function(init=...)</code> to fix the width at three. Each row returns the lengths of the first three words that qualify.</p>
 
     <div class="section" style="margin-top:20px">
       <p class="eyebrow rule">Try it locally</p>
@@ -9,8 +9,15 @@
 <pre class="codepanel" style="margin-top:12px; font-size:10px">import pyarrow as pa
 from lancedb import function
 
+WIDTH = 3
 
-class WordLengths:
+
+@<span class="f">function</span>(
+    <span class="f">init={"width": WIDTH}</span>,
+    output_schema=pa.list_(pa.field("item", pa.int64(), nullable=False), WIDTH),
+    gpu=False,
+)
+class word_lengths:
     def __init__(self, width: int, min_length: int = 1):
         self.width = width
         self.min_length = min_length
@@ -20,17 +27,9 @@ class WordLengths:
         return (sizes + [0] * self.width)[: self.width]
 
 
-width = 3
-lengths = <span class="f">function</span>(
-    name="word_lengths",
-    <span class="f">init={"width": width}</span>,
-    output_schema=pa.list_(pa.field("item", pa.int64(), nullable=False), width),
-    gpu=False,
-)(WordLengths)
-
 batch = pa.record_batch({"text": ["a red shirt", None]})
 for minimum in (1, 2):
-    result = lengths.<span class="f">dry_run</span>(batch, init={"min_length": minimum})
+    result = word_lengths.<span class="f">dry_run</span>(batch, init={"min_length": minimum})
     print(result.values.to_pylist())</pre>
       <div class="cardgrid g2" style="margin-top:12px">
         <div class="card">

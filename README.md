@@ -153,7 +153,7 @@ cp config-example.yaml config.yaml   # gitignored
 | `lancedb_region` | `us-west-2` | Region |
 | `db_uri` | `db://demos` | Database. `--db-uri` overrides per command |
 | `table_prefix` | `fe_examples_` | Prefix for example tables. Removing trailing underscores gives the Function namespace, so `trial_` creates tables such as `trial_products` and registers Functions under `trial`. |
-| `gpu` | `false` | Register model Functions with `@function(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
+| `gpu` | `false` | Default GPU choice for model builders. Override it with `--gpu/--no-gpu` |
 | `register_timeout_min` / `refresh_timeout_min` | 45 / 240 | How long every step waits for a Function registration (the environment bake) and for a refresh job |
 | `on_binding_conflict` | `clone` | If the server refuses a second Function column: `clone` the table to `<table>__<column>` and bind there, or `fail`. Server 1.17 accepts it, so this only matters on an older server |
 
@@ -163,9 +163,15 @@ stored once as a Secret by `openai-setup` (see the [OpenAI runbook](#openai-opti
 
 ## Functions API notes
 
-All 17 Functions use `lancedb.function`. Each builder passes the catalog name,
-worker environment and GPU choice directly to the SDK. See the
-[standalone example](AUTHORING.md#3b-class-functions) for a local dry run.
+Nine Functions use `@function` at module scope. A step passes the decorated
+definition straight to `add_function_column`, as in `udf_def=image_info`.
+Set any `*_PACKAGE_SPEC` overrides before starting the CLI or app because
+the decorator reads the package pins at import time.
+
+Eight builders call `function(...)(target)` after the step knows the GPU
+choice, embedding width, checkpoint or video clip settings. Both forms use
+the same LanceDB API. A per-column option alone needs no builder. See the
+[local dry run](AUTHORING.md#3b-class-functions) for an example.
 
 - **Version settings.** `function(init={"dim": width}, ...)(minilm_embedding)`
   fixes the width for every column using that version. The same width sets the
@@ -182,8 +188,10 @@ worker environment and GPU choice directly to the SDK. See the
   `table_prefix` to try changed definitions alongside earlier runs.
 - **Loading a model.** The worker calls `__init__` once per instance. A lazy
   `_load()` fetches the model on demand and `close()` releases it.
-- **Helper modules.** `function(code=[module, ...])` ships modules with the
-  Function. This repo still keeps helpers inside the body.
+- **Helper modules.** The two Decisions classes use
+  `@function(code=[decisions_worker], ...)` to ship their
+  [shared implementation](decisions_worker.py). Each class fixes its own
+  questions and declares the fields those questions produce.
 - **Types.** `binary` or `large_binary`; **no output metadata**; return Python
   lists. A `bytes` input is materialized into the row (~133 MB budget); a
   `BlobReader` parameter streams a Blob V2 field instead — the video chunker

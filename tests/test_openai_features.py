@@ -21,6 +21,7 @@ import pyarrow as pa
 import pytest
 from openai.types import Decision, Moderation
 
+import decisions_worker
 from fe_examples.core.secrets import MissingSecretError
 from fe_examples.core.types import decision_struct, output_fields
 from fe_examples.examples.fineweb.embed import similarity_demo
@@ -32,7 +33,7 @@ from fe_examples.examples.openai_api import (
     reports,
 )
 from fe_examples.examples.openai_api import embed as embed_step
-from tests._fakes import FakeConn, FakeTable, fake_config
+from tests._fakes import FakeConn, FakeTable
 
 URL = "https://api.openai.com/v1/x"
 LEAKY = "Incorrect API key provided: sk-abc*****wxyz."
@@ -99,14 +100,13 @@ def test_decision_struct_refuses_a_bad_question_set(questions, message) -> None:
 
 
 @pytest.mark.parametrize(
-    ("build", "questions"),
+    ("d", "questions"),
     [
-        (decisions.build_product_signals_udf, decisions.PRODUCT_QUESTIONS_JSON),
-        (decisions.build_fineweb_signals_udf, decisions.FINEWEB_QUESTIONS_JSON),
+        (decisions.openai_product_signals, decisions.PRODUCT_QUESTIONS_JSON),
+        (decisions.openai_fineweb_signals, decisions.FINEWEB_QUESTIONS_JSON),
     ],
 )
-def test_decisions_version_fixes_its_question_set(build, questions) -> None:
-    d = build(fake_config(gpu=True))  # a GPU config still gets a CPU Function
+def test_decisions_version_fixes_its_question_set(d, questions) -> None:
     rr = d.registration_request
     assert rr.runtime.gpu is None
     assert output_fields(d) == decision_struct(questions).names
@@ -116,19 +116,19 @@ def test_decisions_version_fixes_its_question_set(build, questions) -> None:
         "max_retries",
     ]
     assert "OPENAI_API_KEY" not in rr.runtime.env
-    src = base64.b64decode(rr.artifact.content.data).decode()
-    ns: dict = {}
-    exec(compile(src, "<udf>", "exec"), ns)
+    assert rr.artifact.kind == "python_bundle"
+    files = json.loads(base64.b64decode(rr.artifact.content.data))["files"]
+    assert set(files) == {"decisions_worker.py", "user_function.py"}
     fixed = {i.field.name: i.value for i in rr.signature.fixed_initialization}
     assert fixed == {"questions_json": questions}
-    shipped = ns["openai_decisions"](**fixed)
-    assert shipped._questions == json.loads(questions)
-    # The body builds the same Arrow type the client registered.
-    assert shipped._type() == pa.struct(list(decision_struct(questions)))
+    assert d()._questions == json.loads(questions)
+    result = d.dry_run(pa.record_batch({"text": [None, " "]}))
+    assert result.values.type == pa.struct(list(decision_struct(questions)))
+    assert result.values.field("status").to_pylist() == ["empty", "empty"]
 
 
 def test_moderation_and_embedding_packaging(cfg) -> None:
-    mod = moderation.build_moderation_udf(cfg)
+    mod = moderation.openai_moderation
     assert output_fields(mod) == list(moderation.MODERATION_FIELDS)
     assert len(moderation.MODERATION_FIELDS) == 3 + 13 + 1
     assert moderation.openai_moderation()._type() == pa.struct(
@@ -196,7 +196,7 @@ class _Decisions:
 
 
 def _product_fn(by_text: dict):
-    fn = decisions.openai_decisions(decisions.PRODUCT_QUESTIONS_JSON, max_concurrency=2)
+    fn = decisions.openai_product_signals(max_concurrency=2)
     fn._client = _Decisions(by_text)
     return fn
 
@@ -281,7 +281,7 @@ def test_a_temporary_failure_raises_so_the_rows_stay_null() -> None:
 
 
 def test_decisions_input_is_capped(monkeypatch) -> None:
-    monkeypatch.setattr(decisions, "MAX_CHARS", 5)
+    monkeypatch.setattr(decisions_worker, "MAX_CHARS", 5)
     fn = _product_fn({"abcde": _decision(PRODUCT_ANSWERS)})
     fn(pa.array(["abcdefghij"]))
     assert fn._client.calls[0]["input"] == "abcde"
@@ -732,7 +732,7 @@ def test_a_failed_decision_cancels_the_queued_requests() -> None:
                 time.sleep(0.2)  # still in flight when the cancel lands
             return super().create(**kwargs)
 
-    fn = decisions.openai_decisions(decisions.PRODUCT_QUESTIONS_JSON, max_concurrency=1)
+    fn = decisions.openai_product_signals(max_concurrency=1)
     fn._client = Slow(by_text)
     with pytest.raises(RuntimeError, match="openai-setup"):
         fn(pa.array(texts))

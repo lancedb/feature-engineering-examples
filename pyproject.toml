@@ -84,7 +84,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["fe_examples"]
+packages = ["fe_examples", "decisions_worker.py"]
 
 # lancedb betas are published to Gemfury ahead of PyPI. `explicit` keeps every
 # other package on PyPI; only lancedb resolves from here.
@@ -152,6 +152,7 @@ testpaths = ["tests"]
 addopts = [
     "-q",
     "--cov=fe_examples",
+    "--cov=decisions_worker",
     "--cov-report=term-missing",
     "--cov-report=xml",
     "--cov-fail-under=90",
@@ -159,7 +160,7 @@ addopts = [
 
 [tool.coverage.run]
 branch = true
-source = ["fe_examples"]
+source = ["fe_examples", "decisions_worker"]
 # Excluded from the line-coverage GATE because their bodies need a live cluster,
 # model weights, or HTTP. Their pure helpers and Function bodies ARE unit-tested.
 omit = [

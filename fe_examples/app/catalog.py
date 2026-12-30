@@ -3,10 +3,8 @@
 The catalog describes a registered version — identity, OCI image, signature,
 Secrets, runtime settings — but not its source: it keeps only the packaged
 source's digest. The source shown under a version is what *this repo* ships
-for that Function: every ``build_*_udf`` under ``fe_examples.examples`` is
-packaged with the target's config and default settings, and its digest is
-compared with the version's, so the page can say whether that source is what
-the version runs.
+for that Function. The app compares the digest of a local definition or a
+builder's default output with the digest of the registered version.
 """
 
 from __future__ import annotations
@@ -14,6 +12,7 @@ from __future__ import annotations
 import base64
 import importlib
 import inspect
+import json
 import logging
 import pkgutil
 import re
@@ -21,6 +20,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from lancedb import FunctionDefinition
 
 from fe_examples.app.model import short_timestamp
 from fe_examples.ops.functions import (
@@ -205,19 +206,22 @@ class LocalFunction:
     """A Function as this repo packages it with default settings."""
 
     name: str
-    builder: str  # ``module:attr``
-    path: str  # repo-relative file the builder lives in
+    symbol: str  # ``module:attr``
+    path: str  # repo-relative file defining the symbol
     source: str  # the shipped source: what the worker runs
     digest: str
     packages: tuple[str, ...]
 
 
-def function_builders(
+FunctionSource = FunctionDefinition | Callable[..., FunctionDefinition]
+
+
+def function_sources(
     package: str = "fe_examples.examples",
-) -> list[Callable[..., Any]]:
-    """Every ``build_*_udf`` defined under ``package`` (re-exports skipped)."""
+) -> dict[str, FunctionSource]:
+    """Local @function definitions and configurable builders, skipping re-exports."""
     root = importlib.import_module(package)
-    found: list[Callable[..., Any]] = []
+    found: dict[str, FunctionSource] = {}
     for info in pkgutil.walk_packages(root.__path__, f"{package}."):
         try:
             module = importlib.import_module(info.name)
@@ -225,47 +229,50 @@ def function_builders(
             logger.debug("skipping %s", info.name, exc_info=True)
             continue
         for attr, value in vars(module).items():
-            if (
-                _BUILDER.fullmatch(attr)
-                and inspect.isfunction(value)
-                and value.__module__ == module.__name__
-            ):
-                found.append(value)
+            is_builder = _BUILDER.fullmatch(attr) and inspect.isfunction(value)
+            if not (isinstance(value, FunctionDefinition) or is_builder):
+                continue
+            if value.__module__ == module.__name__:
+                found[f"{module.__name__}:{attr}"] = value
     return found
 
 
 def shipped_source(udf_def: Any) -> str:
     """The source text a packaged Function ships (decoded from its artifact)."""
-    content = udf_def.registration_request.artifact.content
+    artifact = udf_def.registration_request.artifact
+    content = artifact.content
     data = _get(content, "data") or ""
     if _get(content, "encoding") == "base64":
-        return base64.b64decode(data).decode()
+        data = base64.b64decode(data).decode()
+    if artifact.kind == "python_bundle":
+        files = json.loads(data)["files"]
+        return "\n\n".join(f"# {name}\n{code.rstrip()}" for name, code in files.items())
     return str(data)
 
 
 def local_functions(cfg: Any) -> dict[str, LocalFunction]:
     """This repo's Functions by catalog name, packaged with ``cfg`` and defaults."""
     out: dict[str, LocalFunction] = {}
-    for builder in function_builders():
+    for name, symbol in function_sources().items():
         try:
-            udf_def = builder(cfg)
+            udf_def = symbol if isinstance(symbol, FunctionDefinition) else symbol(cfg)
             rr = udf_def.registration_request
             source = shipped_source(udf_def)
         except Exception:
-            logger.debug("could not package %s", builder.__qualname__, exc_info=True)
+            logger.debug("could not package %s", name, exc_info=True)
             continue
-        path = Path(inspect.getsourcefile(builder) or "")
+        path = Path(inspect.getsourcefile(inspect.unwrap(symbol)) or "")
         out.setdefault(
             rr.name,
             LocalFunction(
                 name=rr.name,
-                builder=f"{builder.__module__}:{builder.__name__}",
+                symbol=name,
                 path=str(path.relative_to(_REPO))
                 if path.is_relative_to(_REPO)
                 else str(path),
                 source=source,
                 digest=rr.artifact.digest,
-                packages=tuple(rr.runtime.environment.packages or ()),
+                packages=tuple(_get(rr.runtime, "environment", "packages") or ()),
             ),
         )
     return out

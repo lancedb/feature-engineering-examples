@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 
+from decisions_worker import MAX_CHARS, MODEL
 from fe_examples.core.common import connect
 from fe_examples.core.config import Config
 from fe_examples.core.refresh import add_function_column
@@ -27,11 +28,9 @@ from fe_examples.examples.openai_api.common import (
     read_rows,
 )
 from fe_examples.examples.openai_api.decisions import (
-    MAX_CHARS,
-    MODEL,
     PRODUCT_QUESTIONS_JSON,
-    build_product_signals_udf,
     decisions_initialization,
+    openai_product_signals,
 )
 from fe_examples.examples.openai_api.reports import accuracy_by_band, status_counts
 
@@ -72,7 +71,7 @@ def run(
         conn=conn,
         cfg=cfg,
         table_name=target,
-        udf_def=build_product_signals_udf(cfg),
+        udf_def=openai_product_signals,
         initialization=decisions_initialization(
             model=model, max_concurrency=max_concurrency
         ),

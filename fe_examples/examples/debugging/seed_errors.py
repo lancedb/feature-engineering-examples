@@ -25,7 +25,7 @@ from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
 from fe_examples.core.functions import ensure_function
 from fe_examples.core.tables import write_table
-from fe_examples.examples.debugging.faulty import build_faulty_udf
+from fe_examples.examples.debugging.faulty import faulty_score
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +116,7 @@ def run(cfg: Config, *, rows: int = 40, fail_every: int = 7) -> None:
 
     fn = ensure_function(
         conn,
-        build_faulty_udf(cfg),
+        faulty_score,
         timeout=cfg.register_timeout,
         namespace_path=cfg.namespace_path,
     )

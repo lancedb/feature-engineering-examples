@@ -9,7 +9,7 @@ from fe_examples.core.config import Config
 from fe_examples.core.refresh import add_function_column
 from fe_examples.examples.pdf.document import (
     CHUNK_FIELDS,
-    build_pdf_chunks_udf,
+    pdf_chunks,
     pdf_chunks_initialization,
 )
 from fe_examples.examples.pdf.ingest import PDF_COLUMN, TABLE
@@ -44,7 +44,7 @@ def run(cfg: Config, *, chunk_size: int = 0, chunk_overlap: int = 0) -> None:
         conn=conn,
         cfg=cfg,
         table_name=cfg.table(TABLE),
-        udf_def=build_pdf_chunks_udf(cfg),
+        udf_def=pdf_chunks,
         initialization=pdf_chunks_initialization(
             chunk_size=chunk_size, chunk_overlap=chunk_overlap
         ),

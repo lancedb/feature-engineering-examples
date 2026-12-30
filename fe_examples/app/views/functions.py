@@ -108,7 +108,7 @@ def _detail(fv: data.FunctionRow, t: data.Target) -> None:
     else:
         verdict = ":gray-badge[no source digest to compare]"
     st.markdown(
-        f"{verdict} `{local.path}` · `{local.builder.split(':')[1]}` · "
+        f"{verdict} `{local.path}` · `{local.symbol.split(':')[1]}` · "
         f"digest `{local.digest[:19]}…`"
     )
     if fv.source_digest and fv.source_digest != local.digest:

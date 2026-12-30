@@ -49,7 +49,7 @@
       <p class="eyebrow rule">Geneva to Functions</p>
       <table class="data tight" style="margin-top:10px">
         <tr><th style="width:206px">Geneva</th><th>LanceDB Functions</th><th style="width:44px">From</th></tr>
-        <tr><td class="m">@udf(…, version=uuid4)</td><td><code>@function</code>; versions are content-addressed, so unchanged code keeps its version</td><td class="m">docs</td></tr>
+        <tr><td class="m">@udf(…, version=uuid4)</td><td><code>@function</code> for fixed definitions. Changes to fixed arguments can create a new version even with identical source.</td><td class="m">docs</td></tr>
         <tr><td class="m">table.backfill(col, concurrency=…)</td><td><code>add_columns(…, auto_refresh_enabled=False)</code>, then <code>refresh_column_async</code>; concurrency becomes <code>total_*</code> budgets</td><td class="m">docs</td></tr>
         <tr><td class="m">intra_applier_concurrency</td><td>No equivalent</td><td class="m">docs</td></tr>
         <tr><td class="m">on_error=[Retry(…)] · get_errors</td><td><code>retry_policy</code> or retries in the client · <code>table.function_errors</code></td><td class="m">docs</td></tr>

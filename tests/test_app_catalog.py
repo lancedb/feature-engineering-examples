@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 
+from lancedb import FunctionDefinition
+
 from fe_examples.app import catalog
 from fe_examples.core.secrets import openai_secret
-from fe_examples.examples.images.imageinfo import build_image_info_udf
+from fe_examples.examples.images.imageinfo import image_info
 from fe_examples.examples.openai_api.embedding import build_openai_embedding_udf
 from tests._fakes import fake_config, fake_function_version, function_version_from
 
@@ -105,7 +107,7 @@ def test_signature_separates_fixed_values_from_binding_options(cfg):
     ]
 
 
-def test_local_functions_package_every_builder_with_its_shipped_source():
+def test_local_functions_show_definitions_and_builders_with_their_shipped_source():
     found = catalog.local_functions(fake_config())
     # Every Function the examples register, the debugging ones included.
     assert {
@@ -116,37 +118,42 @@ def test_local_functions_package_every_builder_with_its_shipped_source():
         "video_clips",
         "faulty_score",
     } <= set(found)
+    assert len(found) == 17
+    assert found["video_clips"].symbol.endswith(":build_video_clips_udf")
+    bundled = found["openai_product_signals"].source
+    assert "# decisions_worker.py" in bundled and "class OpenAIDecisions:" in bundled
+    assert (
+        "# user_function.py" in bundled and "class openai_product_signals(" in bundled
+    )
     info = found["image_info"]
-    assert info.builder == "fe_examples.examples.images.imageinfo:build_image_info_udf"
+    assert info.symbol == "fe_examples.examples.images.imageinfo:image_info"
     assert info.path == "fe_examples/examples/images/imageinfo.py"
     assert info.source.startswith("from __future__ import annotations")
     assert "def image_info(image: bytes) -> dict:" in info.source
-    assert (
-        info.digest
-        == build_image_info_udf(fake_config()).registration_request.artifact.digest
-    )
+    assert info.digest == image_info.registration_request.artifact.digest
 
 
 def test_shipped_source_decodes_plain_and_base64_content():
-    udf = build_image_info_udf(fake_config())
+    udf = image_info
     content = udf.registration_request.artifact.content
     assert catalog.shipped_source(udf) == base64.b64decode(content.data).decode()
 
 
-def test_function_builders_skip_reexports():
-    builders = catalog.function_builders()
-    names = [f"{b.__module__}:{b.__name__}" for b in builders]
-    assert len(names) == len(set(names))
-    assert all(b.__module__.startswith("fe_examples.examples.") for b in builders)
+def test_function_sources_skip_reexports():
+    sources = catalog.function_sources()
+    assert len(sources) == len({id(s) for s in sources.values()})
+    for name, symbol in sources.items():
+        assert name == f"{symbol.__module__}:{symbol.__name__}"
 
 
-def test_all_builders_ship_standalone_source_without_credentials(monkeypatch):
+def test_all_functions_ship_standalone_source_without_credentials(monkeypatch):
     cfg = fake_config(gpu=True)
     monkeypatch.setenv("OPENAI_API_KEY", "test-worker-credential")
-    builders = catalog.function_builders()
-    assert len(builders) == 17
-    for build in builders:
-        definition = build(cfg)
+    sources = catalog.function_sources().values()
+    assert len(sources) == 17
+    assert sum(isinstance(s, FunctionDefinition) for s in sources) == 9
+    for symbol in sources:
+        definition = symbol if isinstance(symbol, FunctionDefinition) else symbol(cfg)
         source = catalog.shipped_source(definition)
         request = definition.registration_request
         assert "fe_examples" not in source

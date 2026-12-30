@@ -64,8 +64,8 @@ def test_pdf_chunks_null_and_garbage_are_neutral() -> None:
 # --- packaging ----------------------------------------------------------------
 
 
-def test_pdf_chunks_udf_signature(cfg) -> None:
-    d = document.build_pdf_chunks_udf(cfg)
+def test_pdf_chunks_udf_signature() -> None:
+    d = document.pdf_chunks
     rr = d.registration_request
     assert rr.name == "pdf_chunks"
     assert rr.runtime.python_version == "3.12"
@@ -91,8 +91,8 @@ def test_pdf_chunks_udf_signature(cfg) -> None:
     )
 
 
-def test_pdf_chunks_settings_belong_to_the_binding(cfg) -> None:
-    d = document.build_pdf_chunks_udf(cfg)
+def test_pdf_chunks_settings_belong_to_the_binding() -> None:
+    d = document.pdf_chunks
     sig = d.registration_request.signature
     assert not sig.fixed_initialization
     assert [i.name for i in sig.initialization] == ["chunk_size", "chunk_overlap"]
@@ -112,8 +112,8 @@ def test_pdf_chunks_refuses_an_overlap_not_under_the_size(size, overlap) -> None
         document.pdf_chunks_initialization(chunk_size=size, chunk_overlap=overlap)
 
 
-def test_pdf_chunks_artifact_runs_standalone(cfg, pdf_bytes) -> None:
-    d = document.build_pdf_chunks_udf(cfg)
+def test_pdf_chunks_artifact_runs_standalone(pdf_bytes) -> None:
+    d = document.pdf_chunks
     rr = d.registration_request
     src = _artifact_source(d)
     assert "fe_examples" not in src

@@ -1,12 +1,10 @@
-"""A pure-Python struct Function over an encoded image, and its builder.
+"""A pure-Python struct Function over an encoded image.
 
 One Function returns a named struct that expands into four sibling columns: ``file_size``, ``width``,
 ``height`` and ``mode``. Needs only Pillow on the worker.
 """
 
 from __future__ import annotations
-
-from typing import Any
 
 import pyarrow as pa
 from lancedb import function
@@ -20,6 +18,18 @@ from fe_examples.core.types import input_schema, nullable_input, struct_out
 INFO_FIELDS = ("file_size", "width", "height", "mode")
 
 
+@function(
+    input_schema=input_schema(nullable_input("image", pa.binary())),
+    output_schema=struct_out(
+        file_size=pa.int64(),
+        width=pa.int32(),
+        height=pa.int32(),
+        mode=pa.string(),
+    ),
+    pip=imageinfo_pip(),
+    env=DEFAULT_WORKER_ENV,
+    gpu=False,
+)
 def image_info(image: bytes) -> dict:
     """Byte size, pixel dimensions and PIL mode of an encoded image.
 
@@ -46,20 +56,3 @@ def image_info(image: bytes) -> dict:
         "height": int(height),
         "mode": mode,
     }
-
-
-def build_image_info_udf(cfg: Any):
-    """Package :func:`image_info` (binary in, named struct out)."""
-    return function(
-        name=cfg.function("image_info"),
-        input_schema=input_schema(nullable_input("image", pa.binary())),
-        output_schema=struct_out(
-            file_size=pa.int64(),
-            width=pa.int32(),
-            height=pa.int32(),
-            mode=pa.string(),
-        ),
-        pip=imageinfo_pip(),
-        env=DEFAULT_WORKER_ENV,
-        gpu=False,  # CPU work: never takes the config's GPU marker
-    )(image_info)

@@ -43,8 +43,10 @@ LanceDB ships Python source. Use `lancedb.function` with SDK 0.43.0b15 or
 later. Class Functions that fix constructor arguments need Enterprise
 1.18.0-beta.0 with fixed initialization support (see [Install](README.md#install)).
 
-For a stateless Function like `fineweb/text_stats.py`, keep the worker code
-in a module-level function. Put the registration options in the builder.
+Use `@function` on a module-level function or class when you know the
+registration settings at import time. The SDK takes the catalog name from
+the Python name unless you pass `name=`. For example, this definition registers
+as `text_shape`. A step can pass it directly as `udf_def=text_shape`.
 
 ```python
 # fe_examples/examples/<example>/<name>.py
@@ -59,6 +61,12 @@ from fe_examples.core.types import input_schema, nullable_input, struct_out
 MIN_LEN = 3  # module constants: copied into the artifact
 
 
+@function(
+    input_schema=input_schema(nullable_input("text", pa.string())),
+    output_schema=struct_out(words=pa.int64(), longest=pa.int64()),
+    env=DEFAULT_WORKER_ENV,
+    gpu=False,
+)
 def text_shape(text: str) -> dict:
     """One row in, one struct out. Everything it needs is inside."""
     import re  # imports live in the body
@@ -67,21 +75,32 @@ def text_shape(text: str) -> dict:
         return {"words": 0, "longest": 0}  # NULL input → neutral non-null output
     words = [w for w in re.split(r"\W+", text) if len(w) >= MIN_LEN]
     return {"words": len(words), "longest": max((len(w) for w in words), default=0)}
-
-
-def build_text_shape_udf(cfg):
-    return function(
-        name=cfg.function("text_shape"),
-        input_schema=input_schema(nullable_input("text", pa.string())),
-        output_schema=struct_out(words=pa.int64(), longest=pa.int64()),
-        env=DEFAULT_WORKER_ENV,
-        gpu=False,
-    )(text_shape)
 ```
 
-Model builders use `gpu=resolve_gpu(cfg, gpu)`. An explicit value wins,
-including `False`. Otherwise the step uses the config as resolved by
-`--gpu` or `--no-gpu`. CPU builders pass `gpu=False` even on a GPU cluster.
+Use a `build_*_udf` builder when a step option changes the registered
+definition. The app and the site discover both forms in `fe_examples.examples`.
+For example, [MiniLM](fe_examples/examples/_shared/minilm.py) needs the
+requested width for both the constructor and the Arrow schema. Its builder
+also resolves the GPU choice after the CLI or app has read the config.
+
+```python
+def build_minilm_udf(cfg, *, gpu=None, dim=0):
+    width = int(dim) or DIM
+    return function(
+        name=cfg.function("minilm_embedding"),
+        init={"dim": width},
+        input_schema=input_schema(nullable_input("text", pa.string())),
+        output_schema=vector("embedding", width),
+        pip=minilm_pip(),
+        gpu=resolve_gpu(cfg, gpu),
+        env=DEFAULT_WORKER_ENV,
+    )(minilm_embedding)
+```
+
+An explicit GPU choice wins, including `False`. CPU Functions set `gpu=False`
+even on a GPU cluster. Set package overrides such as `OPENAI_PACKAGE_SPEC`
+before starting the process. Decorators read those pins when Python imports
+the module.
 
 The SDK validates the callable and its dependencies. The cases in
 `tests/test_functions.py` exercise the following rules.
@@ -91,12 +110,11 @@ The SDK validates the callable and its dependencies. The cases in
    or parameter defaults on the callable (the error points you to class
    initialization fields). A nested class is rejected: it would capture its
    enclosing scope.
-2. **Everything inside the body.** Imports and helper functions live in the body.
-   Modules from this package are not installed on the worker: lancedb turns a
-   reference to one into an import and warns ("a local module the Function's
-   environment may not be able to import"), and the worker then fails on it.
-   *(`function(code=[module, ...])`, new in 0.41, ships real modules with the Function.
-   Unused here so far; see §7.)*
+2. **Worker dependencies.** Keep imports and small helpers inside the body.
+   Workers do not have `fe_examples` installed. To share Python code, put it
+   in a top-level module and pass the imported module in `code=[...]`. The
+   Decisions classes ship [decisions_worker.py](decisions_worker.py) this way.
+   Include the module in the project wheel so installed clients can package it.
 3. **Module globals are copied by value.** lancedb 0.43 copies `None`, bool,
    int, str, bytes and finite floats; tuples, lists, dicts, sets and frozensets
    of those; PyArrow types, fields and schemas; and NumPy arrays and scalars of
@@ -169,6 +187,9 @@ The SDK validates the callable and its dependencies. The cases in
 
 ### 3b. Class Functions
 
+Column options alone do not require a builder. For example, the decorated
+`pdf_chunks` class takes chunk size and overlap when the step binds a column.
+
 Fix an annotated constructor argument with `init=` when it defines the output
 schema or the identity of the Function. Leave it out of `init=` when each
 column should choose its own value.
@@ -181,8 +202,15 @@ can choose the shortest word it counts.
 import pyarrow as pa
 from lancedb import function
 
+WIDTH = 3
 
-class WordLengths:
+
+@function(
+    init={"width": WIDTH},
+    output_schema=pa.list_(pa.field("item", pa.int64(), nullable=False), WIDTH),
+    gpu=False,
+)
+class word_lengths:
     def __init__(self, width: int, min_length: int = 1):
         self.width = width
         self.min_length = min_length
@@ -192,16 +220,8 @@ class WordLengths:
         return (sizes + [0] * self.width)[: self.width]
 
 
-width = 3
-lengths = function(
-    name="word_lengths",
-    init={"width": width},
-    output_schema=pa.list_(pa.field("item", pa.int64(), nullable=False), width),
-    gpu=False,
-)(WordLengths)
-
 batch = pa.record_batch({"text": ["a red shirt", None]})
-result = lengths.dry_run(batch, init={"min_length": 2})
+result = word_lengths.dry_run(batch, init={"min_length": 2})
 assert result.values.to_pylist() == [[3, 5, 0], [0, 0, 0]]
 ```
 
@@ -216,11 +236,11 @@ You can inspect both sets of arguments before registration. Add these lines
 to the same file and run it again.
 
 ```python
-sig = lengths.registration_request.signature
+sig = word_lengths.registration_request.signature
 assert {arg.field.name: arg.value for arg in sig.fixed_initialization} == {"width": 3}
 assert [field.name for field in sig.initialization] == ["min_length"]
 
-short_words = lengths.dry_run(batch, init={"min_length": 1})
+short_words = word_lengths.dry_run(batch, init={"min_length": 1})
 assert short_words.values.to_pylist() == [[1, 3, 5], [0, 0, 0]]
 ```
 
@@ -262,9 +282,9 @@ reuses it for later batches. Instances do not share state.
 
 ### 3c. Functions that call an external API
 
-The OpenAI Functions (`fe_examples/examples/openai_api/`) are class Functions
-whose `_load()` builds an API client instead of a model. Five rules on top of
-§3b:
+The OpenAI probe is a scalar Function. The other OpenAI Functions in
+`fe_examples/examples/openai_api/` use classes whose `_load()` builds an API
+client. The following rules apply when calling the API from a worker.
 
 - **Credentials are Secrets.** Register with `secrets=[openai_secret(cfg)]`
   (§8); the client finds `OPENAI_API_KEY` itself. Check the Secret exists
@@ -287,7 +307,9 @@ whose `_load()` builds an API client instead of a model. Five rules on top of
 - A Decisions question set determines the output columns. Pass
   `init={"questions_json": questions_json}` and build the Arrow schema with
   `decision_struct(questions_json)` from that same string. The product and
-  FineWeb examples use the same class with different questions.
+  FineWeb examples each decorate a subclass of `decisions_worker.OpenAIDecisions`
+  with `@function(code=[decisions_worker], ...)`. They share the request logic.
+  A column can still choose its model and concurrency at binding time.
 - **Bound what one refresh can send.** A refresh cannot be capped by row
   count, so each step binds to its own `openai_*` copy of at most `--rows`
   rows (`common.ensure_snapshot`) and logs a cost estimate first.
@@ -321,24 +343,23 @@ column.
 ### Testing a Function offline
 
 ```python
-def test_body():  # call the plain def with real data
+def test_body():  # the decorated definition is callable locally
     assert image_info(png_bytes)["width"] == 64
     assert image_info(None) == {"file_size": 0, "width": 0, "height": 0, "mode": ""}
 
 
-def test_packaging(cfg):  # the real packager validates the shape
-    d = build_image_info_udf(cfg)
-    assert d.registration_request.signature.output.kind == "named_struct"
-    src = base64.b64decode(d.registration_request.artifact.content.data).decode()
-    ns = {}
-    exec(compile(src, "<udf>", "exec"), ns)  # as a worker would
-    assert ns["image_info"](png_bytes)["width"] == 64
+def test_packaging():
+    assert image_info.registration_request.signature.output.kind == "named_struct"
+    batch = pa.record_batch({"image": [png_bytes, None]})
+    result = image_info.dry_run(batch)
+    assert result.values.field("width").to_pylist() == [64, 0]
 ```
 
 ## 4. The step recipe
 
 ```python
 # fe_examples/examples/<example>/<step>.py
+from fe_examples.examples.images.imageinfo import INFO_FIELDS, image_info
 from fe_examples.examples.images.ingest import IMAGE_COLUMN, TABLE
 
 
@@ -348,7 +369,7 @@ def run(cfg: Config) -> None:
         conn=conn,
         cfg=cfg,
         table_name=cfg.table(TABLE),
-        udf_def=build_image_info_udf(cfg),
+        udf_def=image_info,
         inputs={"image": IMAGE_COLUMN},
         output={f: f for f in INFO_FIELDS},
         computed_first=None,  # SQL columns to declare before the binding
@@ -475,7 +496,6 @@ unverified. Each would simplify code this repo currently works around:
 
 | Capability | What it replaces here |
 |---|---|
-| `function(code=[module, ...])` | helpers copied into every Function body (rule 2) |
 | `table.fetch_blobs` / `fetch_blob_files` | reading a Blob V2 column back on the *client* (the video example only streams it worker-side) |
 | `table.function_errors(...)` | reading `job.failure()` after a whole job fails |
 | `add_columns(..., auto_refresh_enabled=True)` | re-running a step to pick up new rows. Only the bulk embedding step sets it, and only to turn the bind-time refresh *off* |
@@ -520,11 +540,12 @@ arrive as `JobFailedError` instead, and `core/secrets.py` handles both. `openai-
 ## 9. Checklists
 
 **New Function**
-- [ ] module-level `def` or class, imports/helpers inside, constants lancedb can copy (rule 3)
+- [ ] module-level `def` or class, helpers inside or shipped via `code=`, constants LanceDB can copy (rule 3)
 - [ ] NULL input handled; never returns `None`; never raises for bad rows
 - [ ] `input_schema` + `output_schema` when the hint grammar does not cover the types
-- [ ] Call `function(name=cfg.function(...), env=DEFAULT_WORKER_ENV, ...)(target)`
-      directly. Pass `gpu=resolve_gpu(cfg, gpu)` for models or `gpu=False` for CPU work.
+- [ ] Use `@function` for a fixed definition. If step options change the version,
+      call `function(...)(target)` in a `build_*_udf` builder. Pass
+      `env=DEFAULT_WORKER_ENV` and either `gpu=resolve_gpu(cfg, gpu)` or `gpu=False`.
 - [ ] Use `init=` for settings shared by a version and pass column-specific
       arguments when binding. Test the output type and NULL handling for each width.
 - [ ] tests: body with real data, packaging signature, artifact `exec` (pure Functions)

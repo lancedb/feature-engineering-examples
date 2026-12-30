@@ -6,7 +6,12 @@
     <div class="cols" style="grid-template-columns: 1fr 1fr; gap:20px; margin-top:18px; align-items:start">
       <div>
         <p class="eyebrow rule">demo-errors</p>
-<pre class="codepanel" style="font-size:8px; margin-top:10px"><span class="label">debugging/faulty.py, abridged</span>class faulty_score:
+<pre class="codepanel" style="font-size:8px; margin-top:10px"><span class="label">debugging/faulty.py, abridged</span><span class="f">@function</span>(
+    input_schema=input_schema(nullable_input("value", pa.int64())),
+    output_schema=pa.field("score", pa.float64(), nullable=False),
+    env=DEFAULT_WORKER_ENV, gpu=False,
+)
+class faulty_score:
     def __init__(self, fail_every: int = 7):
         self.fail_every = fail_every
 

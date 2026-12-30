@@ -6,11 +6,9 @@ import base64
 
 import pytest
 
-from fe_examples.core.config import Config
 from fe_examples.examples.debugging import EXAMPLE, seed_errors
-from fe_examples.examples.debugging.faulty import build_faulty_udf, faulty_score
+from fe_examples.examples.debugging.faulty import faulty_score
 from fe_examples.examples.debugging.ffmpeg_probe import (
-    build_ffmpeg_udf,
     ffmpeg_version,
 )
 
@@ -35,11 +33,11 @@ def test_faulty_score_scores_other_values():
     assert isinstance(faulty_score()(20), float)
 
 
-def test_faulty_udf_declares_a_nullable_input(cfg: Config):
+def test_faulty_udf_declares_a_nullable_input():
     # Explicit schemas, not hints: a bare `value: int` hint is a *non-nullable*
     # parameter, and the server refuses to bind one to a cluster column (every
     # column is nullable) with "type or nullability does not match".
-    rr = build_faulty_udf(cfg).registration_request
+    rr = faulty_score.registration_request
     assert rr.name == "faulty_score"
     assert [(p.name, p.arrow_type, p.nullable) for p in rr.signature.inputs] == [
         ("value", "int64", True)
@@ -50,8 +48,8 @@ def test_faulty_udf_declares_a_nullable_input(cfg: Config):
     assert rr.runtime.environment.packages == ()
 
 
-def test_faulty_failure_interval_is_per_binding(cfg: Config):
-    d = build_faulty_udf(cfg)
+def test_faulty_failure_interval_is_per_binding():
+    d = faulty_score
     sig = d.registration_request.signature
     assert [i.name for i in sig.initialization] == ["fail_every"]
     assert not sig.fixed_initialization
@@ -61,11 +59,11 @@ def test_faulty_failure_interval_is_per_binding(cfg: Config):
     assert d()(None) == 0.0
 
 
-def test_faulty_artifact_runs_with_zero_interval(cfg: Config):
+def test_faulty_artifact_runs_with_zero_interval():
     import pyarrow as pa
 
     batch = pa.record_batch({"value": [3, 14, None]})
-    result = build_faulty_udf(cfg).dry_run(batch, init={"fail_every": 0})
+    result = faulty_score.dry_run(batch, init={"fail_every": 0})
     assert result.values.to_pylist() == [0.3, 1.4, 0.0]
 
 
@@ -78,8 +76,8 @@ def test_ffmpeg_version_returns_a_string_whether_or_not_ffmpeg_is_installed():
     assert "\n" not in value
 
 
-def test_ffmpeg_udf_uses_conda_backend(cfg: Config):
-    rr = build_ffmpeg_udf(cfg).registration_request
+def test_ffmpeg_udf_uses_conda_backend():
+    rr = ffmpeg_version.registration_request
     assert rr.name == "ffmpeg_version"
     env = rr.runtime.environment
     assert env.kind == "conda"
@@ -90,8 +88,8 @@ def test_ffmpeg_udf_uses_conda_backend(cfg: Config):
     assert rr.runtime.python_version == "3.12"
 
 
-def test_ffmpeg_artifact_execs_in_fresh_namespace(cfg: Config):
-    src = _source(build_ffmpeg_udf(cfg))
+def test_ffmpeg_artifact_execs_in_fresh_namespace():
+    src = _source(ffmpeg_version)
     assert "import subprocess" in src
     ns: dict = {}
     exec(src, ns)

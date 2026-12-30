@@ -1,4 +1,4 @@
-"""A fused PDF page-extraction + chunking Function, and its builder.
+"""A fused PDF page-extraction + chunking Function.
 
 Page extraction and chunking are naturally two chained steps
 (``extract_pages(pdf_bytes) -> pages`` then ``chunk_pages(pages) -> chunks``).
@@ -14,8 +14,6 @@ this one is kept):
 """
 
 from __future__ import annotations
-
-from typing import Any
 
 import pyarrow as pa
 from lancedb import function
@@ -37,6 +35,22 @@ CHUNK_OVERLAP = 200
 CHUNK_FIELDS = ("page_count", "pages", "chunks")
 
 
+@function(
+    input_schema=input_schema(nullable_input("pdf_bytes", pa.binary())),
+    output_schema=struct_out(
+        page_count=pa.int32(),
+        pages=list_of_struct("pages", page_number=pa.int32(), text=pa.string()),
+        chunks=list_of_struct(
+            "chunks",
+            page_number=pa.int32(),
+            chunk_id=pa.int32(),
+            chunk=pa.string(),
+        ),
+    ),
+    pip=pdf_pip(),
+    env=DEFAULT_WORKER_ENV,
+    gpu=False,
+)
 class pdf_chunks:
     """Extract pages and overlapping chunks. NULL or invalid PDFs yield empty lists."""
 
@@ -97,24 +111,3 @@ def pdf_chunks_initialization(
             "--chunk-overlap"
         )
     return {"chunk_size": size, "chunk_overlap": overlap}
-
-
-def build_pdf_chunks_udf(cfg: Any):
-    """Register one definition for every choice of chunk size and overlap."""
-    return function(
-        name=cfg.function("pdf_chunks"),
-        input_schema=input_schema(nullable_input("pdf_bytes", pa.binary())),
-        output_schema=struct_out(
-            page_count=pa.int32(),
-            pages=list_of_struct("pages", page_number=pa.int32(), text=pa.string()),
-            chunks=list_of_struct(
-                "chunks",
-                page_number=pa.int32(),
-                chunk_id=pa.int32(),
-                chunk=pa.string(),
-            ),
-        ),
-        pip=pdf_pip(),
-        env=DEFAULT_WORKER_ENV,
-        gpu=False,  # CPU work: never takes the config's GPU marker
-    )(pdf_chunks)

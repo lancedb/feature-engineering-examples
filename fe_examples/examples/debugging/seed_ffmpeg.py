@@ -16,7 +16,7 @@ from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
 from fe_examples.core.refresh import add_function_column
 from fe_examples.core.tables import write_table
-from fe_examples.examples.debugging.ffmpeg_probe import build_ffmpeg_udf
+from fe_examples.examples.debugging.ffmpeg_probe import ffmpeg_version
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ def run(cfg: Config, *, rows: int = 4) -> None:
         conn=conn,
         cfg=cfg,
         table_name=target,
-        udf_def=build_ffmpeg_udf(cfg),
+        udf_def=ffmpeg_version,
         inputs={"id": "id"},
         output=OUTPUT_COLUMN,
     )

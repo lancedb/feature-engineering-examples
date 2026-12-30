@@ -23,9 +23,9 @@
           <li><span class="n">2</span><p><b>Drop version.</b> Asks first. Tables bound to the version keep their columns but can no longer refresh them.</p></li>
           <li><span class="n">3</span><p><b>Metadata.</b> What the server stored: namespace, object id, location, source, runtime and image digests, the Python build, entrypoint and interface. <i>Requires</i> says what a worker needs, here a CPU and kernel 5.15.0 or later.</p></li>
           <li><span class="n">4</span><p><b>Signature.</b> Input and output types. For class Functions, <code>init</code> marks per-column options and <code>fixed</code> shows the value set on this version. See {{p:p06b}}.</p></li>
-          <li><span class="n">5</span><p><b>Source check.</b> The app packages the repo's builder again and compares digests: matches, differs, or no digest to compare.</p></li>
+          <li><span class="n">5</span><p><b>Source check.</b> The app compares the catalog digest with the local <code>@function</code> definition or the output of its builder using default options.</p></li>
           <li><span class="n">6</span><p><b>Packages.</b> The pip pins the repo registers it with, here only <code>pillow==13.0.0</code>.</p></li>
-          <li><span class="n">7</span><p><b>Shipped source.</b> The code packaged by the local builder. Versions with identical source can have different fixed values.</p></li>
+          <li><span class="n">7</span><p><b>Shipped source.</b> The app shows the local worker code, including files bundled with <code>code=</code>. Versions can share source and differ in fixed values.</p></li>
         </ol>
 <pre class="codepanel" style="margin-top:14px; font-size:7.7px; padding:11px 12px 12px"><span class="label">The same catalog from a terminal</span>uv run functions
 uv run functions describe image_info --version 1

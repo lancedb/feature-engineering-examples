@@ -369,11 +369,10 @@ def test_functions_page_lists_and_drops_after_confirming(env):
 
 
 def test_functions_source_matches_a_version_registered_from_this_repo(env):
-    from fe_examples.examples.images.imageinfo import build_image_info_udf
+    from fe_examples.examples.images.imageinfo import image_info
 
-    udf = build_image_info_udf(fake_config(db_uri="db://test"))
     env.conn.functions = [
-        function_version_from(udf, version="2", namespace_path=("fe_examples",))
+        function_version_from(image_info, version="2", namespace_path=("fe_examples",))
     ]
     at = _run(
         "fe_examples.app.views.functions:render",
@@ -383,14 +382,16 @@ def test_functions_source_matches_a_version_registered_from_this_repo(env):
     text = _text(at)
     assert "matches this version" in text
     assert "`fe_examples/examples/images/imageinfo.py`" in text
+    assert "`image_info`" in text
     assert "def image_info(image: bytes) -> dict:" in at.code[0].value
 
 
 def test_functions_source_differs_or_is_missing(env):
-    from fe_examples.examples.images.imageinfo import build_image_info_udf
+    from fe_examples.examples.images.imageinfo import image_info
 
-    udf = build_image_info_udf(fake_config(db_uri="db://test"))
-    old = function_version_from(udf, version="1", namespace_path=("fe_examples",))
+    old = function_version_from(
+        image_info, version="1", namespace_path=("fe_examples",)
+    )
     old = old.model_copy(update={"source_digest": "sha256:" + "0" * 64})
     env.conn.functions = [old, fake_function_version("mystery", "1")]
     at = _run(

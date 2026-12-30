@@ -28,8 +28,8 @@ from fe_examples.examples.openai_api.moderation import (
     MAX_CHARS,
     MODEL,
     MODERATION_FIELDS,
-    build_moderation_udf,
     moderation_initialization,
+    openai_moderation,
 )
 from fe_examples.examples.openai_api.reports import flagged_by_category, status_counts
 
@@ -66,7 +66,7 @@ def run(
         conn=conn,
         cfg=cfg,
         table_name=target,
-        udf_def=build_moderation_udf(cfg),
+        udf_def=openai_moderation,
         initialization=moderation_initialization(model=model),
         inputs={"text": FINEWEB_TEXT},
         output={f: f for f in MODERATION_FIELDS},

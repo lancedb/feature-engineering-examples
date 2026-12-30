@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 
+from decisions_worker import MAX_CHARS, MODEL
 from fe_examples.core.common import connect
 from fe_examples.core.config import Config
 from fe_examples.core.refresh import add_function_column
@@ -29,10 +30,8 @@ from fe_examples.examples.openai_api.common import (
 )
 from fe_examples.examples.openai_api.decisions import (
     FINEWEB_QUESTIONS_JSON,
-    MAX_CHARS,
-    MODEL,
-    build_fineweb_signals_udf,
     decisions_initialization,
+    openai_fineweb_signals,
 )
 from fe_examples.examples.openai_api.reports import mean, spearman, status_counts
 
@@ -73,7 +72,7 @@ def run(
         conn=conn,
         cfg=cfg,
         table_name=target,
-        udf_def=build_fineweb_signals_udf(cfg),
+        udf_def=openai_fineweb_signals,
         initialization=decisions_initialization(
             model=model, max_concurrency=max_concurrency
         ),

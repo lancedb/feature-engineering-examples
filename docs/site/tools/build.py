@@ -45,13 +45,14 @@ REPO_SCRIPT = r"""
 import json, pathlib, re, subprocess, sys, tomllib
 from importlib.metadata import version
 sys.path.insert(0, ".")
+from lancedb import FunctionDefinition
+from fe_examples.app.catalog import function_sources
 from fe_examples.examples import all_examples
 from fe_examples.app.model import EXAMPLE_NAV, HIDDEN_EXAMPLES, field_label
 ex = all_examples()
+sources = function_sources().values()
+decorated = sum(isinstance(s, FunctionDefinition) for s in sources)
 scripts = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["scripts"]
-builders = set()
-for p in pathlib.Path("fe_examples").rglob("*.py"):
-    builders |= set(re.findall(r"^def (build_\w+_udf)", p.read_text(), re.M))
 main = pathlib.Path("fe_examples/app/main.py").read_text()
 fixed = len(re.findall(r'st\.Page\(\s*[\w.]+,\s*title="', main))
 shown = [e for e in ex if e.name not in HIDDEN_EXAMPLES]
@@ -66,7 +67,9 @@ print(json.dumps({
         "steps": sum(len(e.steps) for e in ex),
         "app_steps": sum(len(e.steps) for e in shown),
         "scripts": len(scripts),
-        "functions": len(builders),
+        "functions": len(sources),
+        "decorated": decorated,
+        "builders": len(sources) - decorated,
         "app_pages": fixed + len(shown),
     },
     "examples": [{

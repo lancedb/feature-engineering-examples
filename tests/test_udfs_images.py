@@ -44,8 +44,8 @@ def test_image_info_null_and_undecodable_are_neutral() -> None:
 # --- image_info packaging -----------------------------------------------------
 
 
-def test_image_info_udf_signature_and_runtime(cfg) -> None:
-    d = imageinfo.build_image_info_udf(cfg)
+def test_image_info_udf_signature_and_runtime() -> None:
+    d = imageinfo.image_info
     rr = d.registration_request
     assert rr.name == "image_info"
     assert rr.runtime.python_version == "3.12"
@@ -61,8 +61,8 @@ def test_image_info_udf_signature_and_runtime(cfg) -> None:
     assert "image_info(image: binary?) -> struct{" in describe_udf(d)
 
 
-def test_image_info_artifact_runs_standalone(cfg, make_png_bytes) -> None:
-    d = imageinfo.build_image_info_udf(cfg)
+def test_image_info_artifact_runs_standalone(make_png_bytes) -> None:
+    d = imageinfo.image_info
     rr = d.registration_request
     ns: dict = {}
     exec(_artifact_source(d), ns)
