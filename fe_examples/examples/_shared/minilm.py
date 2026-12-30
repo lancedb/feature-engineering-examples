@@ -3,13 +3,8 @@
 Used by ``fineweb-embed`` (on ``text``) and ``embed-products`` (on
 ``description``).
 
-A **class Function** (lancedb 0.41): the checkpoint and sequence length are
-*initialization fields* — per-binding constants — and ``__call__`` encodes a
-whole ``pa.Array`` in one ``model.encode`` call, which is the form
-sentence-transformers is built for.
-
-``DIM`` stays a module constant that :func:`build_minilm_udf` can inline,
-because it determines the *output schema*.
+The Function version fixes the vector width. Each column can choose a
+checkpoint of that width and its own sequence length.
 """
 
 from __future__ import annotations
@@ -17,8 +12,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV, resolve_gpu
 from fe_examples.core.package_specs import minilm_pip
 from fe_examples.core.types import input_schema, nullable_input, vector
 
@@ -30,7 +26,8 @@ MAX_SEQ_LENGTH = 256
 class minilm_embedding:
     """L2-normalized MiniLM embeddings; zeros for NULL/blank input."""
 
-    def __init__(self, model_id: str = "", max_seq_length: int = 0):
+    def __init__(self, model_id: str = "", max_seq_length: int = 0, dim: int = DIM):
+        self.dim = dim
         self.model_id = model_id or MODEL_ID
         self.max_seq_length = int(max_seq_length) or MAX_SEQ_LENGTH
         self._model = None
@@ -45,9 +42,9 @@ class minilm_embedding:
             model = SentenceTransformer(self.model_id, device=device)
             model.max_seq_length = self.max_seq_length
             got = model.get_sentence_embedding_dimension()
-            if got != DIM:
+            if got != self.dim:
                 raise RuntimeError(
-                    f"{self.model_id} embeds to {got} dims, expected {DIM}"
+                    f"{self.model_id} embeds to {got} dims, expected {self.dim}"
                 )
             self._model = model
         return self._model
@@ -69,10 +66,10 @@ class minilm_embedding:
             )
             for position, vec in zip(targets, vectors.tolist(), strict=True):
                 rows[position] = [float(x) for x in vec]
-        zeros = [0.0] * DIM
+        zeros = [0.0] * self.dim
         return pa.array(
             [zeros if row is None else row for row in rows],
-            type=pa.list_(pa.field("item", pa.float32(), nullable=False), DIM),
+            type=pa.list_(pa.field("item", pa.float32(), nullable=False), self.dim),
         )
 
     def close(self) -> None:
@@ -80,22 +77,17 @@ class minilm_embedding:
 
 
 def build_minilm_udf(cfg: Any, *, gpu: bool | None = None, dim: int = 0):
-    """Package :class:`minilm_embedding` for registration.
-
-    ``dim`` changes the output schema, so it is inlined at packaging time and
-    produces a new content-addressed version. The checkpoint does not; see
-    :func:`minilm_initialization`.
-    """
-    return package_udf(
-        minilm_embedding,
-        cfg=cfg,
-        name="minilm_embedding",
+    """Use the same width for the version's constructor and Arrow output."""
+    width = int(dim) or DIM
+    return function(
+        name=cfg.function("minilm_embedding"),
+        init={"dim": width},
         input_schema=input_schema(nullable_input("text", pa.string())),
-        output_schema=vector("embedding", int(dim) or DIM),
+        output_schema=vector("embedding", width),
         pip=minilm_pip(),
-        gpu=gpu,
-        globals_override={"DIM": int(dim)} if dim else {},
-    )
+        gpu=resolve_gpu(cfg, gpu),
+        env=DEFAULT_WORKER_ENV,
+    )(minilm_embedding)
 
 
 def minilm_initialization(

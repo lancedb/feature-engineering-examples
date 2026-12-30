@@ -1,8 +1,4 @@
-"""Tests for the 1 → N view helper (``fe_examples/core/views.py``).
-
-The SQL builder is pure, so the grammar lancedb 0.41 accepts is pinned here
-rather than discovered on a cluster.
-"""
+"""SQL generation and catalog version selection for Function views."""
 
 from __future__ import annotations
 
@@ -42,7 +38,7 @@ def test_expanded_view_sql_puts_the_function_in_from_position() -> None:
     assert sql == (
         "CREATE MATERIALIZED VIEW fe_examples_video_clips AS "
         "SELECT video_id, clip.chunk_id, clip.frame "
-        "FROM fe_examples_videos, fe_examples.video_clips(video) AS clip"
+        "FROM fe_examples_videos, UNNEST(fe_examples.video_clips(video)) AS expanded(clip)"
     )
 
 
@@ -58,7 +54,8 @@ def test_expanded_view_sql_select_star_where_and_limit() -> None:
         materialized=False,
     )
     assert sql == (
-        "CREATE VIEW v AS SELECT * FROM t, fn(a, b) AS x WHERE a IS NOT NULL LIMIT 10"
+        "CREATE VIEW v AS SELECT * FROM t, UNNEST(fn(a, b)) AS expanded(x) "
+        "WHERE a IS NOT NULL LIMIT 10"
     )
 
 
@@ -198,12 +195,39 @@ def test_create_expanded_view_registers_then_issues_the_ddl() -> None:
     assert conn.queries == [
         "CREATE MATERIALIZED VIEW fe_examples_video_clips AS "
         "SELECT video_id, clip.chunk_id "
-        "FROM fe_examples_videos, fe_examples.video_clips(video) AS clip"
+        "FROM fe_examples_videos, UNNEST(fe_examples.video_clips@1(video)) AS expanded(clip)"
     ]
     assert conn.drained == conn.queries  # read to the end, so the view is complete
     assert out.materialized is True
     assert out.source_rows == 4
     assert "materialized view" in out.summary()
+
+
+def test_expanded_view_uses_the_matching_version_even_when_older() -> None:
+    from fe_examples.examples.video.clips import build_video_clips_udf
+    from tests._fakes import FakeConn, FakeTable, entry_with_runtime, fake_config
+
+    cfg = fake_config()
+    conn = FakeConn({"videos": FakeTable("videos", _rows(1))})
+    older = build_video_clips_udf(cfg, max_clips=1)
+    latest = build_video_clips_udf(cfg, max_clips=2)
+    for version, definition in [("4", older), ("5", latest)]:
+        entry = entry_with_runtime(definition, version=version)
+        entry.namespace_path = tuple(cfg.namespace_path)
+        conn.functions.append(entry)
+
+    out = views.create_expanded_view(
+        conn=conn,
+        cfg=cfg,
+        view_name="clips",
+        source_table="videos",
+        udf_def=older,
+        arguments=["video"],
+        alias="clip",
+        select=["video_id", "clip.chunk_id"],
+    )
+    assert not conn.registered
+    assert "UNNEST(fe_examples.video_clips@4(video)) AS expanded(clip)" in out.sql
 
 
 def test_create_expanded_view_surfaces_an_error_while_filling() -> None:

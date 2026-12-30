@@ -617,8 +617,8 @@ class FakeConn:
     ) -> FakeJob:
         """Register like the server: Secrets must exist, versions are content-addressed.
 
-        The same source with the same Secret bindings is the same version; any
-        other content under an existing name gets the next integer version.
+        Compare the source, full signature (including fixed arguments) and
+        Secret bindings when assigning versions under an existing name.
         """
         self.registered.append(udf_def)
         self.registered_namespaces.append(list(namespace_path or []))
@@ -647,6 +647,7 @@ class FakeConn:
                 f
                 for f in same_name
                 if (f.metadata or {}).get("artifact_digest") == digest
+                and f.signature == udf_def.registration_request.signature
                 and tuple(f.secret_bindings) == bindings
             ),
             None,
@@ -749,8 +750,7 @@ def entry_with_runtime(
     """A catalog entry that reports its runtime identity (lancedb 0.42.0b12+).
 
     The only shape ``find_registered`` can match: source digest, runtime digest,
-    signature, execution controls and Secret bindings all comparable. No version
-    on the demos cluster reports a runtime digest yet (2026-11-20).
+    signature, execution controls and Secret bindings all comparable.
     ``runtime`` defaults to the definition's own.
     """
     from types import SimpleNamespace

@@ -19,8 +19,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV, resolve_gpu
 from fe_examples.core.package_specs import whisper_pip
 from fe_examples.core.types import input_schema
 
@@ -94,10 +95,8 @@ def build_whisper_udf(cfg: Any, *, gpu: bool | None = None):
     schemas. The checkpoint is an initialization field; see
     :func:`whisper_initialization`.
     """
-    return package_udf(
-        whisper_transcribe,
-        cfg=cfg,
-        name="whisper_transcribe",
+    return function(
+        name=cfg.function("whisper_transcribe"),
         input_schema=input_schema(
             pa.field(
                 "audio",
@@ -107,8 +106,9 @@ def build_whisper_udf(cfg: Any, *, gpu: bool | None = None):
         ),
         output_schema=pa.field("transcript", pa.string(), nullable=False),
         pip=whisper_pip(),
-        gpu=gpu,
-    )
+        env=DEFAULT_WORKER_ENV,
+        gpu=resolve_gpu(cfg, gpu),
+    )(whisper_transcribe)
 
 
 def whisper_initialization(

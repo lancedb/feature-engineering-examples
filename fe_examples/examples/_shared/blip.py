@@ -16,8 +16,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV, resolve_gpu
 from fe_examples.core.package_specs import blip_pip
 from fe_examples.core.types import input_schema, nullable_input
 
@@ -87,20 +88,17 @@ class blip_caption:
 def build_blip_udf(cfg: Any, *, gpu: bool | None = None):
     """Package :class:`blip_caption` for registration.
 
-    The output is a plain string, but the ``image`` input must be declared
-    nullable and ``input_schema``/``output_schema`` can only be given together
-    — so both are explicit. The checkpoint and token budget are initialization
-    fields; see :func:`blip_initialization`.
+    A missing image produces an empty caption. Bind the checkpoint and
+    token budget per column with :func:`blip_initialization`.
     """
-    return package_udf(
-        blip_caption,
-        cfg=cfg,
-        name="blip_caption",
+    return function(
+        name=cfg.function("blip_caption"),
         input_schema=input_schema(nullable_input("image", pa.binary())),
         output_schema=pa.field("caption", pa.string(), nullable=False),
         pip=blip_pip(),
-        gpu=gpu,
-    )
+        env=DEFAULT_WORKER_ENV,
+        gpu=resolve_gpu(cfg, gpu),
+    )(blip_caption)
 
 
 def blip_initialization(

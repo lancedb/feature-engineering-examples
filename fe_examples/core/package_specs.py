@@ -9,7 +9,8 @@ The client no longer installs torch/transformers (the demos use row-to-row
 similarity), so pins are constants rather than read from the local venv. An
 environment variable ``{PACKAGE}_PACKAGE_SPEC`` (e.g. ``TORCH_PACKAGE_SPEC``)
 overrides a pin verbatim so a different build can be targeted without code
-changes. The worker runtime injects ``pyarrow`` itself; never list lancedb,
+changes. Set overrides before importing decorated Functions, which read their
+pins at module import. The worker runtime injects ``pyarrow`` itself; never list lancedb,
 pylance, or pyarrow here.
 """
 

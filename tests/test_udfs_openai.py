@@ -21,10 +21,9 @@ from fe_examples.core.types import output_fields
 from fe_examples.examples.openai_api import setup
 from fe_examples.examples.openai_api.probe import (
     PROBE_FIELDS,
-    build_openai_probe_udf,
     openai_probe,
 )
-from tests._fakes import FakeConn, fake_config
+from tests._fakes import FakeConn
 
 MODELS_URL = "https://api.openai.com/v1/models"
 # What OpenAI's 401 message looks like: it echoes a masked fragment of the key.
@@ -126,8 +125,7 @@ def test_probe_never_raises(monkeypatch) -> None:
 
 
 def test_probe_packaging(monkeypatch) -> None:
-    cfg = fake_config(gpu=True)  # a GPU config still gets a CPU probe
-    d = build_openai_probe_udf(cfg)
+    d = openai_probe
     rr = d.registration_request
     assert rr.name == "openai_probe"
     assert rr.runtime.gpu is None

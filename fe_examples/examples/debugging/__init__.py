@@ -1,8 +1,8 @@
 """Debugging demos: a Function that fails on purpose, and a conda-backed Function.
 
-``demo-errors`` refreshes a deliberately faulty Function. The SDK has no
-skip-on-error policy, so the expected outcome is a **failed
-job**, and the step walks through what a user can inspect afterwards
+``demo-errors`` refreshes a deliberately faulty Function. Its default
+interval exceeds the worker's failed-row limit. The step shows how to
+inspect the failed job afterwards
 (``job.failure()``, ``job.events()``, ``open_job``, NULL counts).
 ``demo-ffmpeg`` proves the conda environment backend by shelling out to
 ``ffmpeg`` on the worker.
@@ -23,10 +23,9 @@ DEMO_ERRORS = Step(
     title="Generate a failed refresh job",
     description=(
         "Seed a small `(id, value)` table and refresh a `score` column with a "
-        "Function that raises on every value divisible by N. There is no "
-        "skip-on-error policy, so the EXPECTED result is a failed job (after the "
-        "server's 3 attempts, so it can take a while); the step then prints the "
-        "job id, `job.failure()`, the `job.events()` tail, an `open_job` round trip "
+        "Function that raises on every value divisible by N. With the defaults, "
+        "5 of 40 rows fail, above the 5% limit. The step then prints the "
+        "failed job's id, `job.failure()`, the `job.events()` tail, an `open_job` round trip "
         "and the NULL count. `--fail-every 0` shows the success path."
     ),
     run=seed_errors.run,

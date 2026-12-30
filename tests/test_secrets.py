@@ -19,7 +19,7 @@ from fe_examples.core.secrets import (
     secret_exists,
     secret_label,
 )
-from fe_examples.examples.openai_api.probe import build_openai_probe_udf
+from fe_examples.examples.openai_api.probe import openai_probe
 from tests._fakes import (
     FakeConn,
     FakeTable,
@@ -140,7 +140,7 @@ def test_registration_carries_the_binding_and_never_the_value(cfg, caplog) -> No
     caplog.set_level(logging.INFO, logger="fe_examples")
     fv = ensure_function(
         conn,
-        build_openai_probe_udf(cfg),
+        openai_probe,
         timeout=T,
         namespace_path=cfg.namespace_path,
         secrets=[openai_secret(cfg)],
@@ -156,7 +156,7 @@ def test_registration_carries_the_binding_and_never_the_value(cfg, caplog) -> No
 def test_a_version_without_the_secret_is_not_reused(cfg) -> None:
     """Same source, no binding: same digest, but no key on the worker."""
     conn = _conn_with_key(cfg)
-    udf_def = build_openai_probe_udf(cfg)
+    udf_def = openai_probe
     secrets = [openai_secret(cfg)]
     bare = entry_with_runtime(udf_def, version="1")
     conn.list_functions = lambda **_: [bare]
@@ -171,7 +171,7 @@ def test_a_version_without_the_secret_is_not_reused(cfg) -> None:
 
 def test_registration_with_and_without_the_secret_are_two_versions(cfg) -> None:
     conn = _conn_with_key(cfg)
-    udf_def = build_openai_probe_udf(cfg)
+    udf_def = openai_probe
     bare = ensure_function(conn, udf_def, timeout=T, namespace_path=NS)
     bound = ensure_function(
         conn, udf_def, timeout=T, namespace_path=NS, secrets=[openai_secret(cfg)]
@@ -184,7 +184,7 @@ def test_registration_fails_when_the_secret_is_missing(cfg) -> None:
     with pytest.raises(Exception, match="404"):
         ensure_function(
             FakeConn(),
-            build_openai_probe_udf(cfg),
+            openai_probe,
             timeout=T,
             namespace_path=NS,
             secrets=[openai_secret(cfg)],
@@ -202,7 +202,7 @@ def test_clone_fallback_keeps_the_secret(cfg) -> None:
         conn=conn,
         cfg=cfg,
         table_name=table.name,
-        udf_def=build_openai_probe_udf(cfg),
+        udf_def=openai_probe,
         inputs={"models": "models"},
         output={"reachable": "reachable", "status": "status"},
         secrets=[openai_secret(cfg)],

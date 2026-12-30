@@ -74,12 +74,13 @@ def _artifact_source(udf_def) -> str:
 # --- body ---------------------------------------------------------------------
 
 
-def test_video_clips_returns_an_empty_list_for_unusable_input() -> None:
+def test_video_clips_returns_an_empty_list_for_unusable_input(cfg) -> None:
     # A row that produces nothing simply contributes no rows to the view; it
     # must never raise, since a raising row fails the whole refresh job.
-    assert clips.video_clips(None) == []
-    assert clips.video_clips(FakeBlobReader(b"")) == []
-    assert clips.video_clips(FakeBlobReader(b"not a video at all")) == []
+    chunk = clips.build_video_clips_udf(cfg)()
+    assert chunk(None) == []
+    assert chunk(FakeBlobReader(b"")) == []
+    assert chunk(FakeBlobReader(b"not a video at all")) == []
 
 
 # --- packaging -----------------------------------------------------------------
@@ -110,16 +111,16 @@ def test_video_clips_packages_as_a_list_output(cfg) -> None:
     assert "av==" in " ".join(rr.runtime.environment.packages)
 
 
-def test_video_clips_overrides_bake_in_new_literals(cfg) -> None:
+def test_video_clips_settings_are_fixed_for_sql(cfg) -> None:
     default = clips.build_video_clips_udf(cfg)
     tuned = clips.build_video_clips_udf(cfg, clip_seconds=2.5, max_clips=4)
-    assert "CLIP_SECONDS = 2.5" in _artifact_source(tuned)
-    assert "MAX_CLIPS = 4" in _artifact_source(tuned)
-    # A different constant is a different content-addressed version.
     assert (
         default.registration_request.artifact.digest
-        != tuned.registration_request.artifact.digest
+        == tuned.registration_request.artifact.digest
     )
+    assert not tuned.registration_request.signature.initialization
+    assert (tuned().clip_seconds, tuned().max_clips) == (2.5, 4)
+    assert (default().clip_seconds, default().max_clips) == (5.0, 20)
 
 
 def test_video_clips_artifact_runs_as_a_worker_would(cfg, monkeypatch) -> None:
@@ -135,8 +136,9 @@ def test_video_clips_artifact_runs_as_a_worker_would(cfg, monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "lance_blob", worker_module)
     namespace: dict = {}
     exec(compile(source, "<udf>", "exec"), namespace)
-    assert namespace["video_clips"](None) == []
-    assert namespace["video_clips"](FakeBlobReader(b"nope")) == []
+    chunk = namespace["video_clips"](clip_seconds=5.0, max_clips=20)
+    assert chunk(None) == []
+    assert chunk(FakeBlobReader(b"nope")) == []
 
 
 def test_video_clips_bounds_what_one_row_can_produce(cfg) -> None:
@@ -196,24 +198,12 @@ def test_frame_embed_makes_a_view_with_clip_in_its_select(monkeypatch, cfg) -> N
         "CREATE MATERIALIZED VIEW fe_examples_video_frames AS SELECT "
     )
     assert (
-        "clip_image_embedding(frame) AS frame_embedding FROM fe_examples_video_clips"
+        "clip_image_embedding@1(frame) AS frame_embedding FROM fe_examples_video_clips"
         in sql
     )
     assert "clip_bytes" not in sql
     assert conn.drained == conn.queries
     assert video_example.FRAME_EMBED.tables == ("video_clips", "video_frames")
-
-
-def test_a_checkpoint_for_a_sql_call_is_baked_into_its_own_version(cfg) -> None:
-    from fe_examples.examples._shared.clip import build_clip_udf
-
-    def digest(**kw):
-        return build_clip_udf(cfg, **kw).registration_request.artifact.digest
-
-    default = digest()
-    assert digest(model_name="ViT-L-14") != default
-    assert digest(pretrained="openai") != default
-    assert digest() == default  # the images example's version is unchanged
 
 
 def test_video_schema_stores_the_video_as_a_blob() -> None:

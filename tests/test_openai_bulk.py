@@ -212,9 +212,8 @@ def clock(monkeypatch) -> Clock:
     return c
 
 
-def _fn(monkeypatch, dim: int = 3, **init) -> bulk_embedding.openai_bulk_embedding:
-    monkeypatch.setattr(bulk_embedding, "DIM", dim)
-    fn = bulk_embedding.openai_bulk_embedding(**init)
+def _fn(dim: int = 3, **init) -> bulk_embedding.openai_bulk_embedding:
+    fn = bulk_embedding.openai_bulk_embedding(dim=dim, **init)
     fn._enc = FakeEncoding()
     fn._client = _Embeddings()
     return fn
@@ -254,9 +253,8 @@ def test_bulk_packaging_ships_tokenizer_and_diagnostic_schema(cfg) -> None:
     small = bulk_embedding.build_openai_bulk_embedding_udf(cfg, dim=8)
     first = small.registration_request.signature.output.fields[0]
     assert first.arrow_type == "fixed_size_list<float32, 8>"
-    small_src = base64.b64decode(small.registration_request.artifact.content.data)
-    assert b"DIM = 8" in small_src
-    assert bulk_embedding.DIM == 1536  # restored
+    assert small()._type() == pa.struct(list(bulk_embedding.bulk_embedding_schema(8)))
+    assert small.registration_request.artifact.digest == rr.artifact.digest
 
 
 def test_bulk_initialization_omits_defaults() -> None:
@@ -269,8 +267,8 @@ def test_bulk_initialization_omits_defaults() -> None:
 # --- the body -------------------------------------------------------------------------
 
 
-def test_bulk_body_embeds_counts_tokens_and_records_the_batch(monkeypatch) -> None:
-    fn = _fn(monkeypatch)
+def test_bulk_body_embeds_counts_tokens_and_records_the_batch() -> None:
+    fn = _fn()
     rows = _rows(fn(pa.array(["ab", None, "  ", "abcd"])))
     assert [r["embedding"] for r in rows] == [
         [2.0] * 3,
@@ -298,7 +296,7 @@ def test_bulk_body_embeds_counts_tokens_and_records_the_batch(monkeypatch) -> No
 
 
 def test_bulk_body_truncates_long_inputs_but_counts_every_token(monkeypatch) -> None:
-    fn = _fn(monkeypatch)
+    fn = _fn()
     monkeypatch.setattr(bulk_embedding, "MAX_INPUT_TOKENS", 5)
     (row,) = _rows(fn(pa.array(["abcdefgh"])))
     assert row["token_count"] == 8
@@ -325,8 +323,8 @@ def test_bulk_request_cap_follows_the_instance_share() -> None:
     assert tiny._request_cap() == 8_191  # one full input always fits
 
 
-def test_bulk_bisects_to_the_one_rejected_row(monkeypatch) -> None:
-    fn = _fn(monkeypatch)
+def test_bulk_bisects_to_the_one_rejected_row() -> None:
+    fn = _fn()
     rows = _rows(fn(pa.array(["ok", "!bad", "fine"])))
     assert [r["embed_status"] for r in rows] == ["ok", "rejected", "ok"]
     assert rows[1]["embedding"] == [0.0] * 3
@@ -334,8 +332,8 @@ def test_bulk_bisects_to_the_one_rejected_row(monkeypatch) -> None:
     assert len(fn._client.calls) == 5  # whole, left, right, then right split
 
 
-def test_bulk_whole_batch_rejected_twice_fails(monkeypatch) -> None:
-    fn = _fn(monkeypatch)
+def test_bulk_whole_batch_rejected_twice_fails() -> None:
+    fn = _fn()
     with pytest.raises(RuntimeError, match="rejected 2 rows in a row"):
         fn(pa.array(["!a", "!b"]))
 
@@ -348,10 +346,8 @@ def test_bulk_whole_batch_rejected_twice_fails(monkeypatch) -> None:
         (_error(openai.RateLimitError, 429, code="insufficient_quota"), "openai-setup"),
     ],
 )
-def test_bulk_request_and_account_errors_fail_at_once(
-    monkeypatch, error, match
-) -> None:
-    fn = _fn(monkeypatch)
+def test_bulk_request_and_account_errors_fail_at_once(error, match) -> None:
+    fn = _fn()
     fn._client = _Embeddings(errors=[error])
     with pytest.raises(RuntimeError, match=match) as excinfo:
         fn(pa.array(["x", "y"]))
@@ -359,8 +355,8 @@ def test_bulk_request_and_account_errors_fail_at_once(
     assert excinfo.value.__cause__ is None
 
 
-def test_bulk_retries_a_429_after_retry_after(monkeypatch, clock) -> None:
-    fn = _fn(monkeypatch)
+def test_bulk_retries_a_429_after_retry_after(clock) -> None:
+    fn = _fn()
     limited = _error(openai.RateLimitError, 429, headers={"retry-after-ms": "250"})
     fn._client = _Embeddings(errors=[limited])
     (row,) = _rows(fn(pa.array(["ab"])))
@@ -374,7 +370,7 @@ def test_bulk_retries_a_429_after_retry_after(monkeypatch, clock) -> None:
 def test_bulk_gives_up_after_the_retries_without_echoing_openai(
     monkeypatch, clock
 ) -> None:
-    fn = _fn(monkeypatch)
+    fn = _fn()
     monkeypatch.setattr(bulk_embedding, "MAX_RETRIES", 2)
     errors = [_error(openai.InternalServerError, 500) for _ in range(3)]
     fn._client = _Embeddings(errors=errors)
@@ -405,8 +401,8 @@ def test_bulk_retry_delay_prefers_openai_headers(monkeypatch) -> None:
     )
 
 
-def test_bulk_learns_the_account_limit_from_headers(monkeypatch) -> None:
-    fn = _fn(monkeypatch)
+def test_bulk_learns_the_account_limit_from_headers() -> None:
+    fn = _fn()
     fn._client = _Embeddings(
         headers={
             "x-ratelimit-limit-tokens": "5000000",
@@ -513,7 +509,6 @@ def test_bulk_reads_openai_reset_durations(text, seconds) -> None:
 
 
 def test_bulk_missing_tokenizer_fails_before_sending(monkeypatch) -> None:
-    monkeypatch.setattr(bulk_embedding, "DIM", 2)
     monkeypatch.setitem(sys.modules, "tiktoken", None)
     fn = bulk_embedding.openai_bulk_embedding()
     fn._client = _Embeddings()
@@ -522,15 +517,15 @@ def test_bulk_missing_tokenizer_fails_before_sending(monkeypatch) -> None:
     assert fn._client.calls == []
 
 
-def test_bulk_short_response_fails_instead_of_zeroing(monkeypatch) -> None:
-    fn = _fn(monkeypatch)
+def test_bulk_short_response_fails_instead_of_zeroing() -> None:
+    fn = _fn()
     fn._client = _Embeddings(short=True)
     with pytest.raises(RuntimeError, match="returned 1 embeddings for 2 inputs"):
         fn(pa.array(["a", "b"]))
 
 
-def test_bulk_close_releases_the_client(monkeypatch) -> None:
-    fn = _fn(monkeypatch)
+def test_bulk_close_releases_the_client() -> None:
+    fn = _fn()
     fn.close()
     assert fn._client is None and fn._enc is None
 
@@ -1139,8 +1134,8 @@ def test_refresh_jobs_survives_an_unreadable_listing() -> None:
     assert job is not None and related[0]["rows_assigned"] == 4
 
 
-def test_bulk_instances_in_one_sandbox_get_distinct_batch_ids(monkeypatch) -> None:
-    first, second = _fn(monkeypatch), _fn(monkeypatch)
+def test_bulk_instances_in_one_sandbox_get_distinct_batch_ids() -> None:
+    first, second = _fn(), _fn()
     a = _rows(first(pa.array(["ab"])))[0]["batch_id"]
     b = _rows(second(pa.array(["ab"])))[0]["batch_id"]
     assert a != b and a.endswith("/1") and b.endswith("/1")

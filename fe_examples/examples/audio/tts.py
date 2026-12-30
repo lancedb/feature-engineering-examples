@@ -26,8 +26,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV, resolve_gpu
 from fe_examples.core.package_specs import tts_pip
 from fe_examples.core.types import float_list, input_schema, nullable_input
 
@@ -99,15 +100,14 @@ def build_mms_tts_udf(cfg: Any, *, gpu: bool | None = None):
     input accepts NULL text (→ empty waveform), hence the explicit schemas. The
     checkpoint is an initialization field; see :func:`mms_tts_initialization`.
     """
-    return package_udf(
-        mms_tts,
-        cfg=cfg,
-        name="mms_tts",
+    return function(
+        name=cfg.function("mms_tts"),
         input_schema=input_schema(nullable_input("text", pa.string())),
         output_schema=float_list("audio"),
         pip=tts_pip(),
-        gpu=gpu,
-    )
+        env=DEFAULT_WORKER_ENV,
+        gpu=resolve_gpu(cfg, gpu),
+    )(mms_tts)
 
 
 def mms_tts_initialization(*, model_id: str = "") -> dict[str, Any]:

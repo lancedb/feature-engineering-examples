@@ -84,6 +84,16 @@ def test_disabled_and_namespaced_versions_render() -> None:
     assert "version:   3" in detail
 
 
+def test_describe_separates_fixed_values_from_binding_options(cfg) -> None:
+    from fe_examples.examples._shared.minilm import build_minilm_udf
+    from tests._fakes import function_version_from
+
+    fv = function_version_from(build_minilm_udf(cfg, dim=512))
+    detail = functions.format_function_detail(fv)
+    assert "init:\n    model_id: utf8" in detail
+    assert "fixed init:\n    dim: int64 (nullable) = 512" in detail
+
+
 def test_listing(conn: FakeConn) -> None:
     result = runner.invoke(functions.app, [])
     assert result.exit_code == 0, result.output

@@ -22,12 +22,12 @@
       <div class="step">
         <div class="head"><span class="num">3</span><span class="lab">embed</span></div>
         <h4 class="hot">OpenCLIP, 512-d</h4>
-        <p>ViT-B-32 with torch on the worker, then a search by one image's own vector. The vectors come out L2-normalised.</p>
+        <p>The version fixes <code>--model-name</code>, <code>--pretrained</code> and <code>--dim</code>. The default ViT-B-32 produces 512 values for each photo.</p>
       </div>
       <div class="step">
         <div class="head"><span class="num">4</span><span class="lab">caption</span></div>
         <h4>BLIP captions</h4>
-        <p>A short caption per photo. If <code>blip_caption@1</code> is already registered, the step reuses it and skips the environment build.</p>
+        <p>The column chooses its checkpoint and token limit. Multiple bindings can share the same <code>blip_caption</code> version.</p>
       </div>
     </div>
 

@@ -1,8 +1,8 @@
 """Function: OpenAI embeddings, a hosted alternative to the MiniLM Function.
 
-``text-embedding-3-small`` by default, 1536-d. ``DIM`` is the output schema,
-so ``--dim`` (passed to the API as ``dimensions``) is inlined at packaging and
-makes a new Function version; the model is an initialization field.
+The default model is ``text-embedding-3-small`` with 1536 dimensions. Each
+version fixes the width of both the API request and the output vector.
+Each column can choose its model.
 
 A batch is sent in chunks that respect the endpoint's limits (2048 inputs and
 300,000 tokens per request). NULL, blank and rejected rows get the zero vector
@@ -15,13 +15,14 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV
 from fe_examples.core.package_specs import openai_pip
 from fe_examples.core.types import input_schema, nullable_input, vector
 
 MODEL = "text-embedding-3-small"
-DIM = 1536  # output schema: set by globals_override
+DIM = 1536
 MAX_CHARS = 24_000  # under 8192 tokens for ordinary text, without a tokenizer
 BATCH_ROWS = 512
 BATCH_CHARS = 600_000  # about 150,000 tokens, half the per-request limit
@@ -32,7 +33,8 @@ TIMEOUT_S = 120.0
 class openai_embedding:
     """Embeddings; zeros for NULL, blank or rejected input."""
 
-    def __init__(self, model: str = "", max_retries: int = 0):
+    def __init__(self, model: str = "", max_retries: int = 0, dim: int = DIM):
+        self.dim = dim
         self.model = model or MODEL
         self.max_retries = int(max_retries) or MAX_RETRIES
         self._client = None
@@ -113,7 +115,7 @@ class openai_embedding:
 
     def _embed(self, texts: list) -> list:
         out = self._load().embeddings.create(
-            model=self.model, input=texts, dimensions=DIM
+            model=self.model, input=texts, dimensions=self.dim
         )
         vectors: list = [None] * len(texts)
         for item in out.data:
@@ -129,7 +131,7 @@ class openai_embedding:
     def __call__(self, text: pa.Array) -> pa.Array:
         import openai
 
-        rows: list = [[0.0] * DIM for _ in range(len(text))]
+        rows: list = [[0.0] * self.dim for _ in range(len(text))]
         todo = []
         for position, value in enumerate(text):
             raw = value.as_py()
@@ -168,7 +170,8 @@ class openai_embedding:
                     rows[position] = vec
         self._check_batch(rejected, len(todo))
         return pa.array(
-            rows, type=pa.list_(pa.field("item", pa.float32(), nullable=False), DIM)
+            rows,
+            type=pa.list_(pa.field("item", pa.float32(), nullable=False), self.dim),
         )
 
     def close(self) -> None:
@@ -177,16 +180,16 @@ class openai_embedding:
 
 def build_openai_embedding_udf(cfg: Any, *, dim: int = 0):
     """Package :class:`openai_embedding`; ``dim`` changes the output schema."""
-    return package_udf(
-        openai_embedding,
-        cfg=cfg,
-        name="openai_embedding",
+    width = int(dim) or DIM
+    return function(
+        name=cfg.function("openai_embedding"),
+        init={"dim": width},
         input_schema=input_schema(nullable_input("text", pa.string())),
-        output_schema=vector("embedding", int(dim) or DIM),
+        output_schema=vector("embedding", width),
         pip=openai_pip(),
+        env=DEFAULT_WORKER_ENV,
         gpu=False,
-        globals_override={"DIM": int(dim)} if dim else {},
-    )
+    )(openai_embedding)
 
 
 def embedding_initialization(*, model: str = "") -> dict[str, Any]:

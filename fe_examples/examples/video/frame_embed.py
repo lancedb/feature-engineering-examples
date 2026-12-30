@@ -8,12 +8,12 @@ shared OpenCLIP Function, the one the images example binds as a column:
 
     CREATE MATERIALIZED VIEW video_frames AS
     SELECT video_id, chunk_id, start_sec, end_sec, frame,
-           fe_examples.clip_image_embedding(frame) AS frame_embedding
+           fe_examples.clip_image_embedding@1(frame) AS frame_embedding
     FROM video_clips
 
 Like the clips, the embeddings stay derived: refreshing the view picks up new
-clips. A SQL call passes no initialization values, so a checkpoint other than
-the default is baked into its own Function version (see ``build_clip_udf``).
+clips. The builder fixes the checkpoint and width on the version so
+the SQL call only needs the frame column.
 """
 
 from __future__ import annotations

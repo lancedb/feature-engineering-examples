@@ -44,13 +44,14 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import WORKER_SCRATCH, package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV, WORKER_SCRATCH
 from fe_examples.core.package_specs import openai_bulk_pip
 from fe_examples.core.types import input_schema, nullable_input, struct_out, vector
 
 MODEL = "text-embedding-3-small"
-DIM = 1536  # output schema: set by globals_override
+DIM = 1536
 ENCODING = "cl100k_base"
 MAX_INPUTS = 2048  # inputs per request (endpoint limit)
 MAX_REQUEST_TOKENS = 300_000  # tokens summed over one request's inputs (endpoint limit)
@@ -93,7 +94,9 @@ class openai_bulk_embedding:
         tpm: int = 0,
         rpm: int = 0,
         max_concurrency: int = 0,
+        dim: int = DIM,
     ):
+        self.dim = dim
         self.model = model or MODEL
         self.instances = max(int(instances or 0), 1)
         self.tpm = int(tpm or 0)  # 0 = learn from the headers
@@ -405,7 +408,7 @@ class openai_bulk_embedding:
             started = time.monotonic()
             try:
                 raw = self._load().embeddings.with_raw_response.create(
-                    model=self.model, input=ids, dimensions=DIM
+                    model=self.model, input=ids, dimensions=self.dim
                 )
             except openai.RateLimitError as exc:
                 self._check_account(exc)  # insufficient_quota is a 429 too
@@ -488,7 +491,7 @@ class openai_bulk_embedding:
         fields = [
             pa.field(
                 "embedding",
-                pa.list_(pa.field("item", pa.float32(), nullable=False), DIM),
+                pa.list_(pa.field("item", pa.float32(), nullable=False), self.dim),
                 nullable=False,
             ),
             pa.field("token_count", pa.int32(), nullable=False),
@@ -568,7 +571,7 @@ class openai_bulk_embedding:
             "rl_limit_tpm": int(stats.get("limit_tpm", self._limit_tpm)),
             "rl_min_remaining_tokens": int(stats.get("min_remaining", -1)),
         }
-        zero = [0.0] * DIM
+        zero = [0.0] * self.dim
         rows = []
         for position in range(n):
             row = {
@@ -607,17 +610,19 @@ BULK_OUTPUT_COLUMNS: tuple[str, ...] = (
 
 def build_openai_bulk_embedding_udf(cfg: Any, *, dim: int = 0):
     """Package :class:`openai_bulk_embedding`; ``dim`` changes the output schema."""
-    return package_udf(
-        openai_bulk_embedding,
-        cfg=cfg,
-        name="openai_bulk_embedding",
+    width = int(dim) or DIM
+    return function(
+        name=cfg.function("openai_bulk_embedding"),
+        init={"dim": width},
         input_schema=input_schema(nullable_input("text", pa.string())),
-        output_schema=bulk_embedding_schema(dim),
+        output_schema=bulk_embedding_schema(width),
         pip=openai_bulk_pip(),
-        env={"TIKTOKEN_CACHE_DIR": f"{WORKER_SCRATCH}/tiktoken_cache"},
+        env={
+            **DEFAULT_WORKER_ENV,
+            "TIKTOKEN_CACHE_DIR": f"{WORKER_SCRATCH}/tiktoken_cache",
+        },
         gpu=False,
-        globals_override={"DIM": int(dim)} if dim else {},
-    )
+    )(openai_bulk_embedding)
 
 
 def bulk_embedding_initialization(

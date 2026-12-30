@@ -17,8 +17,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV
 from fe_examples.core.package_specs import openai_pip
 from fe_examples.core.types import input_schema, nullable_input, struct_out
 
@@ -58,6 +59,24 @@ MODERATION_FIELDS = (
 )
 
 
+def moderation_schema() -> pa.Schema:
+    """The output schema, built from the same ``CATEGORIES`` the body reads."""
+    return struct_out(
+        mod_flagged=pa.bool_(),
+        mod_top_category=pa.string(),
+        mod_top_score=pa.float64(),
+        **{category_column(c): pa.float64() for c in CATEGORIES},
+        mod_status=pa.string(),
+    )
+
+
+@function(
+    input_schema=input_schema(nullable_input("text", pa.string())),
+    output_schema=moderation_schema(),
+    pip=openai_pip(),
+    env=DEFAULT_WORKER_ENV,
+    gpu=False,
+)
 class openai_moderation:
     """Moderation scores per row; neutral values and a status when nothing was scored."""
 
@@ -208,30 +227,6 @@ class openai_moderation:
 
     def close(self) -> None:
         self._client = None
-
-
-def moderation_schema() -> pa.Schema:
-    """The output schema, built from the same ``CATEGORIES`` the body reads."""
-    return struct_out(
-        mod_flagged=pa.bool_(),
-        mod_top_category=pa.string(),
-        mod_top_score=pa.float64(),
-        **{category_column(c): pa.float64() for c in CATEGORIES},
-        mod_status=pa.string(),
-    )
-
-
-def build_moderation_udf(cfg: Any):
-    """Package :class:`openai_moderation`. Never on a GPU: the work happens at OpenAI."""
-    return package_udf(
-        openai_moderation,
-        cfg=cfg,
-        name="openai_moderation",
-        input_schema=input_schema(nullable_input("text", pa.string())),
-        output_schema=moderation_schema(),
-        pip=openai_pip(),
-        gpu=False,
-    )
 
 
 def moderation_initialization(*, model: str = "") -> dict[str, Any]:

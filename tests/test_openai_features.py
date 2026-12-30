@@ -21,6 +21,7 @@ import pyarrow as pa
 import pytest
 from openai.types import Decision, Moderation
 
+import decisions_worker
 from fe_examples.core.secrets import MissingSecretError
 from fe_examples.core.types import decision_struct, output_fields
 from fe_examples.examples.fineweb.embed import similarity_demo
@@ -32,7 +33,7 @@ from fe_examples.examples.openai_api import (
     reports,
 )
 from fe_examples.examples.openai_api import embed as embed_step
-from tests._fakes import FakeConn, FakeTable, fake_config
+from tests._fakes import FakeConn, FakeTable
 
 URL = "https://api.openai.com/v1/x"
 LEAKY = "Incorrect API key provided: sk-abc*****wxyz."
@@ -99,14 +100,13 @@ def test_decision_struct_refuses_a_bad_question_set(questions, message) -> None:
 
 
 @pytest.mark.parametrize(
-    ("build", "questions"),
+    ("d", "questions"),
     [
-        (decisions.build_product_signals_udf, decisions.PRODUCT_QUESTIONS_JSON),
-        (decisions.build_fineweb_signals_udf, decisions.FINEWEB_QUESTIONS_JSON),
+        (decisions.openai_product_signals, decisions.PRODUCT_QUESTIONS_JSON),
+        (decisions.openai_fineweb_signals, decisions.FINEWEB_QUESTIONS_JSON),
     ],
 )
-def test_decisions_packaging_inlines_its_question_set(cfg, build, questions) -> None:
-    d = build(fake_config(gpu=True))  # a GPU config still gets a CPU Function
+def test_decisions_version_fixes_its_question_set(d, questions) -> None:
     rr = d.registration_request
     assert rr.runtime.gpu is None
     assert output_fields(d) == decision_struct(questions).names
@@ -116,18 +116,19 @@ def test_decisions_packaging_inlines_its_question_set(cfg, build, questions) -> 
         "max_retries",
     ]
     assert "OPENAI_API_KEY" not in rr.runtime.env
-    src = base64.b64decode(rr.artifact.content.data).decode()
-    ns: dict = {}
-    exec(compile(src, "<udf>", "exec"), ns)
-    shipped = ns["openai_decisions"]()
-    assert shipped._questions == json.loads(questions)
-    # The body builds the same Arrow type the client registered.
-    assert shipped._type() == pa.struct(list(decision_struct(questions)))
-    assert decisions.QUESTIONS_JSON == decisions.PRODUCT_QUESTIONS_JSON  # restored
+    assert rr.artifact.kind == "python_bundle"
+    files = json.loads(base64.b64decode(rr.artifact.content.data))["files"]
+    assert set(files) == {"decisions_worker.py", "user_function.py"}
+    fixed = {i.field.name: i.value for i in rr.signature.fixed_initialization}
+    assert fixed == {"questions_json": questions}
+    assert d()._questions == json.loads(questions)
+    result = d.dry_run(pa.record_batch({"text": [None, " "]}))
+    assert result.values.type == pa.struct(list(decision_struct(questions)))
+    assert result.values.field("status").to_pylist() == ["empty", "empty"]
 
 
 def test_moderation_and_embedding_packaging(cfg) -> None:
-    mod = moderation.build_moderation_udf(cfg)
+    mod = moderation.openai_moderation
     assert output_fields(mod) == list(moderation.MODERATION_FIELDS)
     assert len(moderation.MODERATION_FIELDS) == 3 + 13 + 1
     assert moderation.openai_moderation()._type() == pa.struct(
@@ -136,9 +137,8 @@ def test_moderation_and_embedding_packaging(cfg) -> None:
     small = embedding.build_openai_embedding_udf(cfg, dim=256)
     out = small.registration_request.signature.output
     assert out.arrow_type == "fixed_size_list<float32, 256>"
-    src = base64.b64decode(small.registration_request.artifact.content.data).decode()
-    assert "DIM = 256" in src
-    assert embedding.DIM == 1536
+    assert small().dim == 256
+    assert embedding.build_openai_embedding_udf(cfg)().dim == 1536
 
 
 def test_initialization_helpers_send_only_what_is_set() -> None:
@@ -196,7 +196,7 @@ class _Decisions:
 
 
 def _product_fn(by_text: dict):
-    fn = decisions.openai_decisions(max_concurrency=2)
+    fn = decisions.openai_product_signals(max_concurrency=2)
     fn._client = _Decisions(by_text)
     return fn
 
@@ -281,7 +281,7 @@ def test_a_temporary_failure_raises_so_the_rows_stay_null() -> None:
 
 
 def test_decisions_input_is_capped(monkeypatch) -> None:
-    monkeypatch.setattr(decisions, "MAX_CHARS", 5)
+    monkeypatch.setattr(decisions_worker, "MAX_CHARS", 5)
     fn = _product_fn({"abcde": _decision(PRODUCT_ANSWERS)})
     fn(pa.array(["abcdefghij"]))
     assert fn._client.calls[0]["input"] == "abcde"
@@ -382,11 +382,8 @@ class _Embeddings:
         return SimpleNamespace(data=list(reversed(data)))
 
 
-def test_embedding_body_places_vectors_by_index_and_zeroes_the_rest(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(embedding, "DIM", 3)
-    fn = embedding.openai_embedding()
+def test_embedding_body_places_vectors_by_index_and_zeroes_the_rest() -> None:
+    fn = embedding.openai_embedding(dim=3)
     fn._client = _Embeddings(reject={"bad"})
     out = fn(pa.array(["ab", None, "bad", "abcd"]))
     assert out.type == pa.list_(pa.field("item", pa.float32(), nullable=False), 3)
@@ -402,9 +399,8 @@ def test_embedding_chunks_by_count_and_by_size(monkeypatch) -> None:
     assert [[p for p, _ in c] for c in chunks] == [[0, 1], [2], [3], [4]]
 
 
-def test_embedding_account_problem_names_setup(monkeypatch) -> None:
-    monkeypatch.setattr(embedding, "DIM", 2)
-    fn = embedding.openai_embedding()
+def test_embedding_account_problem_names_setup() -> None:
+    fn = embedding.openai_embedding(dim=2)
     fn._client = _Embeddings(error=_error(openai.PermissionDeniedError, 403))
     with pytest.raises(RuntimeError, match="openai-setup"):
         fn(pa.array(["x"]))
@@ -657,17 +653,15 @@ def test_a_single_rejected_row_is_still_neutral() -> None:
     assert row["status"] == "rejected"
 
 
-def test_embedding_request_parameter_error_fails_the_job(monkeypatch) -> None:
-    monkeypatch.setattr(embedding, "DIM", 2)
-    fn = embedding.openai_embedding()
+def test_embedding_request_parameter_error_fails_the_job() -> None:
+    fn = embedding.openai_embedding(dim=2)
     fn._client = _Embeddings(error=_bad_param("dimensions"))
     with pytest.raises(RuntimeError, match="'dimensions'"):
         fn(pa.array(["x", "y"]))
 
 
-def test_embedding_whole_batch_rejected_fails_the_job(monkeypatch) -> None:
-    monkeypatch.setattr(embedding, "DIM", 2)
-    fn = embedding.openai_embedding()
+def test_embedding_whole_batch_rejected_fails_the_job() -> None:
+    fn = embedding.openai_embedding(dim=2)
     fn._client = _Embeddings(reject={"x", "y"})
     with pytest.raises(RuntimeError, match="rejected 2 rows in a row"):
         fn(pa.array(["x", "y"]))
@@ -738,15 +732,14 @@ def test_a_failed_decision_cancels_the_queued_requests() -> None:
                 time.sleep(0.2)  # still in flight when the cancel lands
             return super().create(**kwargs)
 
-    fn = decisions.openai_decisions(max_concurrency=1)
+    fn = decisions.openai_product_signals(max_concurrency=1)
     fn._client = Slow(by_text)
     with pytest.raises(RuntimeError, match="openai-setup"):
         fn(pa.array(texts))
     assert len(fn._client.calls) <= 2  # the failing call, and at most one in flight
 
 
-def test_embedding_short_response_fails_instead_of_zeroing(monkeypatch) -> None:
-    monkeypatch.setattr(embedding, "DIM", 2)
+def test_embedding_short_response_fails_instead_of_zeroing() -> None:
 
     class Short:
         def __init__(self):
@@ -757,7 +750,7 @@ def test_embedding_short_response_fails_instead_of_zeroing(monkeypatch) -> None:
                 data=[SimpleNamespace(index=0, embedding=[1.0, 1.0])]
             )
 
-    fn = embedding.openai_embedding()
+    fn = embedding.openai_embedding(dim=2)
     fn._client = Short()
     with pytest.raises(RuntimeError, match="returned 1 embeddings for 2 inputs"):
         fn(pa.array(["a", "b"]))
@@ -797,11 +790,8 @@ def test_embed_step_lets_a_failed_search_propagate(monkeypatch, cfg) -> None:
 # --- fixes from the second correctness pass ---------------------------------------
 
 
-def test_embedding_account_problem_on_the_single_retry_hides_the_key(
-    monkeypatch,
-) -> None:
+def test_embedding_account_problem_on_the_single_retry_hides_the_key() -> None:
     """A 401 while retrying a refused chunk row by row still names setup, not the key."""
-    monkeypatch.setattr(embedding, "DIM", 2)
 
     class _ThenUnauthorized(_Embeddings):
         def create(self, *, model, input, dimensions):
@@ -809,7 +799,7 @@ def test_embedding_account_problem_on_the_single_retry_hides_the_key(
                 raise _error(openai.AuthenticationError, 401, "invalid_api_key")
             return super().create(model=model, input=input, dimensions=dimensions)
 
-    fn = embedding.openai_embedding()
+    fn = embedding.openai_embedding(dim=2)
     fn._client = _ThenUnauthorized(reject={"bad"})
     with pytest.raises(RuntimeError, match="openai-setup") as excinfo:
         fn(pa.array(["ok", "bad"]))

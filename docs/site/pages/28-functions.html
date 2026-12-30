@@ -22,10 +22,10 @@
           <li><span class="n">1</span><p><b>Versions.</b> Pick <i>(all)</i> or one Function. Each row is a version, newest first, with its state, image digest and creation time in UTC.</p></li>
           <li><span class="n">2</span><p><b>Drop version.</b> Asks first. Tables bound to the version keep their columns but can no longer refresh them.</p></li>
           <li><span class="n">3</span><p><b>Metadata.</b> What the server stored: namespace, object id, location, source, runtime and image digests, the Python build, entrypoint and interface. <i>Requires</i> says what a worker needs, here a CPU and kernel 5.15.0 or later.</p></li>
-          <li><span class="n">4</span><p><b>Signature.</b> Arrow types in and out. <code>image_info</code> takes a nullable <code>binary</code> blob and returns <code>file_size</code>, <code>width</code>, <code>height</code> and <code>mode</code>.</p></li>
-          <li><span class="n">5</span><p><b>Source check.</b> The app packages the repo's builder again and compares digests: matches, differs, or no digest to compare.</p></li>
+          <li><span class="n">4</span><p><b>Signature.</b> Input and output types. For class Functions, <code>init</code> marks per-column options and <code>fixed</code> shows the value set on this version. See {{p:p06b}}.</p></li>
+          <li><span class="n">5</span><p><b>Source check.</b> The app compares the catalog digest with the local <code>@function</code> definition or the output of its builder using default options.</p></li>
           <li><span class="n">6</span><p><b>Packages.</b> The pip pins the repo registers it with, here only <code>pillow==13.0.0</code>.</p></li>
-          <li><span class="n">7</span><p><b>Shipped source.</b> What the worker runs: the repo's code with module constants inlined and imports re-emitted.</p></li>
+          <li><span class="n">7</span><p><b>Shipped source.</b> The app shows the local worker code, including files bundled with <code>code=</code>. Versions can share source and differ in fixed values.</p></li>
         </ol>
 <pre class="codepanel" style="margin-top:14px; font-size:7.7px; padding:11px 12px 12px"><span class="label">The same catalog from a terminal</span>uv run functions
 uv run functions describe image_info --version 1
@@ -38,7 +38,7 @@ uv run functions drop image_info --version 1
       <p class="eyebrow rule">The catalog</p>
       <div class="stats">
         <div class="stat"><div class="fig">{{n:functions}}</div><div class="desc">Functions defined in the repo. Each appears here the first time its step runs on the database, so a new database lists none.</div></div>
-        <div class="stat"><div class="fig">Immutable</div><div class="desc">A new version for each change to code, packages or a baked-in option. Registering unchanged code returns the existing one.</div></div>
+        <div class="stat"><div class="fig">Immutable</div><div class="desc">Changing a fixed argument creates a new version even when the code stays the same.</div></div>
         <div class="stat"><div class="fig">fe_examples</div><div class="desc">From the table prefix. The page reads only this namespace; <code>--namespace ''</code> on the CLI lists the root.</div></div>
         <div class="stat"><div class="fig">Digest only</div><div class="desc">The catalog keeps the source's digest, not the source, so the code shown is the repo's copy.</div></div>
       </div>

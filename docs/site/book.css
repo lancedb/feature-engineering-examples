@@ -402,7 +402,7 @@ code {
 
 /* Docs sources line at the foot of a Part one page. */
 .srcline {
-  position: absolute; left: 0; right: 0; bottom: 0;
+  position: absolute; left: 48px; right: 48px; bottom: 18px;
   font: 400 7px/1.5 var(--mono); letter-spacing: 0.6px; text-transform: uppercase; color: var(--muted);
 }
 .srcline b { font-weight: 400; color: var(--orange); }

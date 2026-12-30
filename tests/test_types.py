@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import pyarrow as pa
 import pytest
+from lancedb import FunctionDefinition
 
+from fe_examples.app.catalog import function_sources
 from fe_examples.core.types import (
     blob_column,
     blob_values,
@@ -18,7 +20,7 @@ from fe_examples.core.types import (
     vector,
 )
 from fe_examples.examples._shared.minilm import build_minilm_udf
-from fe_examples.examples.fineweb.text_stats import build_text_stats_udf
+from fe_examples.examples.fineweb.text_stats import text_stats
 
 
 def test_vector_shape() -> None:
@@ -69,7 +71,7 @@ def test_struct_out_and_list_of_struct() -> None:
 
 
 def test_output_columns_from_definitions(cfg) -> None:
-    struct_def = build_text_stats_udf(cfg)
+    struct_def = text_stats
     assert output_kind(struct_def) == "named_struct"
     assert output_columns(struct_def, "ignored") == [
         "word_count",
@@ -92,33 +94,13 @@ def test_every_function_declares_nullable_inputs(cfg) -> None:
         registered parameter 'value'
 
     The failure only appears at bind time against a real cluster, so this
-    catches it here instead. Builders are discovered by import, so a new
-    Function is covered the moment it exists.
+    checks both decorated definitions and configurable builders here.
     """
-    import importlib
-    import inspect
-    import pkgutil
-
-    import fe_examples.examples as examples_pkg
-
-    builders: list[tuple[str, object]] = []
-    for info in pkgutil.walk_packages(
-        examples_pkg.__path__, prefix=examples_pkg.__name__ + "."
-    ):
-        module = importlib.import_module(info.name)
-        for name, obj in vars(module).items():
-            if (
-                name.startswith("build_")
-                and name.endswith("_udf")
-                and inspect.isfunction(obj)
-                and obj.__module__ == info.name
-            ):
-                builders.append((f"{info.name}.{name}", obj))
-
-    assert builders, "no Function builders discovered"
+    sources = function_sources()
+    assert sources, "no Functions discovered"
     offenders = []
-    for label, build in builders:
-        udf_def = build(cfg)
+    for label, source in sources.items():
+        udf_def = source if isinstance(source, FunctionDefinition) else source(cfg)
         for param in udf_def.registration_request.signature.inputs:
             if not param.nullable:
                 offenders.append(f"{label}: {param.name!r}")

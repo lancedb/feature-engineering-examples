@@ -1,15 +1,12 @@
 """Step: run a Function that fails on some rows, then inspect the failed job.
 
 Seeds a small ``(id, value)`` table and refreshes a ``score`` column with
-:func:`~fe_examples.examples.debugging.faulty.faulty_score`, which raises on
-every value divisible by ``fail_every``. The SDK has no skip-on-error
-policy, so with ``fail_every > 0`` the **expected
-outcome is a failed refresh job** — and the step then shows what a user can
-inspect: the job id, ``job.failure()``, the ``job.events()`` tail, an
-``open_job`` round trip, and the NULL count left in ``score``.
-
-A failing job can take a while: the server retries the refresh (3 attempts)
-before it reports failure. Pass ``--fail-every 0`` for the success path.
+:class:`~fe_examples.examples.debugging.faulty.faulty_score`, which raises on
+every value divisible by ``fail_every``. The default interval fails five of
+40 rows, above the server's 5% limit. Successful rows can still get scores.
+The step reports the job id, ``job.failure()``, the ``job.events()`` tail, an
+``open_job`` round trip and the NULL count left in ``score``. Pass
+``--fail-every 0`` for the success path.
 
 The binding is done by hand here (``ensure_function`` → ``add_columns`` →
 ``refresh_column_async`` → ``wait_for_job``) instead of through
@@ -28,7 +25,7 @@ from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
 from fe_examples.core.functions import ensure_function
 from fe_examples.core.tables import write_table
-from fe_examples.examples.debugging.faulty import build_faulty_udf
+from fe_examples.examples.debugging.faulty import faulty_score
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +52,7 @@ def inspect_failure(conn, table, job, *, table_name: str) -> None:
     """Log everything a user can read off a failed refresh job."""
     jid = jobs.job_id(job)
     logger.warning(
-        "refresh job %s FAILED — this is the expected outcome of demo-errors: a "
-        "raising row fails the whole job (no skip-on-error policy in the SDK). "
-        "What you can inspect:",
+        "refresh job %s failed. Check the failure details and unfilled scores below.",
         jid,
     )
     logger.info("job.id():      %s", jid)
@@ -88,7 +83,7 @@ def inspect_failure(conn, table, job, *, table_name: str) -> None:
     try:
         nulls = int(table.count_rows(f"`{OUTPUT_COLUMN}` IS NULL"))
         logger.info(
-            "%s.%s IS NULL: %d of %d rows (nothing is published from a failed job)",
+            "%s.%s IS NULL: %d of %d rows",
             table_name,
             OUTPUT_COLUMN,
             nulls,
@@ -114,14 +109,14 @@ def run(cfg: Config, *, rows: int = 40, fail_every: int = 7) -> None:
         rows,
         target,
         fail_every,
-        f"rows {failing} will raise (expect a FAILED job)"
+        f"rows {failing} will raise"
         if failing
         else "no row raises (expect a finished job)",
     )
 
     fn = ensure_function(
         conn,
-        build_faulty_udf(cfg, fail_every=fail_every),
+        faulty_score,
         timeout=cfg.register_timeout,
         namespace_path=cfg.namespace_path,
     )
@@ -133,7 +128,9 @@ def run(cfg: Config, *, rows: int = 40, fail_every: int = 7) -> None:
         logger.info(
             "binding %s@%s -> %s.%s", fn.name, fn.version, target, OUTPUT_COLUMN
         )
-        table.add_columns({OUTPUT_COLUMN: fn(value=col("value"))})
+        table.add_columns(
+            {OUTPUT_COLUMN: fn(value=col("value"), fail_every=fail_every)}
+        )
     table.checkout_latest()
     job = table.refresh_column_async(OUTPUT_COLUMN)
     logger.info("refresh job %s for %s.%s", jobs.job_id(job), target, OUTPUT_COLUMN)
@@ -150,9 +147,8 @@ def run(cfg: Config, *, rows: int = 40, fail_every: int = 7) -> None:
             raise
         return
     if failing:
-        logger.warning(
-            "the job finished although rows %s should have raised — check whether "
-            "the server now skips failing rows",
+        logger.info(
+            "the job finished. Check the skipped rows for values %s",
             failing,
         )
     logger.info("RefreshColumnResult: %s", result)

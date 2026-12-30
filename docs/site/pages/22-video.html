@@ -17,7 +17,7 @@
       <div class="step">
         <div class="head"><span class="num">2</span><span class="lab">chunk-videos</span></div>
         <h4 class="hot">Cut into clips</h4>
-        <p>Registers <code>video_clips</code>, a PyAV Function that reads the blob through a <code>BlobReader</code> and returns a list with one struct per clip. The view's FROM clause turns that list into rows.</p>
+        <p>Registers <code>video_clips</code>, a PyAV Function that reads the blob through a <code>BlobReader</code> and returns a list with one struct per clip. The view uses <code>UNNEST</code> in <code>FROM</code> to turn that list into rows.</p>
       </div>
       <div class="step">
         <div class="head"><span class="num">3</span><span class="lab">frame-embed</span></div>
@@ -29,17 +29,17 @@
     <div class="section" style="margin-top:20px">
       <p class="eyebrow rule">What the steps send · one row in, many out</p>
       <div class="cols" style="grid-template-columns: 1.28fr 1fr; gap:20px; align-items:start">
-<pre class="codepanel" style="font-size:8.1px"><span class="label">chunk-videos, then frame-embed</span>CREATE MATERIALIZED VIEW fe_examples_video_clips AS
+<pre class="codepanel" style="font-size:8.1px"><span class="label">chunk-videos, then frame-embed · version 1 shown</span>CREATE MATERIALIZED VIEW fe_examples_video_clips AS
 SELECT video_id, clip.chunk_id, clip.start_sec, clip.end_sec,
        clip.clip_bytes, clip.frame
 FROM fe_examples_videos,
-     <span class="f">fe_examples.video_clips</span>(video) AS clip
+     UNNEST(<span class="f">fe_examples.video_clips@1</span>(video)) AS expanded(clip);
 
 CREATE MATERIALIZED VIEW fe_examples_video_frames AS
 SELECT video_id, chunk_id, start_sec, end_sec, frame,
-       <span class="f">fe_examples.clip_image_embedding</span>(frame)
+       <span class="f">fe_examples.clip_image_embedding@1</span>(frame)
          AS frame_embedding
-FROM fe_examples_video_clips</pre>
+FROM fe_examples_video_clips;</pre>
         <div>
           <div class="fan">
             <div class="tbl"><div class="name">videos</div><div class="count">1</div><div class="what">video file</div><div class="rows"><i></i></div></div>
@@ -49,10 +49,17 @@ FROM fe_examples_video_clips</pre>
             <div class="tbl"><div class="name">video_frames</div><div class="count">20</div><div class="what">frame vectors</div><div class="rows"><i class="v"></i><i class="v"></i><i class="v"></i><i class="v"></i><i class="v"></i></div></div>
           </div>
           <ol class="callouts small" style="margin-top:12px">
-            <li><span class="n">1</span><p><b>Options.</b> <code>--clip-seconds</code> (0 means 5) and <code>--max-clips</code> (0 means 20) are baked into the source, so each pair is its own Function version. <code>--no-materialized</code> makes a plain view.</p></li>
+            <li><span class="n">1</span><p><b>Options.</b> <code>--clip-seconds</code> (0 means 5) and <code>--max-clips</code> (0 means 20) are fixed on the Function version with <code>init=</code>. <code>--no-materialized</code> makes a plain view.</p></li>
             <li><span class="n">2</span><p><b>Why a BlobReader.</b> A Function input row holds about 133 MB, so a 1080p file sent whole failed before the Function ran. Through a reader the chunker pulls only the ranges it decodes, and each clip is re-encoded no wider than 640 pixels.</p></li>
           </ol>
         </div>
       </div>
+    </div>
+
+    <div class="section" style="margin-top:20px">
+      <p class="eyebrow rule">Why the version number matters</p>
+      <p style="margin-top:8px">We registered two versions that took one-second clips from the same synthetic video. Version 1 capped the output at one clip and version 2 at two. Both had the same source and output schema. An unversioned call returned two clips even when the step selected version 1.</p>
+      <p style="margin-top:8px">On Enterprise 1.18.0-beta.0, putting <code>video_clips@1(video)</code> directly in <code>FROM</code> raised <code>invalid view name</code>. Inside <code>UNNEST</code> the pins returned the expected one and two rows. A pinned call works directly in <code>SELECT</code>. The frame view returned two 512-dimensional vectors.</p>
+      <p style="margin-top:8px">The steps leave existing views in place. To compare new settings with an earlier run, choose a different <code>table_prefix</code> and ingest the video there first.</p>
     </div>
   </div>

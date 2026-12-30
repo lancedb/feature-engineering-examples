@@ -1,9 +1,9 @@
 # LanceDB Functions, by example
 
-The sources of the docs site for this repo. Part one explains LanceDB
-Functions from the Enterprise 1.16.1 docs. Parts two and three walk through the
-Streamlit app a page per screen, and part four is reference: the command line,
-configuration, troubleshooting, every step's options and a glossary.
+The guide covers native Python Functions and the Streamlit app. The
+[constructor example](pages/06-bindings.html) runs locally with the SDK and
+PyArrow. The Sources page distinguishes the Enterprise 1.18.0-beta.0 checks
+from the older app captures and the 1.16.1 reference pages.
 
 ```bash
 make -C docs/site          # build into build/site/ and check it

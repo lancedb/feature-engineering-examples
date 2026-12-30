@@ -45,13 +45,14 @@ REPO_SCRIPT = r"""
 import json, pathlib, re, subprocess, sys, tomllib
 from importlib.metadata import version
 sys.path.insert(0, ".")
+from lancedb import FunctionDefinition
+from fe_examples.app.catalog import function_sources
 from fe_examples.examples import all_examples
 from fe_examples.app.model import EXAMPLE_NAV, HIDDEN_EXAMPLES, field_label
 ex = all_examples()
+sources = function_sources().values()
+decorated = sum(isinstance(s, FunctionDefinition) for s in sources)
 scripts = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["scripts"]
-builders = set()
-for p in pathlib.Path("fe_examples").rglob("*.py"):
-    builders |= set(re.findall(r"^def (build_\w+_udf)", p.read_text(), re.M))
 main = pathlib.Path("fe_examples/app/main.py").read_text()
 fixed = len(re.findall(r'st\.Page\(\s*[\w.]+,\s*title="', main))
 shown = [e for e in ex if e.name not in HIDDEN_EXAMPLES]
@@ -66,7 +67,9 @@ print(json.dumps({
         "steps": sum(len(e.steps) for e in ex),
         "app_steps": sum(len(e.steps) for e in shown),
         "scripts": len(scripts),
-        "functions": len(builders),
+        "functions": len(sources),
+        "decorated": decorated,
+        "builders": len(sources) - decorated,
         "app_pages": fixed + len(shown),
     },
     "examples": [{
@@ -318,26 +321,24 @@ class Book:
         v = self.repo["versions"]
         capture = self.data.get("captured", "")
         rows = [
-            ("Docs", "LanceDB Enterprise 1.16.1, 19 pages read 2026-12-14"),
-            ("Docs SDK pairing", "lancedb 0.42.0-beta.38, the version the docs name"),
             (
                 "Repo",
                 f"feature-engineering-examples at {v['commit']} ({v['commit_date']})",
             ),
             (
-                "Client",
+                "Build environment",
                 f"lancedb {v['lancedb']} · pyarrow {v['pyarrow']} · streamlit {v['streamlit']}",
             ),
             (
-                "Cluster",
-                f"db://demos on LanceDB Enterprise 1.17.0-beta.0, the release the server reported on {capture}",
+                "Compatibility test",
+                "Enterprise 1.18.0-beta.0 (d96aef7610a6), Python 3.12. "
+                "Original definitions on lancedb 0.43.0b8 and native definitions on 0.43.0b15.",
             ),
             (
-                "Runs",
-                f"On {capture}, from the command line: fineweb-embed and the Product search, Images, PDFs, Audio and Video steps. "
-                "From the app: fineweb-text-stats, stats and a cleanup dry run. "
-                "Not run: the OpenAI steps and the debugging demos, whose pages use the README's "
-                "run records and a job record from 2026-11-21",
+                "App walkthrough",
+                f"Enterprise 1.17.0-beta.0 on {capture}. The CLI runs covered fineweb-embed, "
+                "Product search, Images, PDFs, Audio and Video. The app ran fineweb-text-stats, "
+                "stats and a cleanup dry run.",
             ),
             (
                 "Screens",
@@ -346,8 +347,10 @@ class Book:
             ),
             (
                 "Recorded runs",
-                "OpenAI figures from the README's run records, 2026-11-10 (lancedb 0.42.0b9, openai 3.46.0)",
+                "OpenAI figures from the README on 2026-11-10 (lancedb 0.42.0b9, openai 3.46.0). "
+                "The debugging screenshot uses a job from 2026-11-21.",
             ),
+            ("Reference docs", "LanceDB Enterprise 1.16.1, read 2026-12-14"),
         ]
         return (
             '<div class="vlist">'

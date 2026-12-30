@@ -9,14 +9,21 @@ refresh job completes either way and the table tells the story.
 
 from __future__ import annotations
 
-from typing import Any
-
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV
 from fe_examples.core.types import input_schema, nullable_input
 
 
+@function(
+    input_schema=input_schema(nullable_input("id", pa.int64())),
+    output_schema=pa.field("ffmpeg_version", pa.string(), nullable=False),
+    conda=["ffmpeg"],
+    conda_channels=["conda-forge"],
+    env=DEFAULT_WORKER_ENV,
+    gpu=False,
+)
 def ffmpeg_version(id: int) -> str:
     """First line of ``ffmpeg -version``, or a description of why it failed.
 
@@ -42,23 +49,3 @@ def ffmpeg_version(id: int) -> str:
         )
     lines = out.stdout.splitlines()
     return lines[0] if lines else "ffmpeg produced no output"
-
-
-def build_ffmpeg_udf(cfg: Any):
-    """Package :func:`ffmpeg_version` with a conda environment (no pip at all).
-
-    The schemas are explicit for the same reason as ``faulty_score``: a bare
-    ``id: int`` hint is a non-nullable parameter and every cluster column is
-    nullable, so NULL rows would be skipped (an earlier server refused the
-    binding outright).
-    """
-    return package_udf(
-        ffmpeg_version,
-        cfg=cfg,
-        name="ffmpeg_version",
-        input_schema=input_schema(nullable_input("id", pa.int64())),
-        output_schema=pa.field("ffmpeg_version", pa.string(), nullable=False),
-        conda=["ffmpeg"],
-        conda_channels=["conda-forge"],
-        gpu=False,  # CPU work: never takes the config's GPU marker
-    )

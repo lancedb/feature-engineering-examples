@@ -25,7 +25,7 @@ def _artifact_source(udf_def) -> str:
 
 
 def test_pdf_chunks_extracts_pages_and_chunks(pdf_bytes) -> None:
-    out = document.pdf_chunks(pdf_bytes)
+    out = document.pdf_chunks()(pdf_bytes)
     assert tuple(out) == document.CHUNK_FIELDS
     assert out["page_count"] == 2 == len(out["pages"])
     assert [p["page_number"] for p in out["pages"]] == [0, 1]
@@ -42,10 +42,8 @@ def test_pdf_chunks_extracts_pages_and_chunks(pdf_bytes) -> None:
     ]
 
 
-def test_pdf_chunks_chunk_id_restarts_per_page(monkeypatch, pdf_bytes) -> None:
-    monkeypatch.setattr(document, "CHUNK_SIZE", 300)
-    monkeypatch.setattr(document, "CHUNK_OVERLAP", 30)
-    out = document.pdf_chunks(pdf_bytes)
+def test_pdf_chunks_chunk_id_restarts_per_page(pdf_bytes) -> None:
+    out = document.pdf_chunks(chunk_size=300, chunk_overlap=30)(pdf_bytes)
     by_page: dict[int, list[int]] = {}
     for c in out["chunks"]:
         by_page.setdefault(c["page_number"], []).append(c["chunk_id"])
@@ -58,16 +56,16 @@ def test_pdf_chunks_chunk_id_restarts_per_page(monkeypatch, pdf_bytes) -> None:
 
 
 def test_pdf_chunks_null_and_garbage_are_neutral() -> None:
-    assert document.pdf_chunks(None) == _EMPTY
-    assert document.pdf_chunks(b"") == _EMPTY
-    assert document.pdf_chunks(b"%PDF-1.4 not really") == _EMPTY
+    assert document.pdf_chunks()(None) == _EMPTY
+    assert document.pdf_chunks()(b"") == _EMPTY
+    assert document.pdf_chunks()(b"%PDF-1.4 not really") == _EMPTY
 
 
 # --- packaging ----------------------------------------------------------------
 
 
-def test_pdf_chunks_udf_signature(cfg) -> None:
-    d = document.build_pdf_chunks_udf(cfg)
+def test_pdf_chunks_udf_signature() -> None:
+    d = document.pdf_chunks
     rr = d.registration_request
     assert rr.name == "pdf_chunks"
     assert rr.runtime.python_version == "3.12"
@@ -93,32 +91,35 @@ def test_pdf_chunks_udf_signature(cfg) -> None:
     )
 
 
-def test_pdf_chunks_overrides_inlined_then_restored(cfg) -> None:
-    d = document.build_pdf_chunks_udf(cfg, chunk_size=512, chunk_overlap=64)
-    src = _artifact_source(d)
-    assert "CHUNK_SIZE = 512" in src and "CHUNK_OVERLAP = 64" in src
-    assert document.CHUNK_SIZE == 2048 and document.CHUNK_OVERLAP == 200
-    # Different constants -> different content-addressed digest.
-    plain = document.build_pdf_chunks_udf(cfg).registration_request.artifact.digest
-    assert d.registration_request.artifact.digest != plain
+def test_pdf_chunks_settings_belong_to_the_binding() -> None:
+    d = document.pdf_chunks
+    sig = d.registration_request.signature
+    assert not sig.fixed_initialization
+    assert [i.name for i in sig.initialization] == ["chunk_size", "chunk_overlap"]
+    assert document.pdf_chunks_initialization() == {
+        "chunk_size": 2048,
+        "chunk_overlap": 200,
+    }
+    settings = document.pdf_chunks_initialization(chunk_size=512, chunk_overlap=64)
+    assert (d(**settings).chunk_size, d(**settings).chunk_overlap) == (512, 64)
 
 
 @pytest.mark.parametrize(
     ("size", "overlap"), [(150, 0), (300, 300), (0, 2048), (100, 200)]
 )
-def test_pdf_chunks_refuses_an_overlap_not_under_the_size(cfg, size, overlap) -> None:
+def test_pdf_chunks_refuses_an_overlap_not_under_the_size(size, overlap) -> None:
     with pytest.raises(ValueError, match="lower --chunk-overlap"):
-        document.build_pdf_chunks_udf(cfg, chunk_size=size, chunk_overlap=overlap)
+        document.pdf_chunks_initialization(chunk_size=size, chunk_overlap=overlap)
 
 
-def test_pdf_chunks_artifact_runs_standalone(cfg, pdf_bytes) -> None:
-    d = document.build_pdf_chunks_udf(cfg, chunk_size=300, chunk_overlap=30)
+def test_pdf_chunks_artifact_runs_standalone(pdf_bytes) -> None:
+    d = document.pdf_chunks
     rr = d.registration_request
     src = _artifact_source(d)
     assert "fe_examples" not in src
     ns: dict = {}
     exec(src, ns)
-    fn = ns[rr.artifact.entrypoint]
+    fn = ns[rr.artifact.entrypoint](chunk_size=300, chunk_overlap=30)
     out = fn(pdf_bytes)
     assert out["page_count"] == 2
     assert len(out["chunks"]) > 2
@@ -134,7 +135,7 @@ def test_synthetic_pdf_rows_parse() -> None:
     assert [r["doc_id"] for r in rows] == list(SAMPLE_DOCS)
     assert len(rows) == 3
     for r in rows:
-        out = document.pdf_chunks(r["pdf_bytes"])
+        out = document.pdf_chunks()(r["pdf_bytes"])
         assert out["page_count"] == len(SAMPLE_DOCS[r["doc_id"]]) >= 2
         assert all(p["text"].strip() for p in out["pages"])
     batches = rows_to_batches(rows, 1)

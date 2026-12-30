@@ -17,7 +17,7 @@ from fe_examples.core.refresh import (
 )
 from fe_examples.examples._shared.minilm import build_minilm_udf
 from fe_examples.examples.fineweb.sql_features import SQL_FEATURES
-from fe_examples.examples.fineweb.text_stats import STATS_FIELDS, build_text_stats_udf
+from fe_examples.examples.fineweb.text_stats import STATS_FIELDS, text_stats
 from tests._fakes import (
     CONFLICT_MESSAGE,
     FakeConn,
@@ -123,7 +123,7 @@ def test_struct_expands_into_siblings_and_computed_first(cfg) -> None:
         conn=conn,
         cfg=cfg,
         table_name=table.name,
-        udf_def=build_text_stats_udf(cfg),
+        udf_def=text_stats,
         inputs={"text": "text"},
         output={f: f for f in STATS_FIELDS},
         computed_first=SQL_FEATURES,
@@ -145,7 +145,7 @@ def test_struct_can_land_in_one_column(cfg) -> None:
         conn=conn,
         cfg=cfg,
         table_name=table.name,
-        udf_def=build_text_stats_udf(cfg),
+        udf_def=text_stats,
         inputs={"text": "text"},
         output="stats",
         register_timeout=T,
@@ -197,7 +197,7 @@ def test_second_binding_lands_on_the_same_table(cfg) -> None:
         conn=conn,
         cfg=cfg,
         table_name=table.name,
-        udf_def=build_text_stats_udf(cfg),
+        udf_def=text_stats,
         inputs={"text": "text"},
         output={f: f for f in STATS_FIELDS},
         register_timeout=T,
@@ -226,7 +226,7 @@ def test_second_binding_clones_the_table_when_refused(cfg) -> None:
         conn=conn,
         cfg=cfg,
         table_name=table.name,
-        udf_def=build_text_stats_udf(cfg),
+        udf_def=text_stats,
         inputs={"text": "text"},
         output={f: f for f in STATS_FIELDS},
         register_timeout=T,
@@ -262,7 +262,7 @@ def test_second_binding_can_fail_instead(cfg) -> None:
             conn=conn,
             cfg=cfg,
             table_name=table.name,
-            udf_def=build_text_stats_udf(cfg),
+            udf_def=text_stats,
             inputs={"text": "text"},
             output="stats",
             register_timeout=T,
@@ -282,7 +282,7 @@ def test_partial_existing_columns_is_an_error(cfg) -> None:
             conn=conn,
             cfg=cfg,
             table_name=table.name,
-            udf_def=build_text_stats_udf(cfg),
+            udf_def=text_stats,
             inputs={"text": "text"},
             output={f: f for f in STATS_FIELDS},
             register_timeout=T,
@@ -336,7 +336,7 @@ def test_all_null_sibling_is_refreshed_directly(cfg) -> None:
         conn=conn,
         cfg=cfg,
         table_name=table.name,
-        udf_def=build_text_stats_udf(cfg),
+        udf_def=text_stats,
         inputs={"text": "text"},
         output={f: f for f in STATS_FIELDS},
         register_timeout=T,
@@ -352,7 +352,7 @@ def test_is_binding_conflict() -> None:
     assert not is_binding_conflict(ValueError("something else"))
 
 
-def test_bind_passes_initialization_values_beside_the_columns(cfg) -> None:
+def test_bind_passes_initialization_values_beside_the_columns() -> None:
     """Initialization fields are constants of the binding, not column refs."""
     from fe_examples.core.refresh import _bind
 
@@ -378,7 +378,7 @@ def test_bind_passes_initialization_values_beside_the_columns(cfg) -> None:
     assert hasattr(seen["image"], "_column_path") or seen["image"] is not None
 
 
-def test_bind_rejects_a_name_that_is_both_column_and_constant(cfg) -> None:
+def test_bind_rejects_a_name_that_is_both_column_and_constant() -> None:
     from fe_examples.core.refresh import _bind
 
     with pytest.raises(ValueError, match="both bound to columns"):
@@ -391,22 +391,22 @@ def test_real_function_version_binding_splits_columns_from_constants(cfg) -> Non
     """The real lancedb binding path, not a fake: columns vs initialization."""
     from lancedb import col
 
-    from fe_examples.examples._shared.clip import build_clip_udf
+    from fe_examples.examples._shared.minilm import build_minilm_udf
     from tests._fakes import function_version_from
 
-    fv = function_version_from(build_clip_udf(cfg))
-    app = fv(image=col("frame"), model_name="ViT-L-14")
+    fv = function_version_from(build_minilm_udf(cfg))
+    app = fv(text=col("body"), model_id="org/model")
     assert [i.model_dump() for i in app.inputs] == [
-        {"parameter": "image", "kind": "column", "value": {"path": "frame"}}
+        {"parameter": "text", "kind": "column", "value": {"path": "body"}}
     ]
-    assert app.initialization == {"model_name": "ViT-L-14"}
+    assert app.initialization == {"model_id": "org/model"}
 
     with pytest.raises(TypeError, match="unknown arguments"):
-        fv(image=col("frame"), bogus="x")
+        fv(text=col("body"), bogus="x")
     with pytest.raises(TypeError, match="missing inputs"):
-        fv(model_name="x")
+        fv(model_id="x")
     with pytest.raises(TypeError, match="takes a constant, not a column"):
-        fv(image=col("frame"), model_name=col("other"))
+        fv(text=col("body"), model_id=col("other"))
 
 
 # --- stale bindings -----------------------------------------------------------
@@ -542,7 +542,7 @@ def test_clone_fallback_reuses_an_existing_clone(cfg) -> None:
         conn=conn,
         cfg=cfg,
         table_name=table.name,
-        udf_def=build_text_stats_udf(cfg),
+        udf_def=text_stats,
         inputs={"text": "text"},
         output={f: f for f in STATS_FIELDS},
         register_timeout=T,

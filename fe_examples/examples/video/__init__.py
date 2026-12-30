@@ -30,8 +30,8 @@ _HELP = COMMON_HELP | {
     "max_clips": "Cap on clips per video (0 = the default, 20).",
     "materialized": "Create a MATERIALIZED VIEW; falls back to a plain VIEW if refused.",
     "model_name": (
-        "OpenCLIP architecture (empty = ViT-B-32). Another one is baked into its "
-        "own Function version: a SQL call passes no initialization values."
+        "OpenCLIP architecture (empty = ViT-B-32). The Function version fixes "
+        "the architecture, pretrained tag and vector width."
     ),
     "pretrained": "OpenCLIP pretrained tag (empty = laion2b_s34b_b79k).",
     "dim": "The model's embedding width (0 = 512, ViT-B-32's). Set it with a model of another width: the Function refuses a mismatch.",
@@ -59,8 +59,8 @@ CHUNK = Step(
     title="Chunk videos into clips (1 → N)",
     description=(
         "Register the `video_clips` Function (PyAV) and expand `videos` through "
-        "it with `FROM videos, video_clips(video) AS clip`, which emits one row "
-        "per clip. The Function takes a `BlobReader` and "
+        "it with `UNNEST` in the view's `FROM` clause. Each clip gets one row. "
+        "The Function takes a `BlobReader` and "
         "downscales each clip, so neither side of the row exceeds its budget."
     ),
     run=chunk.run,

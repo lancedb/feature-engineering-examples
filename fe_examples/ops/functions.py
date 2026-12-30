@@ -147,6 +147,15 @@ def format_function_detail(fv: Any) -> str:
             lines.append(
                 f"    {_get(field, 'name', default='?')}: {_describe_type(field)}"
             )
+    fixed = _get(fv, "signature", "fixed_initialization", default=()) or ()
+    if fixed:
+        lines.append("fixed init:")
+        for item in fixed:
+            field = _get(item, "field")
+            lines.append(
+                f"    {_get(field, 'name', default='?')}: {_describe_type(field)} "
+                f"= {_get(item, 'value')!r}"
+            )
     bindings = _get(fv, "secret_bindings", default=()) or ()
     if bindings:
         lines.append("secrets:")

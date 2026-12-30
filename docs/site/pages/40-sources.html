@@ -1,7 +1,7 @@
   <div class="content">
     <p class="eyebrow rule">Reference</p>
     <h1 class="h-page">Sources and versions</h1>
-    <p class="lede" style="max-width:690px">What this guide was checked against. Functions are moving quickly: where the docs and the cluster disagreed, the guide says which it follows, and the versions below say what may have changed since.</p>
+    <p class="lede" style="max-width:690px">The examples use native <code>lancedb.function</code> and fixed constructor arguments. The compatibility checks below used a newer Enterprise build than the app screenshots and the reference pages.</p>
 
     <div class="section" style="margin-top:20px">
       <p class="eyebrow rule">Versions</p>
@@ -9,7 +9,13 @@
     </div>
 
     <div class="section" style="margin-top:20px">
-      <p class="eyebrow rule">Docs pages</p>
+      <p class="eyebrow rule">Enterprise checks · December 30, 2026</p>
+      <p style="margin-top:8px">All 17 Functions kept the same input and output schemas and runtime digests. Sixteen registered and ran with synthetic data on both SDK versions. All five model Functions loaded. The FFmpeg probe failed during the conda build on both runs. See {{p:p23}}.</p>
+      <p style="margin-top:8px">Two versions of the MiniLM class returned 384 and 512 values, including all-zero vectors for NULL input. The wider version used <code>sentence-transformers/distiluse-base-multilingual-cased-v2</code>. One PDF version produced six chunks at 120 characters with 15 characters of overlap and ten at 80 with 25 characters of overlap. See {{p:p22}} for the versioned SQL check.</p>
+    </div>
+
+    <div class="section" style="margin-top:20px">
+      <p class="eyebrow rule">Enterprise 1.16.1 reference pages</p>
       <div style="margin-top:10px">{{docs_sources}}</div>
     </div>
 
