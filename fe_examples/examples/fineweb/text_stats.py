@@ -10,10 +10,11 @@ import logging
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
 from fe_examples.core.common import connect, format_sample
 from fe_examples.core.config import Config
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV
 from fe_examples.core.refresh import add_function_column
 from fe_examples.core.types import input_schema, nullable_input, struct_out
 from fe_examples.examples.fineweb.sample import TABLE, TEXT_COLUMN
@@ -49,10 +50,8 @@ def text_stats(text: str) -> dict:
 
 
 def build_text_stats_udf(cfg: Any):
-    return package_udf(
-        text_stats,
-        cfg=cfg,
-        name="text_stats",
+    return function(
+        name=cfg.function("text_stats"),
         input_schema=input_schema(nullable_input("text", pa.string())),
         output_schema=struct_out(
             word_count=pa.int64(),
@@ -60,8 +59,9 @@ def build_text_stats_udf(cfg: Any):
             avg_word_len=pa.float64(),
             type_token_ratio=pa.float64(),
         ),
+        env=DEFAULT_WORKER_ENV,
         gpu=False,  # CPU work: never takes the config's GPU marker
-    )
+    )(text_stats)
 
 
 def run(cfg: Config) -> None:

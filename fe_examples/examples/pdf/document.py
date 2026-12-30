@@ -18,8 +18,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV
 from fe_examples.core.package_specs import pdf_pip
 from fe_examples.core.types import (
     input_schema,
@@ -36,55 +37,57 @@ CHUNK_OVERLAP = 200
 CHUNK_FIELDS = ("page_count", "pages", "chunks")
 
 
-def pdf_chunks(pdf_bytes: bytes) -> dict:
-    """Per-page text and overlapping text chunks of a PDF.
+class pdf_chunks:
+    """Extract pages and overlapping chunks. NULL or invalid PDFs yield empty lists."""
 
-    NULL or unparseable input yields ``page_count 0`` and empty lists (never
-    raise: a raising row fails the whole refresh job).
-    """
-    from io import BytesIO
+    def __init__(
+        self, chunk_size: int = CHUNK_SIZE, chunk_overlap: int = CHUNK_OVERLAP
+    ):
+        self.chunk_size = chunk_size
+        self.chunk_overlap = chunk_overlap
 
-    empty = {"page_count": 0, "pages": [], "chunks": []}
-    if pdf_bytes is None:
-        return empty
-    try:
-        from pypdf import PdfReader
+    def __call__(self, pdf_bytes: bytes) -> dict:
+        from io import BytesIO
 
-        reader = PdfReader(BytesIO(bytes(pdf_bytes)))
-        pages = []
-        for number, page in enumerate(reader.pages):
-            try:
-                text = page.extract_text() or ""
-            except Exception:  # noqa: BLE001 - a broken page is data, not a job failure
-                text = ""
-            pages.append({"page_number": int(number), "text": str(text)})
-    except Exception:  # noqa: BLE001 - an unparseable PDF is data, not a job failure
-        return empty
+        empty = {"page_count": 0, "pages": [], "chunks": []}
+        if pdf_bytes is None:
+            return empty
+        try:
+            from pypdf import PdfReader
 
-    from langchain_text_splitters import RecursiveCharacterTextSplitter
+            reader = PdfReader(BytesIO(bytes(pdf_bytes)))
+            pages = []
+            for number, page in enumerate(reader.pages):
+                try:
+                    text = page.extract_text() or ""
+                except Exception:  # noqa: BLE001 - a broken page is data, not a job failure
+                    text = ""
+                pages.append({"page_number": int(number), "text": str(text)})
+        except Exception:  # noqa: BLE001 - an unparseable PDF is data, not a job failure
+            return empty
 
-    splitter = RecursiveCharacterTextSplitter(
-        chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP
-    )
-    chunks = []
-    for page in pages:
-        for chunk_id, piece in enumerate(splitter.split_text(page["text"])):
-            chunks.append(
-                {
-                    "page_number": page["page_number"],
-                    "chunk_id": int(chunk_id),
-                    "chunk": str(piece),
-                }
-            )
-    return {"page_count": len(pages), "pages": pages, "chunks": chunks}
+        from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=self.chunk_size, chunk_overlap=self.chunk_overlap
+        )
+        chunks = []
+        for page in pages:
+            for chunk_id, piece in enumerate(splitter.split_text(page["text"])):
+                chunks.append(
+                    {
+                        "page_number": page["page_number"],
+                        "chunk_id": int(chunk_id),
+                        "chunk": str(piece),
+                    }
+                )
+        return {"page_count": len(pages), "pages": pages, "chunks": chunks}
 
 
-def build_pdf_chunks_udf(cfg: Any, *, chunk_size: int = 0, chunk_overlap: int = 0):
-    """Package :func:`pdf_chunks` (binary in, named struct with two list<struct> out).
-
-    The overlap must be under the chunk size: the splitter refuses otherwise, on
-    every row, which would fail the whole job after the column is bound.
-    """
+def pdf_chunks_initialization(
+    *, chunk_size: int = 0, chunk_overlap: int = 0
+) -> dict[str, int]:
+    """Validate the effective window before binding. CLI zero selects the default."""
     size = int(chunk_size) or CHUNK_SIZE
     overlap = int(chunk_overlap) or CHUNK_OVERLAP
     if overlap >= size:
@@ -93,15 +96,13 @@ def build_pdf_chunks_udf(cfg: Any, *, chunk_size: int = 0, chunk_overlap: int = 
             f"(0 means the default, {CHUNK_SIZE} and {CHUNK_OVERLAP}): lower "
             "--chunk-overlap"
         )
-    overrides: dict[str, object] = {}
-    if chunk_size:
-        overrides["CHUNK_SIZE"] = int(chunk_size)
-    if chunk_overlap:
-        overrides["CHUNK_OVERLAP"] = int(chunk_overlap)
-    return package_udf(
-        pdf_chunks,
-        cfg=cfg,
-        name="pdf_chunks",
+    return {"chunk_size": size, "chunk_overlap": overlap}
+
+
+def build_pdf_chunks_udf(cfg: Any):
+    """Register one definition for every choice of chunk size and overlap."""
+    return function(
+        name=cfg.function("pdf_chunks"),
         input_schema=input_schema(nullable_input("pdf_bytes", pa.binary())),
         output_schema=struct_out(
             page_count=pa.int32(),
@@ -114,6 +115,6 @@ def build_pdf_chunks_udf(cfg: Any, *, chunk_size: int = 0, chunk_overlap: int = 
             ),
         ),
         pip=pdf_pip(),
+        env=DEFAULT_WORKER_ENV,
         gpu=False,  # CPU work: never takes the config's GPU marker
-        globals_override=overrides,
-    )
+    )(pdf_chunks)

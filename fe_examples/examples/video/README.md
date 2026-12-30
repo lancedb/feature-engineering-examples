@@ -8,33 +8,32 @@ The example has three stages:
 3. **Frame features** — Functions over each clip's frame image, such as a CLIP
    embedding.
 
-Early releases of LanceDB Functions had no table function: a registered
-Function returned exactly one value (or one struct) per input row, so stage 2
-had no equivalent and stage 3 had no clips table to bind to. The example
-shipped with zero steps.
+## How the views select a version
 
-## What changed
+The chunker returns a list of structs. The first view expands each list into
+one row per clip. For example, if the requested settings match version 1,
+the query uses that version even after another registration changes the
+clip length.
 
-lancedb 0.41 lets a registered Function sit in a **view's `FROM` position**,
-where it yields **one row per element it returns**:
-
-```
-SELECT columns
-FROM [ns.]table [, function(args) AS alias | , UNNEST(column) AS alias]
-[WHERE predicate] [GROUP BY expr, ...] [LIMIT n]
+```sql
+SELECT video_id, clip.chunk_id, clip.frame
+FROM videos, UNNEST(fe_examples.video_clips@1(video)) AS expanded(clip)
 ```
 
-That is the chunker primitive, and it needs no new decorator: the chunker is an
-ordinary `@function` with a `list<struct>` output, registered the same way as every
-other Function here. Two things follow.
+On Enterprise 1.18.0-beta.0, the direct call in `FROM` failed with
+`invalid view name 'video_clips@1'`. Removing `@1` let the view build, but
+SQL selected the latest version. Keep the pin inside `UNNEST`. The example
+uses the actual version number returned by the catalog.
 
-- **The result is a table you can query and search** — it appears in
-  `table_names`. It takes no Function columns of its own, though: server 1.17
-  refuses them on a materialized view ("include the Function call in the view's
-  SELECT query instead"). So the frame stages are views over it with the
-  Function call in their SELECT.
-- `UNNEST(col)` is the second route to a fan-out, when the list column already
-  exists on the table rather than being produced by a Function.
+We checked this on December 30 with a synthetic video and two versions of
+the same class. Both used one-second clips. With both versions registered,
+`@1` returned one clip and `@2` returned two, as their respective caps
+required. The unversioned call returned two. The second view produced one
+512-dimensional CLIP vector for each of the two frames.
+
+The materialized view appears in the table list and supports search.
+Enterprise refuses additional Function columns on a materialized view.
+A second view calls the registered CLIP version in its `SELECT`.
 
 `fe_examples/core/views.py` wraps this: `expanded_view_sql()` builds the DDL
 (pure, so the grammar is pinned by unit tests) and `create_expanded_view()`
@@ -48,7 +47,7 @@ materialized form.
 |---|---|---|
 | `ingest-videos` | `videos`: `video_id`, `video` | One row per file under `--video-dir`, one fragment each. `video` is a **Blob V2** column — see "Budgets" below. |
 | `chunk-videos` | `video_clips`: one row **per clip** | Registers `video_clips` (PyAV) returning `list<struct{chunk_id, start_sec, end_sec, clip_bytes, frame}>`, then expands `videos` through it in `FROM` position. |
-| `frame-embed` | `video_frames`: one row per clip, with `frame_embedding` | A second materialized view over `video_clips` whose SELECT calls the *same* OpenCLIP Function the images example binds as a column: `clip_image_embedding(frame) AS frame_embedding`. |
+| `frame-embed` | `video_frames`: one row per clip, with `frame_embedding` | A second materialized view over `video_clips` whose SELECT calls the *same* OpenCLIP Function the images example binds as a column: `clip_image_embedding@1(frame) AS frame_embedding`. |
 
 Run them in order:
 
@@ -100,9 +99,9 @@ the file — and never holds more than a buffer of it.
 `CLIP_WIDTH` (640) and `CLIP_BITRATE` (800 kbit/s), and its start frame is a
 PNG at the same width: 20 clips come to ~14 MB.
 
-`MAX_CLIPS` and `CLIP_SECONDS` are the knobs (`--max-clips`, `--clip-seconds`);
-both are baked into the Function as literals, so each combination is its own
-content-addressed version.
+The builder fixes `--max-clips` and `--clip-seconds` with `function(init=...)`.
+Each pair has its own Function version, so the view passes only the video
+column to the pinned Function.
 
 ## Cluster runs, and what is left
 
@@ -133,9 +132,9 @@ out, every `frame_embedding` filled and unit length, on a GPU worker. The server
 runs the statement as one SQL job that creates the view and then does a full
 `REFRESH MATERIALIZED VIEW`. An earlier attempt failed to start because no GPU
 node was free within 300 s (`unable_to_start`). It left no view behind, so
-running the step again was enough. A SQL call passes no initialization values,
-so `--model-name`/`--pretrained` are baked into a Function version of their own,
-as `--clip-seconds` is for the chunker.
+running the step again was enough. The CLIP builder fixes `--model-name`,
+`--pretrained` and `--dim` on the version for both the image column and the
+frame view.
 
 `frame-caption` (BLIP) and `frame-openpose` (`controlnet-aux`) are deliberately
 left out — they are the same pattern as `frame-embed` and prove nothing new.

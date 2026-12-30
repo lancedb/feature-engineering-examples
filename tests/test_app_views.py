@@ -398,7 +398,7 @@ def test_functions_source_differs_or_is_missing(env):
         **_select("functions.grid.0.(all)", 0),
     )
     assert "differs from this version" in _text(at)
-    assert "registered from other code" in _text(at)
+    assert "This version used different source" in _text(at)
     at = _run(
         "fe_examples.app.views.functions:render",
         **_select("functions.grid.0.(all)", 1),

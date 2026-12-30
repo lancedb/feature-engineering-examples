@@ -5,11 +5,8 @@ request, and bills input tokens only. Every question becomes columns (see
 :func:`fe_examples.core.types.decision_struct`), so a threshold can be chosen
 at query time (``WHERE p_outdoor > 0.8``) instead of being baked into a label.
 
-The question set is the Function's output schema, so it is a module string
-(``QUESTIONS_JSON``) inlined at packaging: :func:`build_product_signals_udf`
-and :func:`build_fineweb_signals_udf` package the same class with different
-question sets, as two Functions. The client builds the Arrow schema from the
-same string.
+Each builder fixes its question set on the same class and derives the
+registered Arrow schema from that JSON.
 
 One request per row; the rows of a batch run on ``max_concurrency`` threads.
 Error handling follows AUTHORING §3c: a refused question is NaN (0.0 would
@@ -21,8 +18,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV
 from fe_examples.core.package_specs import openai_pip
 from fe_examples.core.types import decision_struct, input_schema, nullable_input
 
@@ -64,19 +62,23 @@ FINEWEB_QUESTIONS_JSON = """[
    "instructions": "The page is mainly advertising or promotion."}
 ]"""
 
-QUESTIONS_JSON = PRODUCT_QUESTIONS_JSON  # rebound per Function by globals_override
-
 
 class openai_decisions:
-    """Answers ``QUESTIONS_JSON`` about each row, one Decisions request per row."""
+    """Answer this version's questions in one Decisions request per row."""
 
-    def __init__(self, model: str = "", max_concurrency: int = 0, max_retries: int = 0):
+    def __init__(
+        self,
+        questions_json: str,
+        model: str = "",
+        max_concurrency: int = 0,
+        max_retries: int = 0,
+    ):
         import json
 
         self.model = model or MODEL
         self.max_concurrency = int(max_concurrency) or MAX_CONCURRENCY
         self.max_retries = int(max_retries) or MAX_RETRIES
-        self._questions = json.loads(QUESTIONS_JSON)
+        self._questions = json.loads(questions_json)
         self._client = None
         self._rejected_streak = 0
 
@@ -228,16 +230,15 @@ class openai_decisions:
 
 
 def _build(cfg: Any, *, name: str, questions_json: str):
-    return package_udf(
-        openai_decisions,
-        cfg=cfg,
-        name=name,
+    return function(
+        name=cfg.function(name),
+        init={"questions_json": questions_json},
         input_schema=input_schema(nullable_input("text", pa.string())),
         output_schema=decision_struct(questions_json),
         pip=openai_pip(),
+        env=DEFAULT_WORKER_ENV,
         gpu=False,
-        globals_override={"QUESTIONS_JSON": questions_json},
-    )
+    )(openai_decisions)
 
 
 def build_product_signals_udf(cfg: Any):

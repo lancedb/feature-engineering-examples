@@ -1,7 +1,7 @@
   <div class="content">
     <p class="eyebrow rule">Authoring</p>
     <h1 class="h-page">Writing a Function</h1>
-    <p class="lede" style="max-width:690px">A Function is a Python function or class marked with <code>@function</code>. The SDK turns its type annotations into an Arrow signature and snapshots the source along with the module-level names it uses. The server builds a <b>worker image</b> from the packages the Function declares, and that image belongs to the version.</p>
+    <p class="lede" style="max-width:690px">All {{n:functions}} Functions use <code>lancedb.function</code> directly. The SDK packages the Python source and its imports, then checks the Arrow signature. Enterprise builds a worker image with the packages declared on the version.</p>
 
     <div class="steps" style="margin-top:20px">
       <div class="step">
@@ -39,30 +39,32 @@
     return {"file_size": len(raw), "width": int(width),
             "height": int(height), "mode": mode}
 
-<span class="f">package_udf</span>(image_info, cfg=cfg, name="image_info",
+from lancedb import function
+definition = <span class="f">function</span>(
+    name=cfg.function("image_info"),
     input_schema=input_schema(nullable_input("image", pa.binary())),
     output_schema=struct_out(file_size=pa.int64(), width=pa.int32(),
                              height=pa.int32(), mode=pa.string()),
-    pip=imageinfo_pip(), gpu=<span class="f">False</span>)
-<span class="c"># package_udf adds the worker env, then calls function()</span></pre>
+    pip=imageinfo_pip(), env=DEFAULT_WORKER_ENV, gpu=<span class="f">False</span>)(image_info)</pre>
         <ol class="callouts small">
           <li><span class="n">1</span><p><b>What can't be shipped.</b> Registration rejects <code>globals()</code>, <code>eval</code>, <code>sys.modules</code> and closures. <code>code=[module]</code> ships helper modules alongside; the repo nests its helpers inside each body instead.</p></li>
           <li><span class="n">2</span><p><b>One struct, four columns.</b> <code>image_info</code> returns a struct, and the step binds its fields as sibling columns <code>file_size</code>, <code>width</code>, <code>height</code> and <code>mode</code>. One refresh fills all four.</p></li>
           <li><span class="n">3</span><p><b>Return a neutral value.</b> A row that raises stays empty and counts toward the refresh's failed-row ceiling (see {{p:p10}}). The repo's Functions return zeros or a status string instead.</p></li>
-          <li><span class="n">4</span><p><b>Initialization fields.</b> Annotated <code>__init__</code> parameters are constants of each binding. <code>--model-id</code> picks a checkpoint without publishing a new version.</p></li>
+          <li><span class="n">4</span><p><b>Class Functions.</b> Fix the width with <code>init={"dim": width}</code>. See {{p:p06b}} for a runnable example with a per-column option.</p></li>
         </ol>
       </div>
     </div>
 
     <div class="section" style="margin-top:22px">
-      <p class="eyebrow rule">Settings on @function</p>
+      <p class="eyebrow rule">Settings on function()</p>
       <table class="data tight" style="margin-top:10px">
         <tr><th style="width:196px">Setting</th><th>What it controls</th></tr>
+        <tr><td class="m">init</td><td>Constructor values shared by every binding of this version. A binding can only supply the remaining constructor arguments.</td></tr>
         <tr><td class="m">pip · conda · conda_channels</td><td>Packages baked into the worker image. They are part of the immutable version, so a new pin means a new version. The docs advise pinning numpy, torch, pyarrow, attrs and pydantic.</td></tr>
         <tr><td class="m">python_version · env</td><td>The worker's Python and environment variables. <code>python_version</code> defaults to the Python that registers the Function, 3.12 here. <code>env</code> is stored with the version and shown by <code>functions describe</code>, so no credential goes there.</td></tr>
-        <tr><td class="m">gpu · gpu_class · gpu_count</td><td>GPU workers. <code>db.list_gpu_classes()</code> or <code>SHOW GPU CLASSES</code> lists the classes; <code>any</code> and <code>default</code> are special values. The repo passes only <code>gpu</code>, from <code>--gpu/--no-gpu</code> or the config.</td></tr>
+        <tr><td class="m">gpu</td><td>Model steps honor <code>--gpu</code> and <code>--no-gpu</code> before the config default. CPU builders pass <code>gpu=False</code> on the same connection.</td></tr>
         <tr><td class="m">batch_size · max_concurrency · row_timeout_seconds</td><td>Rows per call, calls in flight, and a deadline for each call: 300 s by default, with <code>__init__</code> not counted. A refresh can pass its own values.</td></tr>
-        <tr><td class="m">secrets</td><td>Credentials the Function reads from environment variables at job start (see {{p:p09}}).</td></tr>
+        <tr><td class="m">Secret bindings</td><td>Pass <code>secrets=</code> when registering the definition. Keep credentials out of <code>env</code> and <code>init</code>, which appear in the catalog (see {{p:p09}}).</td></tr>
       </table>
     </div>
 

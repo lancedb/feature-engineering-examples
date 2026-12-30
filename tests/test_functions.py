@@ -1,26 +1,28 @@
-"""package_udf / ensure_function behaviour."""
+"""Native Function definitions and catalog reuse."""
 
 from __future__ import annotations
 
-import base64
 import functools
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
+import numpy as np
 import pyarrow as pa
 import pytest
+from lancedb import col, function
 
 from fe_examples.core.functions import (
     DEFAULT_WORKER_ENV,
     describe_udf,
     ensure_function,
     find_registered,
-    package_udf,
 )
-from fe_examples.core.types import input_schema, nullable_input, vector
 from fe_examples.examples import _shared
-from fe_examples.examples._shared import minilm
-from fe_examples.examples.debugging import faulty
+from fe_examples.examples._shared import clip, minilm
 from fe_examples.examples.fineweb import text_stats as ts
+from fe_examples.examples.openai_api.bulk_embedding import (
+    build_openai_bulk_embedding_udf,
+)
 from tests._fakes import (
     FakeConn,
     FakeJob,
@@ -30,7 +32,7 @@ from tests._fakes import (
 )
 
 
-def test_package_udf_names_versions_and_env(cfg) -> None:
+def test_text_stats_name_runtime_and_env(cfg) -> None:
     d = ts.build_text_stats_udf(cfg)
     rr = d.registration_request
     assert rr.name == "text_stats"
@@ -85,56 +87,61 @@ def test_cpu_functions_ignore_the_config_gpu_marker(module, builder) -> None:
     assert rr.runtime.gpu is None
 
 
-def test_globals_override_is_inlined_then_restored(cfg) -> None:
-    # `dim` still travels by override: it sets the output schema, which is part
-    # of the Function's identity. The checkpoint does not — it is an
-    # initialization field now.
-    d = minilm.build_minilm_udf(cfg, dim=8)
-    src = base64.b64decode(d.registration_request.artifact.content.data).decode()
-    assert "DIM = 8" in src
-    assert "_MODEL = None" not in src  # the module-global cache is gone
-    assert (
-        d.registration_request.signature.output.arrow_type
-        == "fixed_size_list<float32, 8>"
-    )
-    assert minilm.DIM == 384  # restored for local callers
-    with pytest.raises(AttributeError, match="no module constant"):
-        package_udf(ts.text_stats, cfg=cfg, name="x", globals_override={"NOPE": 1})
+def test_minilm_versions_keep_independent_widths(cfg) -> None:
+    class Model:
+        def __init__(self, width):
+            self.width = width
+
+        def encode(self, payload, **_kwargs):
+            return np.ones((len(payload), self.width), dtype="float32")
+
+    definitions = [minilm.build_minilm_udf(cfg, dim=n) for n in (384, 512)]
+    assert len({d.registration_request.artifact.digest for d in definitions}) == 1
+    for d, width in zip(definitions, (384, 512), strict=True):
+        sig = d.registration_request.signature
+        assert sig.output.arrow_type == f"fixed_size_list<float32, {width}>"
+        assert [(i.field.name, i.value) for i in sig.fixed_initialization] == [
+            ("dim", width)
+        ]
+        instance = d(model_id="stub", max_seq_length=128)
+        assert instance.model_id == "stub" and instance.max_seq_length == 128
+
+        instance._model = Model(width)
+        result = instance(pa.array(["text", None, " "]))
+        assert result.type.list_size == width
+        assert result.to_pylist() == [[1.0] * width, [0.0] * width, [0.0] * width]
 
 
-def test_globals_override_is_restored_when_lancedb_refuses_the_value(cfg) -> None:
-    with pytest.raises(TypeError, match="unsupported global value"):
-        package_udf(
-            faulty.faulty_score,
-            cfg=cfg,
-            name="x",
-            input_schema=input_schema(nullable_input("value", pa.int64())),
-            output_schema=pa.field("score", pa.float64(), nullable=False),
-            globals_override={"FAIL_EVERY": object()},
-        )
-    assert faulty.FAIL_EVERY == 7
+def test_minilm_fixed_width_cannot_be_overridden(cfg) -> None:
+    d = minilm.build_minilm_udf(cfg)
+    with pytest.raises(TypeError, match="dim"):
+        d(dim=512)
+    with pytest.raises(ValueError, match=r"cannot override.*dim"):
+        d.dry_run(pa.record_batch({"text": ["example"]}), init={"dim": 512})
+    version = function_version_from(d)
+    with pytest.raises(TypeError, match="dim"):
+        version(text=col("text"), dim=384)
 
 
-def test_env_is_layered_over_the_worker_defaults(cfg) -> None:
-    d = package_udf(
-        ts.text_stats,
-        cfg=cfg,
-        name="a",
-        env={"EXTRA": "1", "TOKENIZERS_PARALLELISM": "true"},
-        input_schema=pa.schema([pa.field("text", pa.string())]),
-        output_schema=pa.schema([pa.field("word_count", pa.int64(), nullable=False)]),
-    )
-    env = d.registration_request.runtime.env
-    assert env["EXTRA"] == "1"
-    assert env["TOKENIZERS_PARALLELISM"] == "true"  # the builder's value wins
+def test_concurrent_packaging_keeps_widths_separate(cfg) -> None:
+    def package(width):
+        d = minilm.build_minilm_udf(cfg, dim=width)
+        return d().dim, d.registration_request.artifact.digest
+
+    widths = [384, 512, 768, 1024] * 4
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(package, widths))
+    assert [width for width, _ in results] == widths
+    assert len({digest for _, digest in results}) == 1
+    assert minilm.DIM == 384
+
+
+def test_bulk_cache_overrides_worker_default(cfg, monkeypatch) -> None:
+    monkeypatch.setitem(DEFAULT_WORKER_ENV, "TIKTOKEN_CACHE_DIR", "default")
+    env = build_openai_bulk_embedding_udf(cfg).registration_request.runtime.env
+    assert env["TIKTOKEN_CACHE_DIR"] == "/run/lance/work/tiktoken_cache"
     assert env["HF_HOME"] == DEFAULT_WORKER_ENV["HF_HOME"]
-    assert DEFAULT_WORKER_ENV["TOKENIZERS_PARALLELISM"] == "false"  # not mutated
-
-
-# --- shapes lancedb rejects on its own ---------------------------------------
-# package_udf used to pre-check these. lancedb 0.43 rejects every one with an
-# error that names the fix, so the checks went; these cases keep AUTHORING.md's
-# rule 1 true if a later lancedb stops rejecting one.
+    assert DEFAULT_WORKER_ENV["TIKTOKEN_CACHE_DIR"] == "default"
 
 
 def _with_default(x: int, y: int = 2) -> int:
@@ -199,15 +206,13 @@ _NOT_A_FUNCTION = "synchronous Python function or a class"
         ),
     ],
 )
-def test_lancedb_rejects_the_shapes_authoring_rule_1_forbids(
-    cfg, target, match
-) -> None:
+def test_lancedb_rejects_the_shapes_authoring_rule_1_forbids(target, match) -> None:
     with pytest.raises((TypeError, ValueError), match=match):
-        package_udf(target, cfg=cfg, name="x")
+        function(name="x")(target)
 
 
 def test_ensure_function_registers_again_and_gets_the_same_version(cfg) -> None:
-    """0.41+ catalogs report no runtime, so nothing is reused client-side.
+    """A catalog without runtime digests requires a second registration.
 
     The server is content-addressed: identical content returns the same version.
     """
@@ -258,23 +263,30 @@ def test_shared_package_is_import_cheap() -> None:
     assert "torch" not in sys.modules and "sentence_transformers" not in sys.modules
 
 
-# --- class Functions (lancedb 0.41) ------------------------------------------
+def test_catalog_distinguishes_fixed_arguments_with_identical_schema(cfg) -> None:
+    first = clip.build_clip_udf(cfg)
+    other = clip.build_clip_udf(cfg, pretrained="openai")
+    a, b = first.registration_request, other.registration_request
+    assert a.artifact.digest == b.artifact.digest
+    assert a.runtime.digest == b.runtime.digest
+    assert a.signature.output == b.signature.output
+    assert a.signature.initialization == b.signature.initialization == ()
+    assert a.signature.fixed_initialization != b.signature.fixed_initialization
 
+    conn = FakeConn()
+    entry = entry_with_runtime(first)
+    conn.list_functions = lambda **_: [entry]
+    assert find_registered(conn, clip.build_clip_udf(cfg)) is entry
+    assert find_registered(conn, other) is None
 
-def test_package_udf_accepts_a_module_level_class(cfg) -> None:
-    from fe_examples.examples._shared.clip import clip_image_embedding
-
-    d = package_udf(
-        clip_image_embedding,
-        cfg=cfg,
-        name="cls",
-        input_schema=input_schema(nullable_input("image", pa.binary())),
-        output_schema=vector("embedding", 512),
-    )
-    rr = d.registration_request
-    assert [f.name for f in rr.signature.initialization] == ["model_name", "pretrained"]
-    src = base64.b64decode(rr.artifact.content.data).decode()
-    assert "class clip_image_embedding:" in src
+    # Even without a comparable runtime digest, the server must distinguish
+    # the two versions and return the same version for a repeated request.
+    conn = FakeConn()
+    one, two, again = [
+        ensure_function(conn, definition, timeout=cfg.register_timeout)
+        for definition in (first, other, clip.build_clip_udf(cfg, pretrained="openai"))
+    ]
+    assert one.version != two.version == again.version
 
 
 def test_find_registered_survives_a_listing_that_fails_on_iteration(cfg) -> None:

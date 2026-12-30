@@ -19,8 +19,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV
 from fe_examples.core.package_specs import openai_pip
 from fe_examples.core.types import input_schema, nullable_input, struct_out
 
@@ -76,12 +77,11 @@ def openai_probe(models: str) -> dict:
 
 def build_openai_probe_udf(cfg: Any):
     """Package :func:`openai_probe`. Never on a GPU: the work happens at OpenAI."""
-    return package_udf(
-        openai_probe,
-        cfg=cfg,
-        name="openai_probe",
+    return function(
+        name=cfg.function("openai_probe"),
         input_schema=input_schema(nullable_input("models", pa.string())),
         output_schema=struct_out(reachable=pa.bool_(), status=pa.string()),
         pip=openai_pip(),
+        env=DEFAULT_WORKER_ENV,
         gpu=False,
-    )
+    )(openai_probe)

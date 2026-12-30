@@ -9,8 +9,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV
 from fe_examples.core.package_specs import imageinfo_pip
 from fe_examples.core.types import input_schema, nullable_input, struct_out
 
@@ -49,10 +50,8 @@ def image_info(image: bytes) -> dict:
 
 def build_image_info_udf(cfg: Any):
     """Package :func:`image_info` (binary in, named struct out)."""
-    return package_udf(
-        image_info,
-        cfg=cfg,
-        name="image_info",
+    return function(
+        name=cfg.function("image_info"),
         input_schema=input_schema(nullable_input("image", pa.binary())),
         output_schema=struct_out(
             file_size=pa.int64(),
@@ -61,5 +60,6 @@ def build_image_info_udf(cfg: Any):
             mode=pa.string(),
         ),
         pip=imageinfo_pip(),
+        env=DEFAULT_WORKER_ENV,
         gpu=False,  # CPU work: never takes the config's GPU marker
-    )
+    )(image_info)

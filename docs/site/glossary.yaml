@@ -35,13 +35,14 @@ terms:
   - {term: Filtered refresh, tag: docs, page: p05, def: "A refresh with `where=`. It recomputes every matching row, filled or not; add `AND col IS NULL` to fill only the gaps."}
   - {term: Fragment, tag: docs, page: p07, def: "A storage unit of a Lance table, usually one data file. Refresh tracks stale rows per fragment."}
   - {term: Function, tag: docs, page: p05, def: "A versioned Python callable registered with the database. Bound to a table, it fills a column on the cluster's workers, next to the data."}
-  - {term: Function column, tag: docs, page: p05, def: "A column bound to a Function version, NULL until a refresh fills it. On this server, SQL columns cannot be added to a table once it has one."}
-  - {term: Function version, tag: docs, page: p28, def: "One immutable revision of a Function. New code, packages or baked-in settings publish a new version; unchanged code gets the existing one back."}
+  - {term: Fixed argument, tag: repo, page: p06b, def: "A constructor value set with `function(init=...)` for every binding of one version. The catalog stores it in `signature.fixed_initialization`."}
+  - {term: Function column, tag: docs, page: p05, def: "A column bound to a Function version. Its values start as NULL until a refresh fills them."}
+  - {term: Function version, tag: repo, page: p28, def: "One immutable revision of a Function. Changing a fixed argument can publish a new version with identical source. Repeating the same registration reuses the version."}
   - {term: Gallery, tag: app, page: p26, def: "A table viewer tab for tables with an image column: the images in a grid, captioned with each row's id."}
   - {term: Geneva, tag: docs, page: p11, def: "LanceDB's earlier Python UDF framework, still available for existing pipelines."}
   - {term: GPU class, tag: docs, page: p06, def: "A named GPU pool an operator configures, such as `h100`. List them with `db.list_gpu_classes()` or `SHOW GPU CLASSES`."}
   - {term: Incremental refresh, tag: docs, page: p07, def: "The default refresh: fill empty rows, recompute only fragments where an input changed. Materialized views have no incremental mode."}
-  - {term: Initialization field, tag: docs, page: p06, def: "A class Function's `__init__` parameter. It is fixed per binding, where ordinary parameters change per row."}
+  - {term: Initialization field, tag: repo, page: p06b, def: "A constructor argument left for each binding to choose. For example, two PDF columns can choose different chunk sizes on the same version."}
   - {term: Instance, tag: docs, page: p06, def: "One running copy of a class Function on a worker, with its own loaded state."}
   - {term: Job, tag: docs, page: p27, def: "Server-side work with an ID, a status and events: a refresh, a registration, a view build. It runs on if the client exits."}
   - {term: Job handle, tag: docs, page: p05, def: "What an `_async` method returns, with `status()`, `events()`, `wait()` and `cancel()`. Reopen a refresh later with `db.open_job(job_id)`."}
@@ -78,7 +79,7 @@ terms:
   - {term: Split, tag: repo, page: p18, def: "The rows one worker takes from a refresh. A bulk run file records each split."}
   - {term: Stable row ID, tag: docs, page: p10, def: "A row identifier that survives compaction. Retrying exact rows depends on it."}
   - {term: Stale value, tag: docs, page: p07, def: "A stored result whose input changed after it was computed. It stays until the next refresh replaces it."}
-  - {term: StaleFunctionBinding, tag: repo, page: p33, def: "The repo's error when a step's column is already bound to a different Function version or settings. Drop the table, ingest again and rerun the step."}
+  - {term: StaleFunctionBinding, tag: repo, page: p33, def: "A step asked for different settings or a different version than the column uses. Match the current binding or try the new settings under a fresh `table_prefix`."}
   - {term: Step, tag: repo, page: p13, def: "One stage of an example, such as `chunk-videos`: a console script and, except in the debugging demos, a tab in the app. There are {{n:steps}}."}
   - {term: Stop, tag: app, page: p14, def: "Ends the command Run started. A server job it already submitted keeps running; cancel that in Browse › Jobs."}
   - {term: Table prefix, tag: repo, page: p32, def: "`table_prefix` in config.yaml, `fe_examples_` by default. Every table the examples create starts with it."}

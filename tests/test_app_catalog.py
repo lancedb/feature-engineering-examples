@@ -96,6 +96,15 @@ def test_signature_rows_for_struct_scalar_and_init():
     ]
 
 
+def test_signature_separates_fixed_values_from_binding_options(cfg):
+    fv = function_version_from(build_openai_embedding_udf(cfg, dim=256))
+    rows = catalog.function_signature(fv)
+    assert {r["Name"] for r in rows if r["Role"] == "init"} == {"model", "max_retries"}
+    assert [(r["Name"], r["Value"]) for r in rows if r["Role"] == "fixed"] == [
+        ("dim", "256")
+    ]
+
+
 def test_local_functions_package_every_builder_with_its_shipped_source():
     found = catalog.local_functions(fake_config())
     # Every Function the examples register, the debugging ones included.
@@ -129,3 +138,19 @@ def test_function_builders_skip_reexports():
     names = [f"{b.__module__}:{b.__name__}" for b in builders]
     assert len(names) == len(set(names))
     assert all(b.__module__.startswith("fe_examples.examples.") for b in builders)
+
+
+def test_all_builders_ship_standalone_source_without_credentials(monkeypatch):
+    cfg = fake_config(gpu=True)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-worker-credential")
+    builders = catalog.function_builders()
+    assert len(builders) == 17
+    for build in builders:
+        definition = build(cfg)
+        source = catalog.shipped_source(definition)
+        request = definition.registration_request
+        assert "fe_examples" not in source
+        assert "OPENAI_API_KEY" not in request.runtime.env
+        for credential in (cfg.lancedb_api_key, "test-worker-credential"):
+            assert credential not in source
+            assert credential not in request.model_dump_json()

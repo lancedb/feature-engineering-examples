@@ -10,14 +10,14 @@
 
 title: LanceDB Functions, by example
 subtitle: Feature engineering where the data lives
-edition: Enterprise 1.16.1 · lancedb 0.43 · December 2026
+edition: Enterprise 1.18.0-beta.0 · lancedb 0.43.0b15 · December 2026
 
 # Counts the pages quote ({{n:steps}} and the rest). tools/build.py checks
 # them against the repo and stops if any differ; `terms` comes from glossary.yaml.
 counts: {examples: 8, steps: 30, app_steps: 28, scripts: 36, functions: 17, app_pages: 15}
 
 parts:
-  front: {label: "", name: "", mast: "Enterprise 1.16.1 · Functions"}
+  front: {label: "", name: "", mast: "Enterprise 1.18.0-beta.0 · Functions"}
   one: {label: Part one, name: LanceDB Functions, mast: "Part one · LanceDB Functions"}
   two: {label: Part two, name: The examples app, mast: "Part two · The examples app"}
   three: {label: Part three, name: Browse and tools, mast: "Part three · Browse and tools"}
@@ -31,6 +31,7 @@ pages:
   - {key: p04, part: one, title: Compute where the data lives, file: 04-compute.html, blurb: "Views, SQL computed columns, Function columns and materialized views compared"}
   - {key: p05, part: one, title: "Register, bind, refresh", file: 05-register.html, blurb: "Three calls take Python from your machine to a filled column"}
   - {key: p06, part: one, title: Writing a Function, file: 06-writing.html, blurb: "Scalar, batch and class shapes; packages, GPUs and struct outputs"}
+  - {key: p06b, part: one, title: Constructor arguments, file: 06-bindings.html, blurb: "A local dry run with a fixed width and a per-column option"}
   - {key: p07, part: one, title: Inside a refresh, file: 07-refresh.html, blurb: "Incremental work, parts, checkpoints and adaptive execution"}
   - {key: p08, part: one, title: "One row in, many rows out", file: 08-chunking.html, blurb: "Views, materialized views, chunkers and UNNEST"}
   - {key: p09, part: one, title: Secrets and outside services, file: 09-secrets.html, blurb: "Keeping an API key out of the code and out of the logs"}

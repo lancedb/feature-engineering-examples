@@ -199,6 +199,46 @@ def test_step_runs_against_fakes(world: FakeConn, key: str) -> None:
     assert result.exit_code == 0, f"{key}: {result.output}\n{result.exception!r}"
 
 
+def test_cli_binds_pdf_and_debug_options_to_columns(world: FakeConn) -> None:
+    runner = CliRunner()
+    pdf = runner.invoke(
+        cli.chunk_pdfs, ["--chunk-size", "300", "--chunk-overlap", "40"]
+    )
+    assert pdf.exit_code == 0, pdf.output
+    [chunks] = world.tables[f"{PREFIX}pdfs"].added_columns
+    assert chunks.initialization == {"chunk_size": 300, "chunk_overlap": 40}
+
+    debug = runner.invoke(cli.demo_errors, ["--fail-every", "0"])
+    assert debug.exit_code == 0, debug.output
+    [scores] = world.tables[f"{PREFIX}debug_demo"].added_columns
+    assert scores["score"].initialization == {"fail_every": 0}
+
+
+def test_cli_fixes_clip_checkpoint_on_the_version(world: FakeConn) -> None:
+    result = CliRunner().invoke(
+        cli.embed,
+        [
+            "--model-name",
+            "ViT-L-14",
+            "--pretrained",
+            "openai",
+            "--dim",
+            "768",
+            "--no-search-demo",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    [definition] = world.registered
+    sig = definition.registration_request.signature
+    assert {i.field.name: i.value for i in sig.fixed_initialization} == {
+        "model_name": "ViT-L-14",
+        "pretrained": "openai",
+        "dim": 768,
+    }
+    [images] = world.tables[f"{PREFIX}images"].added_columns
+    assert not images["embedding"].initialization
+
+
 def _run_fineweb(*steps: tuple[str, list[str]]) -> None:
     runner = CliRunner()
     for key, args in steps:

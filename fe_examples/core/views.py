@@ -1,20 +1,13 @@
 """Views that expand one source row into many (1 → N).
 
-lancedb 0.41 lets a registered Function sit in a view's ``FROM`` position, where
-it yields **one row per element it returns**::
+Expand a list returned by a registered Function into one row per element::
 
     SELECT columns
-    FROM [ns.]table [, function(args) AS alias | , UNNEST(column) AS alias]
+    FROM [ns.]table, UNNEST(function@version(args)) AS expanded(alias)
     [WHERE predicate] [GROUP BY expr, ...] [LIMIT n]
 
-Early releases of LanceDB Functions had no equivalent, which is why the video
-example was deferred: chunking a video into clips is a 1 → N table
-function, and a scalar Function cannot produce a clips table.
-
-A Function used this way returns a **list** (``list_of_struct(...)``); each
-element becomes a row and the alias exposes that element's fields. The
-materialized form is an ordinary table — it appears in ``table_names`` and
-accepts Function columns of its own — so per-clip features bind to it directly.
+The alias exposes each struct's fields. The video example uses a second
+view to embed each clip's first frame.
 
 ``create_expanded_view`` registers the Function, issues the DDL, and falls back
 from ``CREATE MATERIALIZED VIEW`` to ``CREATE VIEW`` when the server refuses the
@@ -97,6 +90,8 @@ def expanded_view_sql(
     columns = ", ".join(select) if select else "*"
     args = ", ".join(quote_identifier(a) for a in arguments)
     kind = "MATERIALIZED VIEW" if materialized else "VIEW"
+    # Enterprise 1.18 accepts a versioned scalar call in UNNEST. A bare
+    # function@version(args) in FROM is parsed as an invalid view name.
     # S608: this is DDL, not a query over user input. Identifiers come from the
     # config and step parameters and go through quote_identifier; the Function
     # name is the one the catalog returned.
@@ -104,7 +99,7 @@ def expanded_view_sql(
         f"CREATE {kind} {quote_identifier(view_name)} AS "  # noqa: S608
         f"SELECT {columns} "
         f"FROM {quote_identifier(source_table)}, "
-        f"{function_name}({args}) AS {quote_identifier(alias)}"
+        f"UNNEST({function_name}({args})) AS expanded({quote_identifier(alias)})"
     )
     if where:
         sql += f" WHERE {where}"
@@ -256,9 +251,9 @@ def create_function_view(
     """Register ``udf_def`` and create a view of ``source_table`` with its result.
 
     The Function sits in the view's SELECT (see :func:`function_view_sql`):
-    the way to put a Function feature on a materialized view. A SQL call
-    passes no initialization values, so the Function runs with its defaults;
-    bake any other setting into the registered version. Re-runnable like
+    the way to put a Function feature on a materialized view. This call
+    passes only columns. Use ``function(init=...)`` to fix constructor
+    settings on the registered version. Re-runnable like
     :func:`create_expanded_view`.
     """
 
@@ -347,9 +342,12 @@ def _create_view(
         namespace_path=cfg.namespace_path,
     )
     logger.info("%s %s through %s@%s", verb, source_table, fn.name, fn.version)
-    function_name = qualified_function(
+    qualified_name = qualified_function(
         fn.name, list(getattr(fn, "namespace_path", ()) or [])
     )
+    # Reuse can select an older version with different fixed arguments.
+    # An unversioned SQL call would silently pick the newest one.
+    function_name = f"{qualified_name}@{int(fn.version)}"
 
     def _issue(as_materialized: bool) -> str:
         sql = sql_for(function_name, as_materialized)

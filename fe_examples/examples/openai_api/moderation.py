@@ -17,8 +17,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV
 from fe_examples.core.package_specs import openai_pip
 from fe_examples.core.types import input_schema, nullable_input, struct_out
 
@@ -223,15 +224,14 @@ def moderation_schema() -> pa.Schema:
 
 def build_moderation_udf(cfg: Any):
     """Package :class:`openai_moderation`. Never on a GPU: the work happens at OpenAI."""
-    return package_udf(
-        openai_moderation,
-        cfg=cfg,
-        name="openai_moderation",
+    return function(
+        name=cfg.function("openai_moderation"),
         input_schema=input_schema(nullable_input("text", pa.string())),
         output_schema=moderation_schema(),
         pip=openai_pip(),
+        env=DEFAULT_WORKER_ENV,
         gpu=False,
-    )
+    )(openai_moderation)
 
 
 def moderation_initialization(*, model: str = "") -> dict[str, Any]:

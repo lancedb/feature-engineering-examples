@@ -7,7 +7,7 @@ import base64
 import pytest
 
 from fe_examples.core.config import Config
-from fe_examples.examples.debugging import EXAMPLE, faulty, seed_errors
+from fe_examples.examples.debugging import EXAMPLE, seed_errors
 from fe_examples.examples.debugging.faulty import build_faulty_udf, faulty_score
 from fe_examples.examples.debugging.ffmpeg_probe import (
     build_ffmpeg_udf,
@@ -24,15 +24,15 @@ def _source(udf_def) -> str:
 
 def test_faulty_score_raises_on_multiples_of_fail_every():
     with pytest.raises(ValueError, match="synthetic failure for value 14"):
-        faulty_score(14)
+        faulty_score()(14)
     with pytest.raises(ValueError):
-        faulty_score(7)
+        faulty_score()(7)
 
 
 def test_faulty_score_scores_other_values():
-    assert faulty_score(3) == 0.3
-    assert faulty_score(1) == 0.1
-    assert isinstance(faulty_score(20), float)
+    assert faulty_score()(3) == 0.3
+    assert faulty_score()(1) == 0.1
+    assert isinstance(faulty_score()(20), float)
 
 
 def test_faulty_udf_declares_a_nullable_input(cfg: Config):
@@ -50,35 +50,23 @@ def test_faulty_udf_declares_a_nullable_input(cfg: Config):
     assert rr.runtime.environment.packages == ()
 
 
-def test_faulty_udf_default_inlines_module_constant(cfg: Config):
-    assert "FAIL_EVERY = 7" in _source(build_faulty_udf(cfg))
+def test_faulty_failure_interval_is_per_binding(cfg: Config):
+    d = build_faulty_udf(cfg)
+    sig = d.registration_request.signature
+    assert [i.name for i in sig.initialization] == ["fail_every"]
+    assert not sig.fixed_initialization
+    with pytest.raises(ValueError, match="value 10"):
+        d(fail_every=5)(10)
+    assert d(fail_every=0)(14) == 1.4
+    assert d()(None) == 0.0
 
 
-def test_faulty_udf_override_inlines_zero_and_restores_module(cfg: Config):
-    udf_def = build_faulty_udf(cfg, fail_every=0)
-    assert "FAIL_EVERY = 0" in _source(udf_def)
-    assert faulty.FAIL_EVERY == 7
-    # A different override changes the content digest (versions are content-addressed).
-    other = build_faulty_udf(cfg, fail_every=5)
-    assert "FAIL_EVERY = 5" in _source(other)
-    assert (
-        other.registration_request.artifact.digest
-        != udf_def.registration_request.artifact.digest
-    )
-    assert faulty.FAIL_EVERY == 7
+def test_faulty_artifact_runs_with_zero_interval(cfg: Config):
+    import pyarrow as pa
 
-
-def test_faulty_artifact_execs_in_fresh_namespace(cfg: Config):
-    ns: dict = {}
-    exec(_source(build_faulty_udf(cfg)), ns)
-    fn = ns["faulty_score"]
-    assert fn(3) == 0.3
-    with pytest.raises(ValueError):
-        fn(14)
-
-    disabled: dict = {}
-    exec(_source(build_faulty_udf(cfg, fail_every=0)), disabled)
-    assert disabled["faulty_score"](14) == 1.4
+    batch = pa.record_batch({"value": [3, 14, None]})
+    result = build_faulty_udf(cfg).dry_run(batch, init={"fail_every": 0})
+    assert result.values.to_pylist() == [0.3, 1.4, 0.0]
 
 
 # --- ffmpeg_version -------------------------------------------------------------

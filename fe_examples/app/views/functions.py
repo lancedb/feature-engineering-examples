@@ -113,15 +113,13 @@ def _detail(fv: data.FunctionRow, t: data.Target) -> None:
     )
     if fv.source_digest and fv.source_digest != local.digest:
         st.caption(
-            "This version was registered from other code, or with step options "
-            "that are inlined into the source (a chunk size, a model id). The "
-            "catalog keeps only the digest, so below is this repo's source with "
-            "default settings."
+            "This version used different source. The catalog stores a digest, "
+            "so the code below comes from this repo."
         )
     else:
         st.caption(
-            "What the worker runs: the source this repo ships, with module "
-            "constants inlined and imports re-emitted."
+            "The source digest covers the code. Check the signature above for "
+            "constructor values fixed on this version."
         )
     if local.packages:
         st.caption("pip: " + " · ".join(f"`{p}`" for p in local.packages))

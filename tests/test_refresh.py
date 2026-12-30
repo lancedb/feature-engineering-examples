@@ -391,22 +391,22 @@ def test_real_function_version_binding_splits_columns_from_constants(cfg) -> Non
     """The real lancedb binding path, not a fake: columns vs initialization."""
     from lancedb import col
 
-    from fe_examples.examples._shared.clip import build_clip_udf
+    from fe_examples.examples._shared.minilm import build_minilm_udf
     from tests._fakes import function_version_from
 
-    fv = function_version_from(build_clip_udf(cfg))
-    app = fv(image=col("frame"), model_name="ViT-L-14")
+    fv = function_version_from(build_minilm_udf(cfg))
+    app = fv(text=col("body"), model_id="org/model")
     assert [i.model_dump() for i in app.inputs] == [
-        {"parameter": "image", "kind": "column", "value": {"path": "frame"}}
+        {"parameter": "text", "kind": "column", "value": {"path": "body"}}
     ]
-    assert app.initialization == {"model_name": "ViT-L-14"}
+    assert app.initialization == {"model_id": "org/model"}
 
     with pytest.raises(TypeError, match="unknown arguments"):
-        fv(image=col("frame"), bogus="x")
+        fv(text=col("body"), bogus="x")
     with pytest.raises(TypeError, match="missing inputs"):
-        fv(model_name="x")
+        fv(model_id="x")
     with pytest.raises(TypeError, match="takes a constant, not a column"):
-        fv(image=col("frame"), model_name=col("other"))
+        fv(text=col("body"), model_id=col("other"))
 
 
 # --- stale bindings -----------------------------------------------------------

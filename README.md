@@ -21,14 +21,10 @@ Functions, with the key delivered as a LanceDB Secret.
 ## Guide
 
 [**LanceDB Functions, by example**](https://lancedb.github.io/feature-engineering-examples/)
-is a guide to this repo and the feature it exercises. Part one explains
-Functions from the LanceDB Enterprise docs: where computation runs, registering,
-binding and refreshing, writing a Function, Secrets and failed rows. Part two
-walks through the app and each example page, with screenshots taken on
-`db://demos`. Part three covers the Browse viewers (tables, rows, jobs,
-Functions, stats, runs) and the tools that drop tables. Part four is reference:
-every command and step option, the `config.yaml` keys, troubleshooting and a
-glossary.
+walks through the examples and the Streamlit app. Start with the
+[local dry run](AUTHORING.md#3b-class-functions) to see how a Function version
+and a column binding share constructor arguments. The guide also covers
+registration, refreshes, Secrets, and investigating failed rows.
 
 It is built from [`docs/site/`](docs/site/README.md)
 and redeployed when a push to `main` changes the site or the package it
@@ -94,8 +90,8 @@ Three primitives, used by every feature step
 
 ```
 fe_examples/
-├── core/         config, connect, spec → CLI, Function packaging, refresh flow, jobs, tables
-│   ├── functions.py   package_udf / ensure_function (worker env, gpu default, constant overrides; catalog reuse)
+├── core/         config, connect, spec → CLI, Function registration, refresh flow, jobs, tables
+│   ├── functions.py   worker defaults, resolve_gpu, ensure_function and catalog reuse
 │   ├── secrets.py     store a credential as a Secret; the OPENAI_API_KEY binding
 │   ├── refresh.py     add_computed_columns / add_function_column, then refresh
 │   ├── tables.py      write_table, snapshot_table, prefix rules, computed-column metadata
@@ -114,12 +110,14 @@ tests/            offline: real lancedb packaging + in-memory fakes for the conn
 
 ## Install
 
-Requires Python 3.12 (`requires-python`; Functions run on the worker under the same version) and
-[`uv`](https://docs.astral.sh/uv/). `lancedb` resolves from the LanceDB Gemfury
-index (betas ship there first). The demos cluster needs lancedb 0.43.0b8 or
-later: before 0.42 every Function and Secret call gets `404 Route not found`, and
-0.42 fails on `get_function` and `describe_secret` ("SQL result is missing string
-column ..."), so registering a Function or checking a Secret breaks.
+Use Python 3.12 and [uv](https://docs.astral.sh/uv/). Install
+`lancedb>=0.43.0b15` from the LanceDB Gemfury index. The worker uses the same
+Python version as the client.
+
+Use Enterprise 1.18.0-beta.0 or later with support for
+`signature.fixed_initialization` across registration, catalog lookup and
+execution. The demos cluster runs build `d96aef7610a6`. Older builds of the
+same beta may predate this feature.
 
 ```bash
 uv sync --group dev
@@ -154,7 +152,7 @@ cp config-example.yaml config.yaml   # gitignored
 | `host_override` | — | Cluster endpoint (or env `LANCEDB_HOST_OVERRIDE`) |
 | `lancedb_region` | `us-west-2` | Region |
 | `db_uri` | `db://demos` | Database. `--db-uri` overrides per command |
-| `table_prefix` | `fe_examples_` | Prefix for every table the examples create. Functions keep a bare name and live in the `fe_examples` catalog **namespace** (a name may hold only alphanumerics and underscores) |
+| `table_prefix` | `fe_examples_` | Prefix for example tables. Removing trailing underscores gives the Function namespace, so `trial_` creates tables such as `trial_products` and registers Functions under `trial`. |
 | `gpu` | `false` | Register model Functions with `@function(gpu=True)`. Model steps also take `--gpu/--no-gpu` |
 | `register_timeout_min` / `refresh_timeout_min` | 45 / 240 | How long every step waits for a Function registration (the environment bake) and for a refresh job |
 | `on_binding_conflict` | `clone` | If the server refuses a second Function column: `clone` the table to `<table>__<column>` and bind there, or `fail`. Server 1.17 accepts it, so this only matters on an older server |
@@ -165,19 +163,25 @@ stored once as a Secret by `openai-setup` (see the [OpenAI runbook](#openai-opti
 
 ## Functions API notes
 
-Written against lancedb 0.43 and server 1.17.
+All 17 Functions use `lancedb.function`. Each builder passes the catalog name,
+worker environment and GPU choice directly to the SDK. See the
+[standalone example](AUTHORING.md#3b-class-functions) for a local dry run.
 
-- **Declaring.** `@function(pip=, conda=, env=, python_version=, gpu: bool, code=)`
-  (`@udf` before 0.42). Versions are content-addressed.
-- **Shapes.** Scalar, batch (`pa.Array`) and class Functions, shipped as
-  **source text**, not pickles. Every model Function here is a **class** with a
-  batch `__call__`. No closures, lambdas or nested definitions.
-- **Loading a model.** `__init__` takes the checkpoint, and a lazy `_load()`
-  fetches it once per instance; `close()` releases it.
-- **Initialization fields.** Annotated `__init__` parameters are per-binding
-  constants, so `--model-id` does not fork a Function version.
-  `globals_override` is only for values that change the *output schema* (a
-  vector width).
+- **Version settings.** `function(init={"dim": width}, ...)(minilm_embedding)`
+  fixes the width for every column using that version. The same width sets the
+  Arrow output type and the length of the zero vector for a NULL row. CLIP also
+  fixes the architecture and pretrained tag. Changing either creates a new
+  version even if the source and width stay the same.
+- **Column settings.** The remaining constructor arguments are available at
+  binding time. MiniLM accepts `model_id` and `max_seq_length`. The checkpoint
+  must produce the registered width. PDF chunk size and overlap and the
+  debugging demo's `fail_every` are also per-column settings.
+- **Reuse.** `ensure_function` compares the full signature, including fixed
+  arguments, as well as the source, runtime, execution controls and Secret
+  bindings. Existing columns keep their pinned versions. Use a fresh
+  `table_prefix` to try changed definitions alongside earlier runs.
+- **Loading a model.** The worker calls `__init__` once per instance. A lazy
+  `_load()` fetches the model on demand and `close()` releases it.
 - **Helper modules.** `function(code=[module, ...])` ships modules with the
   Function. This repo still keeps helpers inside the body.
 - **Types.** `binary` or `large_binary`; **no output metadata**; return Python
@@ -198,14 +202,27 @@ Written against lancedb 0.43 and server 1.17.
   → Function and Function → Function both bind and refresh. A row whose computed
   input is still NULL is skipped and stays NULL. The pdf Function is still fused
   and audio still snapshots, because both predate this.
-- **One row in, many rows out.** A **Function in a view's `FROM` position**
-  yields one row per element it returns, and `UNNEST(col)` expands a list
-  column. A materialized view refuses Function columns (server 1.17): call the
-  Function in the view's `SELECT` instead. See the
-  [video example](fe_examples/examples/video/README.md).
+- **One row in, many rows out.** The [video example](fe_examples/examples/video/README.md)
+  uses `UNNEST(video_clips@1(video))` in `FROM` to return one row per clip.
+  A second view calls CLIP in `SELECT`. Both views pin the version returned by
+  the catalog, so a new registration cannot change their settings.
 - **Remote only.** Every step runs against a LanceDB Enterprise cluster.
 - **Also available:** Secrets (`db.create_secret` + `EnvVarSecret`; the OpenAI
   steps use them), Function namespaces, `db.pause_job`/`resume_job`.
+
+### Trying a new version alongside existing tables
+
+Set a fresh `table_prefix` in your local config and run the ingest step first.
+The new tables and Function namespace keep the old bindings intact. If the
+example needs a Secret, set it up in the new namespace too. Use Browse ›
+Functions or `uv run functions describe minilm_embedding --version 1` to see
+which values are fixed. Substitute the version number listed by `uv run functions`.
+
+On December 30, 2026, we tested the original and native definitions on
+Enterprise 1.18.0-beta.0. All 17 kept their Arrow input and output schemas
+and runtime digests. Sixteen registered and ran in each test namespace,
+including all five model Functions. The [FFmpeg probe](#debugging) failed
+during registration in both runs.
 
 ## Web app (Streamlit)
 
@@ -323,10 +340,11 @@ uv run chunk-videos                              # Function in the view's FROM p
 uv run frame-embed                               # a video_frames view whose SELECT calls the shared OpenCLIP Function
 ```
 
-All three steps ran on the demos cluster on 2026-12-10: 2 videos became 33
-clips, and `video_frames` got 33 unit-length embeddings on a GPU worker. The
-[video README](fe_examples/examples/video/README.md) covers the design, the
-cluster runs and what is still open.
+The views pin the chunker and CLIP versions. On Enterprise 1.18.0-beta.0 the
+chunker needs `UNNEST` around the versioned call in `FROM`. See the
+[video walkthrough](fe_examples/examples/video/README.md#how-the-views-select-a-version)
+for the SQL and the one-clip versus two-clip check. Existing views keep
+their original definitions when you rerun the steps.
 
 ### Debugging
 
@@ -335,8 +353,13 @@ Not in the Streamlit app; run these from the CLI.
 ```bash
 uv run demo-errors                           # Function raises on value % 7 == 0 → job FAILS by design; prints failure, events, open_job round trip
 uv run demo-errors --fail-every 0            # the success path
-uv run demo-ffmpeg                           # conda=["ffmpeg"] environment: proves the conda backend
+uv run demo-ffmpeg                           # request ffmpeg from conda-forge and check its version
 ```
+
+On the December 30 test build, `demo-ffmpeg` repeatedly stopped with
+`BackoffLimitExceeded` while Enterprise was building the worker image.
+A Function that just returned its input with the same conda dependency also
+failed to register. The video example uses PyAV and ran successfully.
 
 ### OpenAI (optional)
 
@@ -637,6 +660,9 @@ refuse `fineweb_edu`.
 | `schema evolution of 'x' is not supported: a Function binding reads or writes it` | You tried to drop or change a column that a Function binding reads. Drop the reading column first, or drop the table and re-ingest (`--reset` for the OpenAI steps) |
 | `... not supported on a table with registered Function bindings` | An older server refused a column added after a Function column. Upgrade, declare SQL columns first, or drop the table and re-ingest |
 | `create_function` job times out | The first bake of a torch environment can be slow. Raise `register_timeout_min` in `config.yaml` (default 45); the bake is cached by package set |
+| `BackoffLimitExceeded` during `demo-ffmpeg` registration | The worker build exhausted its retries. Save the request ID and Kubernetes job name for the cluster operator. Increasing the client timeout cannot restart a failed build. |
+| `invalid view name 'video_clips@1'` | Put the pinned call inside `UNNEST(fe_examples.video_clips@1(video)) AS expanded(clip)` in `FROM`. Removing `@1` selects the latest version. |
+| `unknown arguments: ['dim']` at binding time | The version already fixes the width. Set `--dim` when building the definition and choose a checkpoint that produces that width. |
 | `JobFailedError` on refresh | A row raised. `uv run jobs describe <id>` shows `failure` and the events; fix the body's NULL/garbage handling |
 | `refresh_column is not supported` | Sync refresh is local-only; the repo always uses `refresh_column_async` |
 | Version mismatch on the worker | A Function runs on the worker under the Python that built it (lancedb's default). Build from this project's environment (`uv run`), which `requires-python` pins to 3.12 |
@@ -644,10 +670,10 @@ refuse `fineweb_edu`.
 | `OpenAI refused the request: HTTP 401` (or 403, 404, `insufficient_quota`) | The stored key is wrong, lacks the model, or has no quota. Fix the account, then `OPENAI_API_KEY=sk-... uv run openai-setup` |
 | OpenAI step fails with `RateLimitError` | 429 after the SDK's retries; the rows stay NULL. Re-run later (the refresh fills only the NULL rows), or lower `--max-concurrency` with `--reset` |
 | `OpenAI rejected N rows in a row with no success in between` | A request-level problem (the model, `--dim`, a question set), not bad rows; the job fails and the batch's rows stay NULL. Fix the parameter and re-run with `--reset` |
-| `StaleFunctionBinding: … is bound to openai_…@1, but this step built …@2` | The Function changed (source or pin). Re-run the OpenAI step with `--reset` |
+| `StaleFunctionBinding: … is bound to openai_…@1, but this step built …@2` | Compare the two versions' fixed arguments, source and runtime. Use a fresh `table_prefix` to keep both runs or use `--reset` on the OpenAI step to replace its snapshot. |
 | `StaleFunctionBinding: … is bound with …, but this run asked for …` | A binding's settings (a model, a checkpoint) are fixed when its column is declared. Re-run with the bound settings, or start over as the message says (`--reset` for the OpenAI steps) |
 | `ProbeFailedError: the OpenAI probe did not pass` | See the `status` table in the [OpenAI runbook](#openai-optional). The Secret is stored; fix the cause and re-run `openai-setup` |
-| `404 Route not found` on a Function or Secret call | The client is older than the cluster's API. `uv sync` to the pinned lancedb (0.43.0b8 or later) |
+| `404 Route not found` on a Function or Secret call | The client is older than the cluster's API. `uv sync` to the pinned lancedb (0.43.0b15 or later) |
 
 ## Development
 

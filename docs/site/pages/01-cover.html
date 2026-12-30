@@ -12,8 +12,8 @@
 
     <div class="stats" style="margin-top:22px">
       <div class="stat"><div class="fig">{{n:examples}} examples</div><div class="desc">Pipelines for text, product data, images, PDFs, audio and video, plus OpenAI and a debugging demo</div></div>
-      <div class="stat"><div class="fig">{{n:steps}} steps</div><div class="desc">Each one a console script and a form in the app, generated from the same spec</div></div>
-      <div class="stat"><div class="fig">{{n:functions}} Functions</div><div class="desc">Python callables the examples register on the cluster, each with pinned packages</div></div>
+      <div class="stat"><div class="fig">{{n:steps}} steps</div><div class="desc">All {{n:steps}} have CLI commands. The app has forms for {{n:app_steps}} of them.</div></div>
+      <div class="stat"><div class="fig">{{n:functions}} Functions</div><div class="desc">Every builder calls the native LanceDB <code>function()</code> API.</div></div>
       <div class="stat"><div class="fig">{{n:app_pages}} app pages</div><div class="desc">An overview, a page per example, the Browse viewers, and Cleanup and Delete table</div></div>
     </div>
 
@@ -23,7 +23,7 @@
         <div class="step">
           <div class="head"><span class="num">1</span><span class="lab">Part one</span></div>
           <h4 class="hot">LanceDB Functions</h4>
-          <p>Registering, binding and refreshing; chunking, Secrets and failed rows. Drawn from the Enterprise 1.16.1 docs.</p>
+          <p>Write a Function, test its constructor arguments locally and bind a version to a column. See how refreshes handle failed rows.</p>
         </div>
         <div class="step">
           <div class="head"><span class="num">2</span><span class="lab">Part two</span></div>

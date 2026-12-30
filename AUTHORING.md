@@ -27,7 +27,7 @@ Both are incremental and safe to re-run.
 | Thing | Path |
 |---|---|
 | Spec types, CLI generation | `fe_examples/core/spec.py` |
-| Function packaging + catalog reuse | `fe_examples/core/functions.py` |
+| Worker defaults and catalog reuse | `fe_examples/core/functions.py` |
 | Arrow schema builders | `fe_examples/core/types.py` |
 | Refresh flow | `fe_examples/core/refresh.py` |
 | 1 → N views (chunking) | `fe_examples/core/views.py` |
@@ -39,18 +39,21 @@ Both are incremental and safe to re-run.
 
 ## 3. The Function recipe
 
-LanceDB ships a Function as **source text**. `lancedb.function` reads the
-function's or class's source, re-emits its imports, copies in the module
-globals it references, and rejects what it cannot ship. That gives one shape
-every Function in this repo follows:
+LanceDB ships Python source. Use `lancedb.function` with SDK 0.43.0b15 or
+later. Class Functions that fix constructor arguments need Enterprise
+1.18.0-beta.0 with fixed initialization support (see [Install](README.md#install)).
+
+For a stateless Function like `fineweb/text_stats.py`, keep the worker code
+in a module-level function. Put the registration options in the builder.
 
 ```python
 # fe_examples/examples/<example>/<name>.py
 from __future__ import annotations
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV
 from fe_examples.core.types import input_schema, nullable_input, struct_out
 
 MIN_LEN = 3  # module constants: copied into the artifact
@@ -67,28 +70,21 @@ def text_shape(text: str) -> dict:
 
 
 def build_text_shape_udf(cfg):
-    return package_udf(
-        text_shape,
-        cfg=cfg,
-        name="text_shape",  # bare; the namespace comes from cfg.namespace_path
+    return function(
+        name=cfg.function("text_shape"),
         input_schema=input_schema(nullable_input("text", pa.string())),
         output_schema=struct_out(words=pa.int64(), longest=pa.int64()),
-        pip=(),
-        gpu=False,  # CPU work: never takes the config's GPU marker
-    )
+        env=DEFAULT_WORKER_ENV,
+        gpu=False,
+    )(text_shape)
 ```
 
-That is the shape for a **cheap, stateless** Function (`fineweb/text_stats.py`,
-`images/imageinfo.py`, `pdf/document.py`, `video/clips.py`). A Function that
-loads a **model** is a class instead — see §3b. Only model builders take
-`gpu=None` (→ the config's `gpu`, or the step's `--gpu/--no-gpu`). A CPU
-Function pins `gpu=False`: with `gpu: true` in the config it would otherwise
-hold a GPU for scalar work, and lancedb 0.42.0b20 warns about exactly that
-("GPU Function … uses a scalar callable") every time it is built.
+Model builders use `gpu=resolve_gpu(cfg, gpu)`. An explicit value wins,
+including `False`. Otherwise the step uses the config as resolved by
+`--gpu` or `--no-gpu`. CPU builders pass `gpu=False` even on a GPU cluster.
 
-Rules. lancedb raises at build time, with a message that names the fix, if you
-break rule 1 or 3, and warns about rule 2. `package_udf` adds no checks of its
-own; `tests/test_functions.py` asserts lancedb still rejects each rule 1 shape.
+The SDK validates the callable and its dependencies. The cases in
+`tests/test_functions.py` exercise the following rules.
 
 1. **Module-level `def` or `class`.** No closures, lambdas, `functools.partial`,
    bound methods, decorated wrappers (`functools.lru_cache`), `*args`/`**kwargs`,
@@ -107,18 +103,10 @@ own; `tests/test_functions.py` asserts lancedb still rejects each rule 1 shape.
    bool, integer and float dtypes (up to 1 MiB of source each). A loaded model
    or any other object at module scope is rejected ("unsupported global value of
    type …"): create it in the body or in `__init__`. The copy is taken at build
-   time, and a worker's changes stay in its own process. `globals_override`
-   rebinds a constant before packaging, so the new value is the one copied.
-   Reach for it only when the value changes the **output schema** (a vector
-   width, a question set), since that is part of the Function's identity;
-   anything else that varies per binding is an initialization field (rule 9).
-   Some builders still override other values. `pdf/document.py` (chunk sizes)
-   and `debugging/faulty.py` (`FAIL_EVERY`) are bound as table columns and
-   could take initialization fields instead. `video/clips.py` (clip length) and
-   the CLIP checkpoint for `video` frame-embed reach the server as a view's
-   SQL, which passes no initialization values (§6).
+   time. Keep shared constants unchanged. Use annotated constructor arguments
+   for any value that varies between versions or bindings (§3b).
 4. **Outputs are non-nullable.** Return a neutral value for NULL/garbage input
-   (`0`, `""`, `[]`, zero vector, empty struct). A raise fails the whole refresh job.
+   (`0`, `""`, `[]`, zero vector, empty struct). A raise counts against the refresh job’s failed-row limit.
 5. **Declare nullable inputs — always.** A bare `text: str` hint is a
    *non-nullable* parameter, while `pa.field("x", pa.int64())` and
    `pa.schema([("x", pa.int64())])` are **nullable** — pyarrow's default. The
@@ -176,44 +164,90 @@ own; `tests/test_functions.py` asserts lancedb still rejects each rule 1 shape.
    refused by the server — one for the bug bash.)
 8. **pip XOR conda.** `pip=pip_list(...)` uses the pins in `package_specs.py`;
    `conda=["ffmpeg"], conda_channels=["conda-forge"]` for system packages.
-9. **A model Function is a class.** `__init__` takes the checkpoint as
-   *initialization fields*, `__call__` takes a `pa.Array` and runs the model once
-   per batch, `close()` releases it. See §3b.
+9. **A model Function is a class.** The instance keeps the model between
+   batches and releases it in `close()`.
 
-### 3b. Class Functions: state, initialization fields and batching
+### 3b. Class Functions
 
-Every model Function in this repo (`_shared/clip.py`, `_shared/blip.py`,
-`_shared/minilm.py`, `audio/tts.py`, `audio/whisper.py`) follows one shape:
+Fix an annotated constructor argument with `init=` when it defines the output
+schema or the identity of the Function. Leave it out of `init=` when each
+column should choose its own value.
+
+This example runs in a Python file with just LanceDB and PyArrow installed.
+The output has exactly `width` entries, including for NULL input. Each column
+can choose the shortest word it counts.
 
 ```python
-class clip_image_embedding:
-    def __init__(self, model_name: str = "", pretrained: str = ""):
-        self.model_name = model_name or CLIP_MODEL  # initialization fields
-        self._clip = None
+import pyarrow as pa
+from lancedb import function
 
-    def _load(self):  # lazy, once per instance
-        if self._clip is None:
-            ...
-        return self._clip
 
-    def __call__(self, image: pa.Array) -> pa.Array:  # one call per batch
-        ...
-        return pa.array(rows, type=pa.list_(pa.field("item", pa.float32(), False), DIM))
+class WordLengths:
+    def __init__(self, width: int, min_length: int = 1):
+        self.width = width
+        self.min_length = min_length
 
-    def close(self) -> None:
-        self._clip = None
+    def __call__(self, text: str | None) -> list[int]:
+        sizes = [len(w) for w in (text or "").split() if len(w) >= self.min_length]
+        return (sizes + [0] * self.width)[: self.width]
+
+
+width = 3
+lengths = function(
+    name="word_lengths",
+    init={"width": width},
+    output_schema=pa.list_(pa.field("item", pa.int64(), nullable=False), width),
+    gpu=False,
+)(WordLengths)
+
+batch = pa.record_batch({"text": ["a red shirt", None]})
+result = lengths.dry_run(batch, init={"min_length": 2})
+assert result.values.to_pylist() == [[3, 5, 0], [0, 0, 0]]
 ```
 
-- **Initialization fields** are the annotated `__init__` parameters. They are
-  constants of a *binding*, not of the Function version, so one registered
-  version serves every checkpoint. A parameter with a default is nullable
-  (omittable at bind time); one without must be supplied. Pass them from the
-  step with `add_function_column(..., initialization={...})` — each model module
-  exports a `*_initialization()` helper that builds the dict.
-- **The load is lazy**, not done in `__init__`, so constructing the Function
-  locally (tests, `describe`) stays cheap. A remote instance still loads at most
-  once; an instance serves many batches of one binding, but state is not shared
-  across instances or workers.
+The version stores `width` in `signature.fixed_initialization`. Only
+`min_length` appears in `signature.initialization`. A binding can omit it to
+use the default or pass a constant, as in
+`fn(text=col("description"), min_length=2)`. In a step, pass
+`initialization={"min_length": 2}` to `add_function_column`. Supplying
+`width` again raises an error, even if the value is unchanged.
+
+You can inspect both sets of arguments before registration. Add these lines
+to the same file and run it again.
+
+```python
+sig = lengths.registration_request.signature
+assert {arg.field.name: arg.value for arg in sig.fixed_initialization} == {"width": 3}
+assert [field.name for field in sig.initialization] == ["min_length"]
+
+short_words = lengths.dry_run(batch, init={"min_length": 1})
+assert short_words.values.to_pylist() == [[1, 3, 5], [0, 0, 0]]
+```
+
+After registration, inspect `fn.signature` on the returned version or use
+`uv run functions describe NAME --version N`. The CLI lists the values under
+`fixed init`. The app labels those rows `fixed` in Browse › Functions.
+
+In [MiniLM](fe_examples/examples/_shared/minilm.py), `dim` fixes the width.
+The binding chooses a compatible checkpoint and sequence length. The default
+`all-MiniLM-L6-v2` produces 384 values. The 512-wide Enterprise check used
+`sentence-transformers/distiluse-base-multilingual-cased-v2` on a second
+version of the same class. Changing `dim` alone cannot resize a model. In
+[CLIP](fe_examples/examples/_shared/clip.py), a version fixes the checkpoint
+as well, so a SQL view can call it with just the frame column. Two checkpoints
+can share a source digest and output schema. That is why `find_registered`
+compares the entire signature.
+
+[PDF chunking](fe_examples/examples/pdf/document.py) takes both window settings
+per binding. The step checks the overlap before it declares the columns.
+The [debugging demo](fe_examples/examples/debugging/seed_errors.py) passes
+`fail_every` directly to the registered version beside `value=col("value")`.
+
+#### Model loading and batching
+
+Each worker instance loads its model on the first batch that needs it and
+reuses it for later batches. Instances do not share state.
+
 - **Batch bodies must return an Arrow array** matching `output_schema` exactly,
   with one element per input row — including the neutral value for rows the
   model never saw. Build the output positionally (`rows = [None] * len(input)`),
@@ -250,11 +284,10 @@ whose `_load()` builds an API client instead of a model. Five rules on top of
 
   Never put the API's error text in a column or an exception message: an
   authentication error echoes part of the key. Raise `from None`.
-- **The output schema is a module string.** A Decisions question set decides
-  the output columns, so it is a JSON string constant (`QUESTIONS_JSON`)
-  rebound with `globals_override` per Function, and
-  `core.types.decision_struct()` builds the Arrow schema from the same string.
-  One class therefore serves several question sets as several Functions.
+- A Decisions question set determines the output columns. Pass
+  `init={"questions_json": questions_json}` and build the Arrow schema with
+  `decision_struct(questions_json)` from that same string. The product and
+  FineWeb examples use the same class with different questions.
 - **Bound what one refresh can send.** A refresh cannot be capped by row
   count, so each step binds to its own `openai_*` copy of at most `--rows`
   rows (`common.ensure_snapshot`) and logs a cost estimate first.
@@ -398,15 +431,20 @@ out = create_expanded_view(
 )
 ```
 
-which issues
+For version 1, the helper generates this SQL.
 
 ```sql
 CREATE MATERIALIZED VIEW video_clips AS
 SELECT video_id, clip.chunk_id, clip.frame
-FROM   videos, fe_examples.video_clips(video) AS clip
+FROM   videos, UNNEST(fe_examples.video_clips@1(video)) AS expanded(clip)
 ```
 
-Rules:
+Both view helpers pin the version returned by `ensure_function`. Without
+`@1`, SQL would use the latest version, which might have different clip
+settings. Enterprise 1.18.0-beta.0 rejected a direct
+`FROM videos, fe_examples.video_clips@1(video) AS clip` with
+`invalid view name 'video_clips@1'`. Keep the call inside `UNNEST` in
+`FROM`. A versioned call works directly in `SELECT`.
 
 - The output must be a **list** (`list_of_struct(...)`); each element is a row,
   and the alias exposes that element's fields as `alias.field`.
@@ -420,8 +458,9 @@ Rules:
 - A materialized view takes **no Function columns** (server 1.17). To compute a
   Function feature over one, make another view with the call in its SELECT:
   `create_function_view` (see `video/frame_embed.py`). A SQL call passes no
-  initialization values, so bake settings into the version. Both helpers fall
-  back to `CREATE VIEW` when the server refuses `CREATE MATERIALIZED VIEW`.
+  initialization values in these views. Fix `clip_seconds` and `max_clips`
+  with `function(init=...)` so the call needs only the video column.
+  Both helpers fall back to `CREATE VIEW` if the server refuses materialization.
 - **Bound what one row produces.** The fan-out multiplies the payload: N
   elements of a `list<struct>` all come back in one Function result, against the
   same per-row budget the input has (rule 6b). The video chunker caps the clip
@@ -448,11 +487,17 @@ over a Blob V2 column (rule 6b), and Secrets (§8).
 ## 8. Config and credentials
 
 `config.yaml` is gitignored and holds the API key. `load_config` also accepts
-`LANCEDB_API_KEY` / `LANCEDB_HOST_OVERRIDE` from the environment. Worker-side
-environment variables go on the Function via `package_udf(env=...)`, layered
-over `DEFAULT_WORKER_ENV` (the model cache paths). They are stored with the
-Function in plaintext and `functions describe` shows them, so lancedb's own
-docstring says `env` is not for credentials.
+`LANCEDB_API_KEY` / `LANCEDB_HOST_OVERRIDE` from the environment. Pass non-sensitive
+worker settings as `env=DEFAULT_WORKER_ENV` or merge overrides last, as in
+`env={**DEFAULT_WORKER_ENV, "TIKTOKEN_CACHE_DIR": cache_path}`.
+Both `env` and fixed constructor values are visible in the catalog.
+
+`DEFAULT_WORKER_ENV` directs the Hugging Face and torch caches to writable
+directories under `/run/lance/work`. It also suppresses download progress
+and disables tokenizer parallelism. Keep these settings in
+[`core/functions.py`](fe_examples/core/functions.py) until the worker
+defaults have been verified. A builder can add its own cache path without
+changing the shared dictionary.
 
 A credential is a **Secret** (`fe_examples/core/secrets.py`). That includes a
 Hugging Face token, should a gated model ever need one: no example does, and
@@ -478,8 +523,10 @@ arrive as `JobFailedError` instead, and `core/secrets.py` handles both. `openai-
 - [ ] module-level `def` or class, imports/helpers inside, constants lancedb can copy (rule 3)
 - [ ] NULL input handled; never returns `None`; never raises for bad rows
 - [ ] `input_schema` + `output_schema` when the hint grammar does not cover the types
-- [ ] `build_*_udf(cfg, ...)` with `pip=pip_list(...)` or `conda=`; `gpu=None` for a
-      model Function, `gpu=False` pinned for CPU work
+- [ ] Call `function(name=cfg.function(...), env=DEFAULT_WORKER_ENV, ...)(target)`
+      directly. Pass `gpu=resolve_gpu(cfg, gpu)` for models or `gpu=False` for CPU work.
+- [ ] Use `init=` for settings shared by a version and pass column-specific
+      arguments when binding. Test the output type and NULL handling for each width.
 - [ ] tests: body with real data, packaging signature, artifact `exec` (pure Functions)
 
 **New step**

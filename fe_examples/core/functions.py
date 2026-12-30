@@ -1,25 +1,11 @@
-"""Package plain Python functions and classes as Functions and register them once.
-
-LanceDB ships a Function as *source text*. ``lancedb.function``
-reads the function's or class's source, re-emits its imports, copies in the
-module globals it references, and rejects what it cannot ship (closures,
-lambdas, ``functools.partial``, bound methods, decorated wrappers, parameter
-defaults on the callable, nested classes, unannotated ``__init__`` parameters)
-with an error that names the fix. :func:`package_udf` adds only what this repo
-needs on top: the worker environment, the GPU default, the catalog name, and
-``globals_override``, which rebinds a module constant before packaging so the
-new value is what the shipped source carries.
-"""
+"""Worker defaults and catalog reuse for native LanceDB Functions."""
 
 from __future__ import annotations
 
 import logging
-import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
-
-import pyarrow as pa
 
 from fe_examples.core.config import Config
 from fe_examples.core.jobs import job_field
@@ -27,101 +13,23 @@ from fe_examples.core.secrets import secret_label
 
 logger = logging.getLogger(__name__)
 
-# The one writable path inside the Function sandbox. Everything else is bound
-# read-only: the sandbox unshares the mount namespace, binds the image root, the
-# standard devices, the work directory and the GPU devices, then makes the root
-# read-only and chroots. A cache anywhere else fails at the first write — and
-# reports it as a *download* failure three frames up, which is why this is a
-# named constant with this comment attached (lancedb ENT-3331).
+# Explicit caches until worker defaults are verified on Enterprise.
+# https://linear.app/lancedb/issue/ENT-5523
 WORKER_SCRATCH = "/run/lance/work"
 
-# Worker-side environment every example Function gets. The model caches must sit
-# under WORKER_SCRATCH; the rest silences progress bars that would otherwise
-# flood the worker logs. Stored in the catalog with the Function.
+# Visible in the catalog. Credentials belong in Secret bindings.
 DEFAULT_WORKER_ENV: dict[str, str] = {
     "HF_HOME": f"{WORKER_SCRATCH}/hf_cache",
     "TORCH_HOME": f"{WORKER_SCRATCH}/torch_cache",
+    # Suppress worker log noise until https://linear.app/lancedb/issue/ENT-5525
     "HF_HUB_DISABLE_PROGRESS_BARS": "1",
     "TOKENIZERS_PARALLELISM": "false",
 }
 
 
-def package_udf(
-    target: Callable[..., Any] | type,
-    *,
-    cfg: Config,
-    name: str,
-    input_schema: pa.Schema | None = None,
-    output_schema: pa.DataType | pa.Field | pa.Schema | None = None,
-    pip: list[str] | tuple[str, ...] = (),
-    conda: list[str] | tuple[str, ...] = (),
-    conda_channels: list[str] | tuple[str, ...] = (),
-    env: Mapping[str, str] | None = None,
-    gpu: bool | None = None,
-    globals_override: Mapping[str, object] | None = None,
-):
-    """Apply ``lancedb.function`` to a module-level function or class.
-
-    lancedb checks the shape itself, so this adds no checks of its own beyond
-    ``globals_override`` naming a constant that exists. What it adds:
-
-    - ``name`` goes through ``cfg.function`` (bare: the example prefix is the
-      ``fe_examples`` namespace, ``cfg.namespace_path``).
-    - ``env`` is layered over :data:`DEFAULT_WORKER_ENV`, which keeps the model
-      caches in the sandbox's one writable path. It is stored with the Function
-      and shown by ``functions describe``, so it is not for credentials: bind a
-      Secret instead (``fe_examples.core.secrets``).
-    - ``gpu`` defaults to ``cfg.gpu``.
-    - ``globals_override`` temporarily rebinds module-level constants the body
-      references (``DIM``, ``FAIL_EVERY``…), so lancedb copies the new value into
-      the shipped source, then restores them so local calls keep the defaults.
-      A value must be one lancedb can copy: ``None``, bool, int, str, bytes,
-      finite float, a tuple/list/dict/set of those, a PyArrow type, field or
-      schema, or a NumPy array. Each distinct value packages as its own
-      content-addressed Function version.
-
-    The worker's Python is lancedb's default, the version of the interpreter
-    that builds the Function. ``requires-python`` pins that to 3.12, so the
-    bodies run remotely under the version the offline tests run them under.
-
-    A **class** is the stateful form: ``__init__`` runs once per remote
-    instance, ``__call__`` runs per row or per batch, and an optional
-    ``close()`` runs when the instance retires. Its annotated ``__init__``
-    parameters become *initialization fields*: constants of each binding,
-    passed alongside the column references.
-    """
-    from lancedb.functions import function as lancedb_function
-
-    # Looked up leniently: a target lancedb rejects (a builtin, a partial) may
-    # have no module, and lancedb's error is the one worth seeing.
-    module_name = getattr(target, "__module__", None) or ""
-    module = sys.modules.get(module_name)
-    overrides = dict(globals_override or {})
-    for key in overrides:
-        if not hasattr(module, key):
-            raise AttributeError(
-                f"{module_name or target!r} has no module constant {key!r} to override"
-            )
-    worker_env = {**DEFAULT_WORKER_ENV, **(env or {})}
-
-    saved = {key: getattr(module, key) for key in overrides}
-    try:
-        for key, value in overrides.items():
-            setattr(module, key, value)
-        return lancedb_function(
-            target,
-            name=cfg.function(name),
-            input_schema=input_schema,
-            output_schema=output_schema,
-            pip=tuple(pip),
-            conda=tuple(conda),
-            conda_channels=tuple(conda_channels),
-            env=worker_env,
-            gpu=cfg.gpu if gpu is None else bool(gpu),
-        )
-    finally:
-        for key, value in saved.items():
-            setattr(module, key, value)
+def resolve_gpu(cfg: Config, gpu: bool | None = None) -> bool:
+    """Use the model step's GPU selection unless the caller overrides it."""
+    return cfg.gpu if gpu is None else gpu
 
 
 def describe_udf(udf_def: Any) -> str:
@@ -189,31 +97,21 @@ def find_registered(
 ) -> Any | None:
     """The catalog version registered from the same inputs as ``udf_def``.
 
-    lancedb 0.42.0b20 documents the rule on ``FunctionVersion``: equal source
-    digests alone do not make a version reusable. The *packaged source*, the
+    Reuse requires the same *packaged source*, the
     declared *runtime* (pip or conda packages, env, Python, GPU), the
-    *signature*, the *execution controls* and the *Secret bindings* must all
-    match, because each one changes what runs. Matching on the source alone
-    would keep running an old environment after a pin bump.
+    *signature*, *execution controls* and *Secret bindings*. Comparing the
+    whole signature includes ``fixed_initialization``. Two checkpoints can
+    share both source and vector width and still need different versions.
 
-    The runtime is compared by ``runtime_digest`` against
-    ``registration_request.runtime.digest`` (package order ignored). A version
-    without one is never reused — "a missing digest cannot establish a match" —
-    and that is every version registered before the server exposed runtime
-    identity (all of them on the demos cluster as of 2026-11-20). Skipping
-    reuse costs one registration, which is correct: the server is
-    content-addressed and returns the existing version for identical content.
-
-    The Secret bindings are not part of the source either, so the same body
-    registered without its Secret has the same digest — and reusing that
-    version would fail on its first row, with no key.
+    Compare ``runtime_digest`` with ``registration_request.runtime.digest``
+    (package order ignored). Older versions may lack a runtime digest. In
+    that case let the server check for identical content at registration.
+    Compare Secret bindings separately because they can change independently
+    of the source and runtime.
     """
     rr = udf_def.registration_request
     bindings = tuple(udf_def.bind_secrets(secrets).secret_bindings) if secrets else ()
-    # The whole scan is guarded, not just the call: 0.41 returns a lazy
-    # ``Listing`` whose HTTP request happens on iteration, so a missing
-    # namespace or an unreachable catalog raises from the loop. (In 0.39 this
-    # returned a plain list and guarding the call was enough.)
+    # The catalog listing is lazy. Its HTTP request can fail during iteration.
     try:
         runtime_digest = rr.runtime.digest
         for fv in conn.list_functions(namespace_path=namespace_path or None):

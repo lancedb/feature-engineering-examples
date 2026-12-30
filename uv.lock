@@ -448,7 +448,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.1" },
     { name = "datasets", specifier = ">=5.0" },
     { name = "huggingface-hub", specifier = ">=2.0" },
-    { name = "lancedb", specifier = ">=0.43.0b8", index = "https://pypi.fury.io/lancedb/" },
+    { name = "lancedb", specifier = ">=0.43.0b15", index = "https://pypi.fury.io/lancedb/" },
     { name = "langchain-text-splitters", specifier = ">=1,<2" },
     { name = "matplotlib", marker = "extra == 'report'", specifier = ">=3.11" },
     { name = "numpy" },
@@ -857,7 +857,7 @@ wheels = [
 
 [[package]]
 name = "lancedb"
-version = "0.43.0b8"
+version = "0.43.0b15"
 source = { registry = "https://pypi.fury.io/lancedb/" }
 dependencies = [
     { name = "deprecation" },
@@ -868,12 +868,12 @@ dependencies = [
     { name = "pydantic" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://pypi.fury.io/lancedb/-/ver_uSKSJ/lancedb-0.43.0b8.tar.gz", hash = "sha256:e40a0a658a7e87418db345bff48b52a34b6a3669d2227a891b850c1a204b4a43" }
+sdist = { url = "https://pypi.fury.io/lancedb/-/ver_4TWwI/lancedb-0.43.0b15.tar.gz", hash = "sha256:e975cad0771ad9f12f6ad4aec8618297b6f1ecaf345b0c709a58f2f98c135502" }
 wheels = [
-    { url = "https://pypi.fury.io/lancedb/-/ver_1PQGVe/lancedb-0.43.0b8-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:7fd82e3dae1ccacf8496a195bd9993832b7176cbd21f78d287163cc05a79b9e8" },
-    { url = "https://pypi.fury.io/lancedb/-/ver_2f7ZUc/lancedb-0.43.0b8-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:210c7306a9a5734d7f4a8f4161def293ecb108fb45e9c2c4e7ca6f84d7e28ea3" },
-    { url = "https://pypi.fury.io/lancedb/-/ver_1loIik/lancedb-0.43.0b8-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:0ac4130379ede3d2cfe8fbe8c2978bad4bfa18c656473c11bcaecfe89df9aae4" },
-    { url = "https://pypi.fury.io/lancedb/-/ver_2730xl/lancedb-0.43.0b8-cp311-abi3-win_amd64.whl", hash = "sha256:c04f4becb2a70cdb30693d42d9bfdf0b971f7319a49dd786fe46b34357735a1e" },
+    { url = "https://pypi.fury.io/lancedb/-/ver_2hozMy/lancedb-0.43.0b15-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:32da64db6196b42d4467659478c375cd3f1aac21c373c413442445b518c4b4a8" },
+    { url = "https://pypi.fury.io/lancedb/-/ver_13Mfha/lancedb-0.43.0b15-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:c46a8e69121beb0249a06c70ad7a880c2604242d0f8f47a0fbe0c4837da3f952" },
+    { url = "https://pypi.fury.io/lancedb/-/ver_1BcyQT/lancedb-0.43.0b15-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:5c9d2d8d7e6beb3a09ebf223beb390ee010790d303a390c2f18c671ceda5155b" },
+    { url = "https://pypi.fury.io/lancedb/-/ver_26lgfU/lancedb-0.43.0b15-cp311-abi3-win_amd64.whl", hash = "sha256:402d05162f2413715ecc30aab754a46aad807fd51f43f9b21a85572f1e62a3ea" },
 ]
 
 [[package]]

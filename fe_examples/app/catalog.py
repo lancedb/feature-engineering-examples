@@ -157,7 +157,7 @@ def _model_label(model: Any) -> str:
 
 
 def function_signature(fv: Any) -> list[dict[str, str]]:
-    """``Role``/``Name``/``Arrow type``/``Nullable`` rows of a signature."""
+    """Show the type of each field and any values fixed on the version."""
     rows = []
     for param in _get(fv, "signature", "inputs") or ():
         access = _get(param, "blob_access")
@@ -173,6 +173,14 @@ def function_signature(fv: Any) -> list[dict[str, str]]:
     # Initialization fields are constants of each binding, not columns.
     for field in _get(fv, "signature", "initialization") or ():
         rows.append(_sig_row("init", field))
+    fixed = _get(fv, "signature", "fixed_initialization") or ()
+    if fixed:
+        for row in rows:
+            row["Value"] = ""
+    for item in fixed:
+        row = _sig_row("fixed", _get(item, "field"))
+        row["Value"] = str(_get(item, "value"))
+        rows.append(row)
     return rows
 
 

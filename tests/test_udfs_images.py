@@ -106,35 +106,34 @@ def test_clip_gpu_marker_flips_runtime_kind(cfg) -> None:
     assert rr.runtime.kind == "python_v2" and rr.runtime.gpu is True
 
 
-def test_clip_dim_override_inlined_then_restored(cfg) -> None:
-    d = clip.build_clip_udf(cfg, dim=768)
-    src = _artifact_source(d)
-    assert "DIM = 768" in src
-    assert d.registration_request.signature.output.arrow_type == (
-        "fixed_size_list<float32, 768>"
+def test_clip_version_fixes_checkpoint_and_width(cfg) -> None:
+    d = clip.build_clip_udf(cfg, dim=768, model_name="ViT-L-14", pretrained="openai")
+    sig = d.registration_request.signature
+    assert sig.output.arrow_type == "fixed_size_list<float32, 768>"
+    assert not sig.initialization
+    assert {i.field.name: i.value for i in sig.fixed_initialization} == {
+        "model_name": "ViT-L-14",
+        "pretrained": "openai",
+        "dim": 768,
+    }
+    instance = d()
+    assert (instance.model_name, instance.pretrained, instance.dim) == (
+        "ViT-L-14",
+        "openai",
+        768,
     )
-    # The module constant is restored for local callers.
-    assert clip.DIM == 512
-
-
-def test_clip_checkpoint_is_an_initialization_field_not_a_new_version(cfg) -> None:
-    # The checkpoint is a constant of the *binding*, so changing it must not
-    # change the Function version the way an output-schema change does.
-    default = clip.build_clip_udf(cfg)
-    fields = {f.name: f for f in default.registration_request.signature.initialization}
-    assert set(fields) == {"model_name", "pretrained"}
-    # Both carry defaults, so both are nullable (omittable at bind time).
-    assert all(f.nullable for f in fields.values())
-    assert clip.clip_initialization() == {}
-    assert clip.clip_initialization(model_name="ViT-L-14") == {"model_name": "ViT-L-14"}
-    assert clip.clip_initialization(pretrained="p") == {"pretrained": "p"}
+    default = clip.build_clip_udf(cfg)()
+    assert (default.model_name, default.pretrained, default.dim) == (
+        clip.CLIP_MODEL,
+        clip.CLIP_PRETRAINED,
+        512,
+    )
 
 
 def test_clip_artifact_ships_the_class_not_a_module_cache(cfg) -> None:
     src = _artifact_source(clip.build_clip_udf(cfg))
     compile(src, "<clip>", "exec")
     assert "class clip_image_embedding:" in src
-    assert "def __init__(self, model_name: str='', pretrained: str='')" in src
     assert "def close(self)" in src
     # The module-global cache is gone: state lives on the instance.
     assert "global _CLIP" not in src

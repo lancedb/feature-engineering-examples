@@ -54,7 +54,7 @@
         <tr><td class="m">intra_applier_concurrency</td><td>No equivalent</td><td class="m">docs</td></tr>
         <tr><td class="m">on_error=[Retry(…)] · get_errors</td><td><code>retry_policy</code> or retries in the client · <code>table.function_errors</code></td><td class="m">docs</td></tr>
         <tr><td class="m">setup() loads the model</td><td><code>__init__</code> takes the checkpoint; a lazy load fetches it once per instance, and <code>close()</code> frees it</td><td class="m">repo</td></tr>
-        <tr><td class="m">build_*_udf(model_id=…) factories</td><td>Initialization fields: <code>--model-id</code> no longer publishes a new version</td><td class="m">repo</td></tr>
+        <tr><td class="m">build_*_udf(model_id=…) factories</td><td>MiniLM binds <code>--model-id</code> per column and fixes <code>--dim</code> on the version. See {{p:p06b}}.</td><td class="m">repo</td></tr>
         <tr><td class="m">cloudpickled UDFs</td><td>Shipped as source: no closures, lambdas or nested definitions</td><td class="m">repo</td></tr>
         <tr><td class="m">@geneva.chunker · create_udtf_view</td><td>A Function in a view's <code>FROM</code>, or <code>UNNEST</code> over a list column (see {{p:p08}})</td><td class="m">repo</td></tr>
         <tr><td class="m">--mode local (Lance and Ray)</td><td>Remote only</td><td class="m">repo</td></tr>

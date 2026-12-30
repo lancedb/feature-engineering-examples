@@ -2,19 +2,8 @@
 
 Used by the images ``embed`` step and the video ``frame-embed`` step.
 
-A **class Function** (lancedb 0.41): ``__init__`` takes the checkpoint as
-*initialization fields* — per-binding constants, so one registered version
-serves every checkpoint — and ``__call__`` takes a whole ``pa.Array`` and runs
-the model once per batch instead of once per row.
-
-The checkpoint load is lazy rather than done in ``__init__`` so that
-constructing the Function locally (tests, ``describe``) stays cheap; a remote
-instance still loads at most once and then reuses the model for every batch it
-is given.
-
-``DIM`` stays a module constant that :func:`build_clip_udf` can inline, because
-it determines the *output schema* — a fixed-size vector width is part of the
-Function's identity, not something a binding can vary.
+The image column and the video frame view both use the checkpoint and width
+fixed at registration. Each worker loads the model once on its first batch.
 """
 
 from __future__ import annotations
@@ -22,8 +11,9 @@ from __future__ import annotations
 from typing import Any
 
 import pyarrow as pa
+from lancedb import function
 
-from fe_examples.core.functions import package_udf
+from fe_examples.core.functions import DEFAULT_WORKER_ENV, resolve_gpu
 from fe_examples.core.package_specs import clip_pip
 from fe_examples.core.types import input_schema, nullable_input, vector
 
@@ -35,9 +25,15 @@ DIM = 512
 class clip_image_embedding:
     """L2-normalized OpenCLIP image embeddings; zeros for NULL/undecodable input."""
 
-    def __init__(self, model_name: str = "", pretrained: str = ""):
-        self.model_name = model_name or CLIP_MODEL
-        self.pretrained = pretrained or CLIP_PRETRAINED
+    def __init__(
+        self,
+        model_name: str = CLIP_MODEL,
+        pretrained: str = CLIP_PRETRAINED,
+        dim: int = DIM,
+    ):
+        self.dim = dim
+        self.model_name = model_name
+        self.pretrained = pretrained
         self._clip = None
 
     def _load(self):
@@ -80,15 +76,15 @@ class clip_image_embedding:
                 emb = model.encode_image(batch)
                 emb = emb / emb.norm(dim=-1, keepdim=True)
             for position, vec in zip(targets, emb.float().cpu().tolist(), strict=True):
-                if len(vec) != DIM:
+                if len(vec) != self.dim:
                     raise RuntimeError(
-                        f"{self.model_name} embeds to {len(vec)} dims, expected {DIM}"
+                        f"{self.model_name} embeds to {len(vec)} dims, expected {self.dim}"
                     )
                 rows[position] = [float(x) for x in vec]
-        zeros = [0.0] * DIM
+        zeros = [0.0] * self.dim
         return pa.array(
             [zeros if row is None else row for row in rows],
-            type=pa.list_(pa.field("item", pa.float32(), nullable=False), DIM),
+            type=pa.list_(pa.field("item", pa.float32(), nullable=False), self.dim),
         )
 
     def close(self) -> None:
@@ -103,45 +99,21 @@ def build_clip_udf(
     model_name: str = "",
     pretrained: str = "",
 ):
-    """Package :class:`clip_image_embedding` for registration.
-
-    ``dim`` changes the output schema, so it is inlined at packaging time and
-    produces a new content-addressed version. For a binding the checkpoint
-    does *not*: pass ``model_name``/``pretrained`` to
-    :func:`clip_initialization` and give the result to the binding, so one
-    Function version serves every checkpoint. A call in a view's SELECT passes
-    no initialization values, so there ``model_name``/``pretrained`` here bake
-    the checkpoint into the version's defaults instead.
-    """
-    overrides: dict[str, object] = {}
-    if dim:
-        overrides["DIM"] = int(dim)
-    if model_name:
-        overrides["CLIP_MODEL"] = model_name
-    if pretrained:
-        overrides["CLIP_PRETRAINED"] = pretrained
-    return package_udf(
-        clip_image_embedding,
-        cfg=cfg,
-        name="clip_image_embedding",
+    """Fix the checkpoint and the vector width together, including for SQL calls."""
+    width = int(dim) or DIM
+    return function(
+        name=cfg.function("clip_image_embedding"),
+        init={
+            "dim": width,
+            "model_name": model_name or CLIP_MODEL,
+            "pretrained": pretrained or CLIP_PRETRAINED,
+        },
         input_schema=input_schema(nullable_input("image", pa.binary())),
-        output_schema=vector("embedding", int(dim) or DIM),
+        output_schema=vector("embedding", width),
         pip=clip_pip(),
-        gpu=gpu,
-        globals_override=overrides,
-    )
-
-
-def clip_initialization(
-    *, model_name: str = "", pretrained: str = ""
-) -> dict[str, str]:
-    """Initialization values for a binding; empty means the module defaults."""
-    values: dict[str, str] = {}
-    if model_name:
-        values["model_name"] = model_name
-    if pretrained:
-        values["pretrained"] = pretrained
-    return values
+        env=DEFAULT_WORKER_ENV,
+        gpu=resolve_gpu(cfg, gpu),
+    )(clip_image_embedding)
 
 
 def encode_text_query(

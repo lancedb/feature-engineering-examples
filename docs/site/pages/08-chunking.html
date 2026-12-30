@@ -54,9 +54,9 @@ FROM exploded</pre>
 <span class="c">-- the alias exposes that element's fields</span>
 SELECT columns
 FROM [ns.]table,
-     <span class="f">function</span>(args) AS alias
+     UNNEST(<span class="f">function@version</span>(args)) AS expanded(alias)
 [WHERE predicate] [LIMIT n]
-<span class="c">-- chunk-videos: FROM videos, video_clips(video) AS clip</span></pre>
+<span class="c">-- e.g. UNNEST(video_clips@1(video)) AS expanded(clip)</span></pre>
       </div>
     </div>
 
@@ -66,7 +66,7 @@ FROM [ns.]table,
         <li style="margin:0"><span class="n">1</span><p><b>One expansion.</b> A single <code>UNNEST</code> is the only lateral expansion a materialized view allows, and it cannot be combined with <code>GROUP BY</code>.</p></li>
         <li style="margin:0"><span class="n">2</span><p><b>Children follow parents.</b> Deleting a source row removes its child rows; changing one replaces its children at the next refresh.</p></li>
         <li style="margin:0"><span class="n">3</span><p><b>No Function columns on the view.</b> <code>view.table.add_columns</code> with a Function binding is rejected, so <code>frame-embed</code> calls CLIP inside its view's <code>SELECT</code> (see {{p:p22}}).</p></li>
-        <li style="margin:0"><span class="n">4</span><p><b>Match the SDK.</b> The docs pair 1.16.1 with SDK 0.42.0-beta.38: stable 0.42.0 and 0.42.1 report a false missing-column error when creating one.</p></li>
+        <li style="margin:0"><span class="n">4</span><p><b>Pin the version.</b> Put a versioned call inside <code>UNNEST</code> in the <code>FROM</code> clause. Without the pin, SQL picks the latest settings. See {{p:p22}}.</p></li>
       </ol>
     </div>
 

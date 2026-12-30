@@ -4,12 +4,8 @@ version = "0.1.0"
 description = "Example pipelines for LanceDB Functions: ingest images, PDFs, text and audio into LanceDB Enterprise, then compute features with SQL computed columns and registered Python Functions."
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    # LanceDB SDK with the Function catalog (lancedb.functions.udf,
-    # create_function_async, add_columns(computed=...), refresh_column_async).
-    # 0.41 adds class Functions with initialization fields, `code=` module
-    # bundles, Secrets, auto-refresh, table.function_errors(), and a Function in
-    # a view's FROM position (1 row -> N rows).
-    "lancedb>=0.43.0b8",
+    # function(..., init=...) fixes selected constructor values per version.
+    "lancedb>=0.43.0b15",
     "pyarrow>=25",
     "numpy",
     "click>=8.1",
@@ -191,7 +187,7 @@ omit = [
     # Pure structural Protocols under TYPE_CHECKING.
     "fe_examples/core/_types.py",
     # The video chunker decodes with PyAV, which is a worker pin, not a client
-    # one; its packaging (list output, pip list, overrides) IS tested.
+    # one; its packaging (list output, pip list, fixed arguments) IS tested.
     "fe_examples/examples/video/clips.py",
 ]
 
